@@ -35,7 +35,9 @@
     The codec modules under hbase-compression contain only main code and depend on nothing
     above hbase-common, so that hbase-server can depend on them. Their tests need hbase-server
     and hbase-testing-util, so they live here, one submodule per codec module. These
-    submodules have no main code and produce no main artifact.
+    submodules have no main code and produce no main artifact. The exception is
+    hbase-compression-benchmark, a development-only module of JMH benchmarks for the codecs,
+    which is not deployed or distributed.
   -->
   <modules>
     <module>hbase-compression-test-java</module>
@@ -43,6 +45,8 @@
     <module>hbase-compression-test-lz4</module>
     <module>hbase-compression-test-snappy</module>
     <module>hbase-compression-test-zstd</module>
+    <!-- Development only: JMH benchmarks for the codecs. Not deployed and not distributed. -->
+    <module>hbase-compression-benchmark</module>
   </modules>
 
   <dependencies>

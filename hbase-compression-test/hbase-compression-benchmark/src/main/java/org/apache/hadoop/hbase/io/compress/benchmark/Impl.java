@@ -1,0 +1,88 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.apache.hadoop.hbase.io.compress.benchmark;
+
+import org.apache.yetus.audience.InterfaceAudience;
+
+/** The implementations compared for each algorithm. */
+@InterfaceAudience.Private
+public enum Impl {
+  /** HBase's Java code, in hbase-compression-java. */
+  JAVA,
+  /** The library-backed codec: snappy-java, lz4-java or zstd-jni. */
+  JNI,
+  /** Apache Hadoop's own codec for the algorithm. */
+  HADOOP,
+  /**
+   * The library-backed codec with its ByteBuff decompression turned off, so that HFile blocks are
+   * decompressed through the stream path. Only meaningful for the HBase path of codecs that have a
+   * ByteBuff decompressor.
+   */
+  JNI_STREAM;
+
+  /** The codec class configured for an algorithm when measuring through Compression.Algorithm. */
+  public String codecClassName(Algo algo) {
+    switch (this) {
+      case JAVA:
+        switch (algo.getAlgorithm()) {
+          case SNAPPY:
+            return "org.apache.hadoop.hbase.io.compress.pure.SnappyCodec";
+          case LZ4:
+            return "org.apache.hadoop.hbase.io.compress.pure.Lz4Codec";
+          case LZO:
+            return "org.apache.hadoop.hbase.io.compress.pure.LzoCodec";
+          case ZSTD:
+            return "org.apache.hadoop.hbase.io.compress.pure.ZstdCodec";
+          default:
+            break;
+        }
+        break;
+      case JNI:
+      case JNI_STREAM:
+        switch (algo.getAlgorithm()) {
+          case SNAPPY:
+            return "org.apache.hadoop.hbase.io.compress.xerial.SnappyCodec";
+          case LZ4:
+            return "org.apache.hadoop.hbase.io.compress.lz4.Lz4Codec";
+          case ZSTD:
+            return "org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec";
+          default:
+            break;
+        }
+        break;
+      case HADOOP:
+        switch (algo.getAlgorithm()) {
+          case SNAPPY:
+            return "org.apache.hadoop.io.compress.SnappyCodec";
+          case LZ4:
+            return "org.apache.hadoop.io.compress.Lz4Codec";
+          case LZO:
+            // Not part of Hadoop; the GPL hadoop-lzo project provides it.
+            return "com.hadoop.compression.lzo.LzoCodec";
+          case ZSTD:
+            return "org.apache.hadoop.io.compress.ZStandardCodec";
+          default:
+            break;
+        }
+        break;
+      default:
+        break;
+    }
+    return null;
+  }
+}

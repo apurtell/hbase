@@ -1,0 +1,67 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.apache.hadoop.hbase.io.compress.benchmark;
+
+import org.apache.hadoop.hbase.io.compress.Compression;
+import org.apache.yetus.audience.InterfaceAudience;
+
+/**
+ * The algorithm and level combinations the benchmarks measure. Zstandard is measured at its default
+ * level, one fast level and one high level.
+ */
+@InterfaceAudience.Private
+public enum Algo {
+  SNAPPY(Compression.Algorithm.SNAPPY, 0),
+  LZ4(Compression.Algorithm.LZ4, 0),
+  LZO(Compression.Algorithm.LZO, 0),
+  ZSTD_1(Compression.Algorithm.ZSTD, 1),
+  ZSTD_3(Compression.Algorithm.ZSTD, 3),
+  ZSTD_9(Compression.Algorithm.ZSTD, 9);
+
+  /** The level HBase's and Hadoop's Zstandard codecs use when none is configured. */
+  public static final int ZSTD_DEFAULT_LEVEL = 3;
+
+  private final Compression.Algorithm algorithm;
+  private final int level;
+
+  Algo(Compression.Algorithm algorithm, int level) {
+    this.algorithm = algorithm;
+    this.level = level;
+  }
+
+  public Compression.Algorithm getAlgorithm() {
+    return algorithm;
+  }
+
+  /** The compression level, or 0 for algorithms without levels. */
+  public int getLevel() {
+    return level;
+  }
+
+  public boolean isZstd() {
+    return algorithm == Compression.Algorithm.ZSTD;
+  }
+
+  /**
+   * The implementation whose output the decompression benchmarks read: the library-backed codec
+   * where there is one, so that every decoder of an algorithm reads identical bytes.
+   */
+  public Impl getReferenceImpl() {
+    return this == LZO ? Impl.JAVA : Impl.JNI;
+  }
+}
