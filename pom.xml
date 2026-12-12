@@ -2894,6 +2894,8 @@
               <exclude>**/generated/*</exclude>
               <exclude>**/package-info.java</exclude>
               <exclude>**/.idea/**</exclude>
+              <!-- aircompressor 2.0.3 sources, kept verbatim until they are reformatted -->
+              <exclude>src/main/java/org/apache/hadoop/hbase/io/compress/pure/lib/**</exclude>
             </excludes>
             <!--
               e.g., remove the following lines:
@@ -2999,6 +3001,8 @@
                 <exclude>src/test/java/org/apache/hadoop/hbase/test/util/warc/WARCOutputFormat.java</exclude>
                 <exclude>src/test/java/org/apache/hadoop/hbase/test/util/warc/WARCRecord.java</exclude>
                 <exclude>src/test/java/org/apache/hadoop/hbase/test/util/warc/WARCWritable.java</exclude>
+                <!-- https://github.com/airlift/aircompressor, keeps the upstream license headers -->
+                <exclude>src/main/java/org/apache/hadoop/hbase/io/compress/pure/lib/**</exclude>
                 <exclude>**/node_modules/**</exclude>
               </excludes>
               <licenseHeader>
