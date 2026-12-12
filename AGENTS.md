@@ -76,7 +76,9 @@ configuration or table schema.
 `hbase-extensions` (currently `hbase-openssl` for native TLS support)
 
 **Storage codecs:**
-`hbase-compression/*` (pluggable algorithms), `hbase-external-blockcache`
+`hbase-compression/*` (pluggable algorithms; main code only, depending on nothing
+above `hbase-common`; their unit tests live in `hbase-compression-test/*`),
+`hbase-external-blockcache`
 
 **Packaging and shading:**
 `hbase-shaded/*`, `hbase-assembly*`, `hbase-resource-bundle`
@@ -90,7 +92,7 @@ configuration or table schema.
 `hbase-archetypes/*`, `hbase-dev-generate-classpath`
 
 **Testing:**
-`hbase-testing-util`, `hbase-it`, `hbase-examples`
+`hbase-testing-util`, `hbase-it`, `hbase-examples`, `hbase-compression-test/*`
 
 ### Navigating with @InterfaceAudience
 

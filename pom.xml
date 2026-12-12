@@ -820,6 +820,7 @@
     <module>hbase-asyncfs</module>
     <module>hbase-logging</module>
     <module>hbase-compression</module>
+    <module>hbase-compression-test</module>
     <module>hbase-extensions</module>
     <module>hbase-dev-generate-classpath</module>
     <module>hbase-website</module>
