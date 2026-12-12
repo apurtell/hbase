@@ -223,11 +223,6 @@
                     <pattern>io.netty</pattern>
                     <shadedPattern>${shaded.prefix}.io.netty</shadedPattern>
                   </relocation>
-                  <!-- aircompressor, used by hbase-compression-java -->
-                  <relocation>
-                    <pattern>io.airlift</pattern>
-                    <shadedPattern>${shaded.prefix}.io.airlift</shadedPattern>
-                  </relocation>
                   <!-- top level okio -->
                   <relocation>
                     <pattern>okio</pattern>

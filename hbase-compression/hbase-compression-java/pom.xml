@@ -45,11 +45,6 @@
       <scope>compile</scope>
       <optional>true</optional>
     </dependency>
-    <!-- native Java compression codecs -->
-    <dependency>
-      <groupId>io.airlift</groupId>
-      <artifactId>aircompressor</artifactId>
-    </dependency>
   </dependencies>
   <build>
     <pluginManagement>

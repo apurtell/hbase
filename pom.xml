@@ -1772,6 +1772,10 @@
         <version>${audience-annotations.version}</version>
       </dependency>
       <!-- compression -->
+      <!--
+        Used by hbase-compression-aircompressor. Also the upstream of the pure Java codec
+        sources carried in hbase-compression-java, and a test reference for them.
+      -->
       <dependency>
         <groupId>io.airlift</groupId>
         <artifactId>aircompressor</artifactId>

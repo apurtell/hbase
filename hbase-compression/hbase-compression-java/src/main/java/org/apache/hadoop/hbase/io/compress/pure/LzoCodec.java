@@ -17,8 +17,6 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure;
 
-import io.airlift.compress.lzo.LzoCompressor;
-import io.airlift.compress.lzo.LzoDecompressor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -26,6 +24,8 @@ import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CommonConfigurationKeys;
 import org.apache.hadoop.hbase.io.compress.CompressionUtil;
+import org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoCompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoDecompressor;
 import org.apache.hadoop.io.compress.BlockCompressorStream;
 import org.apache.hadoop.io.compress.BlockDecompressorStream;
 import org.apache.hadoop.io.compress.CompressionCodec;

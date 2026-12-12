@@ -17,10 +17,10 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure;
 
-import io.airlift.compress.Decompressor;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import org.apache.hadoop.hbase.io.compress.CompressionUtil;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**

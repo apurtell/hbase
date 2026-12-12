@@ -40,3 +40,15 @@ Licensed under the Apache License, Version 2.0
 --
 This product includes portions of Jetty project, specially
 'hbase-shaded-hbase-shaded-testing-util/src/main/resources/org/apache/hadoop/hbase/shaded/org/mortbay/jetty/webapp/webdefault.xml'
+--
+This product includes portions of the aircompressor project v2.0.3
+(https://github.com/airlift/aircompressor), specifically
+'hbase-compression/hbase-compression-java/src/main/java/org/apache/hadoop/hbase/io/compress/pure/lib/'
+
+Licensed under the Apache License, Version 2.0
+
+The bzip2 code in aircompressor is derived from the Apache Hadoop project, and
+is based on the work done by Keiron Liddle, Aftex Software. The XxHash64 code
+in aircompressor is derived from the airlift slice project
+(https://github.com/airlift/slice), licensed under the Apache License,
+Version 2.0.
