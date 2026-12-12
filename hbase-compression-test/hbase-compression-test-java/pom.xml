@@ -82,6 +82,12 @@
       <type>test-jar</type>
       <scope>test</scope>
     </dependency>
+    <!-- The upstream library, as the reference for TestAircompressorUpstreamEquivalence -->
+    <dependency>
+      <groupId>io.airlift</groupId>
+      <artifactId>aircompressor</artifactId>
+      <scope>test</scope>
+    </dependency>
     <!--Test-->
     <dependency>
       <groupId>org.slf4j</groupId>
