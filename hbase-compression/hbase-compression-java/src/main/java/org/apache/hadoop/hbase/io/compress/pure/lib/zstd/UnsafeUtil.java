@@ -13,52 +13,52 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
-import org.apache.hadoop.hbase.io.compress.pure.lib.IncompatibleJvmException;
-import sun.misc.Unsafe;
+import static java.lang.String.format;
 
 import java.lang.reflect.Field;
 import java.nio.Buffer;
 import java.nio.ByteOrder;
+import org.apache.hadoop.hbase.io.compress.pure.lib.IncompatibleJvmException;
+import org.apache.yetus.audience.InterfaceAudience;
+import sun.misc.Unsafe;
 
-import static java.lang.String.format;
+@InterfaceAudience.Private
+final class UnsafeUtil {
+  public static final Unsafe UNSAFE;
+  private static final long ADDRESS_OFFSET;
 
-final class UnsafeUtil
-{
-    public static final Unsafe UNSAFE;
-    private static final long ADDRESS_OFFSET;
+  private UnsafeUtil() {
+  }
 
-    private UnsafeUtil() {}
-
-    static {
-        ByteOrder order = ByteOrder.nativeOrder();
-        if (!order.equals(ByteOrder.LITTLE_ENDIAN)) {
-            throw new IncompatibleJvmException(format("Zstandard requires a little endian platform (found %s)", order));
-        }
-
-        try {
-            Field theUnsafe = Unsafe.class.getDeclaredField("theUnsafe");
-            theUnsafe.setAccessible(true);
-            UNSAFE = (Unsafe) theUnsafe.get(null);
-        }
-        catch (Exception e) {
-            throw new IncompatibleJvmException("Zstandard requires access to sun.misc.Unsafe");
-        }
-
-        try {
-            // fetch the address field for direct buffers
-            ADDRESS_OFFSET = UNSAFE.objectFieldOffset(Buffer.class.getDeclaredField("address"));
-        }
-        catch (NoSuchFieldException e) {
-            throw new IncompatibleJvmException("Zstandard requires access to java.nio.Buffer raw address field");
-        }
+  static {
+    ByteOrder order = ByteOrder.nativeOrder();
+    if (!order.equals(ByteOrder.LITTLE_ENDIAN)) {
+      throw new IncompatibleJvmException(
+        format("Zstandard requires a little endian platform (found %s)", order));
     }
 
-    public static long getAddress(Buffer buffer)
-    {
-        if (!buffer.isDirect()) {
-            throw new IllegalArgumentException("buffer is not direct");
-        }
-
-        return UNSAFE.getLong(buffer, ADDRESS_OFFSET);
+    try {
+      Field theUnsafe = Unsafe.class.getDeclaredField("theUnsafe");
+      theUnsafe.setAccessible(true);
+      UNSAFE = (Unsafe) theUnsafe.get(null);
+    } catch (Exception e) {
+      throw new IncompatibleJvmException("Zstandard requires access to sun.misc.Unsafe");
     }
+
+    try {
+      // fetch the address field for direct buffers
+      ADDRESS_OFFSET = UNSAFE.objectFieldOffset(Buffer.class.getDeclaredField("address"));
+    } catch (NoSuchFieldException e) {
+      throw new IncompatibleJvmException(
+        "Zstandard requires access to java.nio.Buffer raw address field");
+    }
+  }
+
+  public static long getAddress(Buffer buffer) {
+    if (!buffer.isDirect()) {
+      throw new IllegalArgumentException("buffer is not direct");
+    }
+
+    return UNSAFE.getLong(buffer, ADDRESS_OFFSET);
+  }
 }

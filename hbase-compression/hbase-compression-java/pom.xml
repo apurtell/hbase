@@ -61,8 +61,6 @@
           <artifactId>maven-checkstyle-plugin</artifactId>
           <configuration>
             <failOnViolation>true</failOnViolation>
-            <!-- aircompressor 2.0.3 sources, kept verbatim until they are reformatted -->
-            <excludes>org/apache/hadoop/hbase/io/compress/pure/lib/**</excludes>
           </configuration>
         </plugin>
       </plugins>

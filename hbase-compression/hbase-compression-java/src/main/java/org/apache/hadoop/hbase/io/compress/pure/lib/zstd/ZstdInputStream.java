@@ -13,139 +13,127 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
+import static java.lang.Math.max;
+import static java.util.Objects.requireNonNull;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkPositionIndexes;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
+import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
+import org.apache.yetus.audience.InterfaceAudience;
 
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkPositionIndexes;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
-import static java.lang.Math.max;
-import static java.util.Objects.requireNonNull;
-import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
+@InterfaceAudience.Private
+public class ZstdInputStream extends InputStream {
+  private static final int MIN_BUFFER_SIZE = 4096;
 
-public class ZstdInputStream
-        extends InputStream
-{
-    private static final int MIN_BUFFER_SIZE = 4096;
+  private final InputStream inputStream;
+  private final ZstdIncrementalFrameDecompressor decompressor =
+    new ZstdIncrementalFrameDecompressor();
 
-    private final InputStream inputStream;
-    private final ZstdIncrementalFrameDecompressor decompressor = new ZstdIncrementalFrameDecompressor();
+  private byte[] inputBuffer = new byte[decompressor.getInputRequired()];
+  private int inputBufferOffset;
+  private int inputBufferLimit;
 
-    private byte[] inputBuffer = new byte[decompressor.getInputRequired()];
-    private int inputBufferOffset;
-    private int inputBufferLimit;
+  private byte[] singleByteOutputBuffer;
 
-    private byte[] singleByteOutputBuffer;
+  private boolean closed;
 
-    private boolean closed;
+  public ZstdInputStream(InputStream inputStream) {
+    this.inputStream = requireNonNull(inputStream, "inputStream is null");
+  }
 
-    public ZstdInputStream(InputStream inputStream)
-    {
-        this.inputStream = requireNonNull(inputStream, "inputStream is null");
+  @Override
+  public int read() throws IOException {
+    if (singleByteOutputBuffer == null) {
+      singleByteOutputBuffer = new byte[1];
+    }
+    int readSize = read(singleByteOutputBuffer, 0, 1);
+    checkState(readSize != 0, "A zero read size should never be returned");
+    if (readSize != 1) {
+      return -1;
+    }
+    return singleByteOutputBuffer[0] & 0xFF;
+  }
+
+  @Override
+  public int read(final byte[] outputBuffer, final int outputOffset, final int outputLength)
+    throws IOException {
+    if (closed) {
+      throw new IOException("Stream is closed");
     }
 
-    @Override
-    public int read()
-            throws IOException
-    {
-        if (singleByteOutputBuffer == null) {
-            singleByteOutputBuffer = new byte[1];
-        }
-        int readSize = read(singleByteOutputBuffer, 0, 1);
-        checkState(readSize != 0, "A zero read size should never be returned");
-        if (readSize != 1) {
-            return -1;
-        }
-        return singleByteOutputBuffer[0] & 0xFF;
+    if (outputBuffer == null) {
+      throw new NullPointerException();
+    }
+    checkPositionIndexes(outputOffset, outputOffset + outputLength, outputBuffer.length);
+    if (outputLength == 0) {
+      return 0;
     }
 
-    @Override
-    public int read(final byte[] outputBuffer, final int outputOffset, final int outputLength)
-            throws IOException
-    {
-        if (closed) {
-            throw new IOException("Stream is closed");
+    final int outputLimit = outputOffset + outputLength;
+    int outputUsed = 0;
+    while (outputUsed < outputLength) {
+      boolean enoughInput = fillInputBufferIfNecessary(decompressor.getInputRequired());
+      if (!enoughInput) {
+        if (decompressor.isAtStoppingPoint()) {
+          return outputUsed > 0 ? outputUsed : -1;
         }
+        throw new IOException("Not enough input bytes");
+      }
 
-        if (outputBuffer == null) {
-            throw new NullPointerException();
-        }
-        checkPositionIndexes(outputOffset, outputOffset + outputLength, outputBuffer.length);
-        if (outputLength == 0) {
-            return 0;
-        }
+      decompressor.partialDecompress(inputBuffer, inputBufferOffset + ARRAY_BYTE_BASE_OFFSET,
+        inputBufferLimit + ARRAY_BYTE_BASE_OFFSET, outputBuffer, outputOffset + outputUsed,
+        outputLimit);
 
-        final int outputLimit = outputOffset + outputLength;
-        int outputUsed = 0;
-        while (outputUsed < outputLength) {
-            boolean enoughInput = fillInputBufferIfNecessary(decompressor.getInputRequired());
-            if (!enoughInput) {
-                if (decompressor.isAtStoppingPoint()) {
-                    return outputUsed > 0 ? outputUsed : -1;
-                }
-                throw new IOException("Not enough input bytes");
-            }
+      inputBufferOffset += decompressor.getInputConsumed();
+      outputUsed += decompressor.getOutputBufferUsed();
+    }
+    return outputUsed;
+  }
 
-            decompressor.partialDecompress(
-                    inputBuffer,
-                    inputBufferOffset + ARRAY_BYTE_BASE_OFFSET,
-                    inputBufferLimit + ARRAY_BYTE_BASE_OFFSET,
-                    outputBuffer,
-                    outputOffset + outputUsed,
-                    outputLimit);
-
-            inputBufferOffset += decompressor.getInputConsumed();
-            outputUsed += decompressor.getOutputBufferUsed();
-        }
-        return outputUsed;
+  private boolean fillInputBufferIfNecessary(int requiredSize) throws IOException {
+    if (inputBufferLimit - inputBufferOffset >= requiredSize) {
+      return true;
     }
 
-    private boolean fillInputBufferIfNecessary(int requiredSize)
-            throws IOException
-    {
-        if (inputBufferLimit - inputBufferOffset >= requiredSize) {
-            return true;
-        }
-
-        // compact existing buffered data to the front of the buffer
-        if (inputBufferOffset > 0) {
-            int copySize = inputBufferLimit - inputBufferOffset;
-            System.arraycopy(inputBuffer, inputBufferOffset, inputBuffer, 0, copySize);
-            inputBufferOffset = 0;
-            inputBufferLimit = copySize;
-        }
-
-        if (inputBuffer.length < requiredSize) {
-            inputBuffer = Arrays.copyOf(inputBuffer, max(requiredSize, MIN_BUFFER_SIZE));
-        }
-
-        while (inputBufferLimit < inputBuffer.length) {
-            int readSize = inputStream.read(inputBuffer, inputBufferLimit, inputBuffer.length - inputBufferLimit);
-            if (readSize < 0) {
-                break;
-            }
-            inputBufferLimit += readSize;
-        }
-        return inputBufferLimit >= requiredSize;
+    // compact existing buffered data to the front of the buffer
+    if (inputBufferOffset > 0) {
+      int copySize = inputBufferLimit - inputBufferOffset;
+      System.arraycopy(inputBuffer, inputBufferOffset, inputBuffer, 0, copySize);
+      inputBufferOffset = 0;
+      inputBufferLimit = copySize;
     }
 
-    @Override
-    public int available()
-            throws IOException
-    {
-        if (closed) {
-            return 0;
-        }
-        return decompressor.getRequestedOutputSize();
+    if (inputBuffer.length < requiredSize) {
+      inputBuffer = Arrays.copyOf(inputBuffer, max(requiredSize, MIN_BUFFER_SIZE));
     }
 
-    @Override
-    public void close()
-            throws IOException
-    {
-        if (!closed) {
-            closed = true;
-            inputStream.close();
-        }
+    while (inputBufferLimit < inputBuffer.length) {
+      int readSize =
+        inputStream.read(inputBuffer, inputBufferLimit, inputBuffer.length - inputBufferLimit);
+      if (readSize < 0) {
+        break;
+      }
+      inputBufferLimit += readSize;
     }
+    return inputBufferLimit >= requiredSize;
+  }
+
+  @Override
+  public int available() throws IOException {
+    if (closed) {
+      return 0;
+    }
+    return decompressor.getRequestedOutputSize();
+  }
+
+  @Override
+  public void close() throws IOException {
+    if (!closed) {
+      closed = true;
+      inputStream.close();
+    }
+  }
 }

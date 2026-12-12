@@ -18,24 +18,25 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.bzip2;
 
+import org.apache.yetus.audience.InterfaceAudience;
+
 /**
- * Base class for both the compress and decompress classes. Holds common arrays,
- * and static data.
+ * Base class for both the compress and decompress classes. Holds common arrays, and static data.
  * <p>
- * This interface is public for historical purposes. You should have no need to
- * use it.
+ * This interface is public for historical purposes. You should have no need to use it.
  * </p>
  */
 // forked from Apache Hadoop
-final class BZip2Constants
-{
-    public static final int BASE_BLOCK_SIZE = 100000;
-    public static final int MAX_ALPHA_SIZE = 258;
-    public static final int RUN_A = 0;
-    public static final int RUN_B = 1;
-    public static final int N_GROUPS = 6;
-    public static final int G_SIZE = 50;
-    public static final int MAX_SELECTORS = (2 + (900000 / G_SIZE));
+@InterfaceAudience.Private
+final class BZip2Constants {
+  public static final int BASE_BLOCK_SIZE = 100000;
+  public static final int MAX_ALPHA_SIZE = 258;
+  public static final int RUN_A = 0;
+  public static final int RUN_B = 1;
+  public static final int N_GROUPS = 6;
+  public static final int G_SIZE = 50;
+  public static final int MAX_SELECTORS = (2 + (900000 / G_SIZE));
 
-    private BZip2Constants() {}
+  private BZip2Constants() {
+  }
 }

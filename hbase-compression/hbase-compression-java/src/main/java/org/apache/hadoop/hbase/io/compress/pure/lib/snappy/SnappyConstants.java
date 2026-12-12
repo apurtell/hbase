@@ -13,15 +13,18 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.snappy;
 
-final class SnappyConstants
-{
-    static final int SIZE_OF_SHORT = 2;
-    static final int SIZE_OF_INT = 4;
-    static final int SIZE_OF_LONG = 8;
+import org.apache.yetus.audience.InterfaceAudience;
 
-    static final int LITERAL = 0;
-    static final int COPY_1_BYTE_OFFSET = 1;  // 3 bit length + 3 bits of offset in opcode
-    static final int COPY_2_BYTE_OFFSET = 2;
+@InterfaceAudience.Private
+final class SnappyConstants {
+  static final int SIZE_OF_SHORT = 2;
+  static final int SIZE_OF_INT = 4;
+  static final int SIZE_OF_LONG = 8;
 
-    private SnappyConstants() {}
+  static final int LITERAL = 0;
+  static final int COPY_1_BYTE_OFFSET = 1; // 3 bit length + 3 bits of offset in opcode
+  static final int COPY_2_BYTE_OFFSET = 2;
+
+  private SnappyConstants() {
+  }
 }

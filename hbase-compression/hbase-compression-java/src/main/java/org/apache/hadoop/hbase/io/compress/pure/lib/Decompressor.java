@@ -14,15 +14,13 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib;
 
 import java.nio.ByteBuffer;
+import org.apache.yetus.audience.InterfaceAudience;
 
-public interface Decompressor
-{
-    /**
-     * @return number of bytes written to the output
-     */
-    int decompress(byte[] input, int inputOffset, int inputLength, byte[] output, int outputOffset, int maxOutputLength)
-            throws MalformedInputException;
+@InterfaceAudience.Private
+public interface Decompressor {
+  /** Returns number of bytes written to the output */
+  int decompress(byte[] input, int inputOffset, int inputLength, byte[] output, int outputOffset,
+    int maxOutputLength) throws MalformedInputException;
 
-    void decompress(ByteBuffer input, ByteBuffer output)
-            throws MalformedInputException;
+  void decompress(ByteBuffer input, ByteBuffer output) throws MalformedInputException;
 }

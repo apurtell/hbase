@@ -13,37 +13,34 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
-class RepeatedOffsets
-{
-    private int offset0 = 1;
-    private int offset1 = 4;
+import org.apache.yetus.audience.InterfaceAudience;
 
-    private int tempOffset0;
-    private int tempOffset1;
+@InterfaceAudience.Private
+class RepeatedOffsets {
+  private int offset0 = 1;
+  private int offset1 = 4;
 
-    public int getOffset0()
-    {
-        return offset0;
-    }
+  private int tempOffset0;
+  private int tempOffset1;
 
-    public int getOffset1()
-    {
-        return offset1;
-    }
+  public int getOffset0() {
+    return offset0;
+  }
 
-    public void saveOffset0(int offset)
-    {
-        tempOffset0 = offset;
-    }
+  public int getOffset1() {
+    return offset1;
+  }
 
-    public void saveOffset1(int offset)
-    {
-        tempOffset1 = offset;
-    }
+  public void saveOffset0(int offset) {
+    tempOffset0 = offset;
+  }
 
-    public void commit()
-    {
-        offset0 = tempOffset0;
-        offset1 = tempOffset1;
-    }
+  public void saveOffset1(int offset) {
+    tempOffset1 = offset;
+  }
+
+  public void commit() {
+    offset0 = tempOffset0;
+    offset1 = tempOffset1;
+  }
 }

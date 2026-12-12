@@ -2898,8 +2898,6 @@
               <exclude>**/generated/*</exclude>
               <exclude>**/package-info.java</exclude>
               <exclude>**/.idea/**</exclude>
-              <!-- aircompressor 2.0.3 sources, kept verbatim until they are reformatted -->
-              <exclude>src/main/java/org/apache/hadoop/hbase/io/compress/pure/lib/**</exclude>
             </excludes>
             <!--
               e.g., remove the following lines:

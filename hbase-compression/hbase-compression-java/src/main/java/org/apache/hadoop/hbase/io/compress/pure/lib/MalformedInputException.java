@@ -13,24 +13,22 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib;
 
-public class MalformedInputException
-        extends RuntimeException
-{
-    private final long offset;
+import org.apache.yetus.audience.InterfaceAudience;
 
-    public MalformedInputException(long offset)
-    {
-        this(offset, "Malformed input");
-    }
+@InterfaceAudience.Private
+public class MalformedInputException extends RuntimeException {
+  private final long offset;
 
-    public MalformedInputException(long offset, String reason)
-    {
-        super(reason + ": offset=" + offset);
-        this.offset = offset;
-    }
+  public MalformedInputException(long offset) {
+    this(offset, "Malformed input");
+  }
 
-    public long getOffset()
-    {
-        return offset;
-    }
+  public MalformedInputException(long offset, String reason) {
+    super(reason + ": offset=" + offset);
+    this.offset = offset;
+  }
+
+  public long getOffset() {
+    return offset;
+  }
 }

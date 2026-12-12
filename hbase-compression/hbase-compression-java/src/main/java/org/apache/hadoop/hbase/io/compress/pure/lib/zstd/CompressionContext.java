@@ -16,41 +16,40 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MAX_BLOCK_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgument;
 
-class CompressionContext
-{
-    public final CompressionParameters parameters;
-    public final RepeatedOffsets offsets = new RepeatedOffsets();
-    public final BlockCompressionState blockCompressionState;
-    public final SequenceStore sequenceStore;
+import org.apache.yetus.audience.InterfaceAudience;
 
-    public final SequenceEncodingContext sequenceEncodingContext = new SequenceEncodingContext();
+@InterfaceAudience.Private
+class CompressionContext {
+  final CompressionParameters parameters;
+  final RepeatedOffsets offsets = new RepeatedOffsets();
+  final BlockCompressionState blockCompressionState;
+  final SequenceStore sequenceStore;
 
-    public final HuffmanCompressionContext huffmanContext = new HuffmanCompressionContext();
+  final SequenceEncodingContext sequenceEncodingContext = new SequenceEncodingContext();
 
-    public CompressionContext(CompressionParameters parameters, long baseAddress, int inputSize)
-    {
-        this.parameters = parameters;
+  final HuffmanCompressionContext huffmanContext = new HuffmanCompressionContext();
 
-        int windowSize = Math.max(1, Math.min(parameters.getWindowSize(), inputSize));
-        int blockSize = Math.min(MAX_BLOCK_SIZE, windowSize);
-        int divider = (parameters.getSearchLength() == 3) ? 3 : 4;
+  public CompressionContext(CompressionParameters parameters, long baseAddress, int inputSize) {
+    this.parameters = parameters;
 
-        int maxSequences = blockSize / divider;
+    int windowSize = Math.max(1, Math.min(parameters.getWindowSize(), inputSize));
+    int blockSize = Math.min(MAX_BLOCK_SIZE, windowSize);
+    int divider = (parameters.getSearchLength() == 3) ? 3 : 4;
 
-        sequenceStore = new SequenceStore(blockSize, maxSequences);
+    int maxSequences = blockSize / divider;
 
-        blockCompressionState = new BlockCompressionState(parameters, baseAddress);
-    }
+    sequenceStore = new SequenceStore(blockSize, maxSequences);
 
-    public void slideWindow(int slideWindowSize)
-    {
-        checkArgument(slideWindowSize > 0, "slideWindowSize must be positive");
-        blockCompressionState.slideWindow(slideWindowSize);
-    }
+    blockCompressionState = new BlockCompressionState(parameters, baseAddress);
+  }
 
-    public void commit()
-    {
-        offsets.commit();
-        huffmanContext.saveChanges();
-    }
+  public void slideWindow(int slideWindowSize) {
+    checkArgument(slideWindowSize > 0, "slideWindowSize must be positive");
+    blockCompressionState.slideWindow(slideWindowSize);
+  }
+
+  public void commit() {
+    offsets.commit();
+    huffmanContext.saveChanges();
+  }
 }

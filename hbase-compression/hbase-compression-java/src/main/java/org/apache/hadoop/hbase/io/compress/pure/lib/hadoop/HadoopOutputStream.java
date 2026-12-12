@@ -15,27 +15,23 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.hadoop;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import org.apache.yetus.audience.InterfaceAudience;
 
 @SuppressWarnings("AbstractMethodOverridesConcreteMethod")
-public abstract class HadoopOutputStream
-        extends OutputStream
-{
-    /**
-     * Close the current internal compression stream, but do not close the underlying stream.
-     * The next write after this call will start a new internal compression stream.
-     */
-    public abstract void finish()
-            throws IOException;
+@InterfaceAudience.Private
+public abstract class HadoopOutputStream extends OutputStream {
+  /**
+   * Close the current internal compression stream, but do not close the underlying stream. The next
+   * write after this call will start a new internal compression stream.
+   */
+  public abstract void finish() throws IOException;
 
-    @Override
-    public abstract void write(byte[] b, int off, int len)
-            throws IOException;
+  @Override
+  public abstract void write(byte[] b, int off, int len) throws IOException;
 
-    @Override
-    public abstract void flush()
-            throws IOException;
+  @Override
+  public abstract void flush() throws IOException;
 
-    @Override
-    public abstract void close()
-            throws IOException;
+  @Override
+  public abstract void close() throws IOException;
 }

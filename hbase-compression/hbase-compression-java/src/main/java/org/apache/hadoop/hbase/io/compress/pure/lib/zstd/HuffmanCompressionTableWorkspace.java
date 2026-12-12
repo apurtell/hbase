@@ -14,20 +14,21 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import java.util.Arrays;
+import org.apache.yetus.audience.InterfaceAudience;
 
-class HuffmanCompressionTableWorkspace
-{
-    public final NodeTable nodeTable = new NodeTable((2 * Huffman.MAX_SYMBOL_COUNT - 1)); // number of nodes in binary tree with MAX_SYMBOL_COUNT leaves
+@InterfaceAudience.Private
+class HuffmanCompressionTableWorkspace {
+  // number of nodes in binary tree with MAX_SYMBOL_COUNT leaves
+  final NodeTable nodeTable = new NodeTable((2 * Huffman.MAX_SYMBOL_COUNT - 1));
 
-    public final short[] entriesPerRank = new short[Huffman.MAX_TABLE_LOG + 1];
-    public final short[] valuesPerRank = new short[Huffman.MAX_TABLE_LOG + 1];
+  final short[] entriesPerRank = new short[Huffman.MAX_TABLE_LOG + 1];
+  final short[] valuesPerRank = new short[Huffman.MAX_TABLE_LOG + 1];
 
-    // for setMaxHeight
-    public final int[] rankLast = new int[Huffman.MAX_TABLE_LOG + 2];
+  // for setMaxHeight
+  final int[] rankLast = new int[Huffman.MAX_TABLE_LOG + 2];
 
-    public void reset()
-    {
-        Arrays.fill(entriesPerRank, (short) 0);
-        Arrays.fill(valuesPerRank, (short) 0);
-    }
+  public void reset() {
+    Arrays.fill(entriesPerRank, (short) 0);
+    Arrays.fill(valuesPerRank, (short) 0);
+  }
 }

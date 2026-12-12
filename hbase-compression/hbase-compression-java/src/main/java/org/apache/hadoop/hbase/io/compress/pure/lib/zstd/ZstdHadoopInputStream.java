@@ -13,56 +13,45 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopInputStream;
+import static java.util.Objects.requireNonNull;
 
 import java.io.IOException;
 import java.io.InputStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopInputStream;
+import org.apache.yetus.audience.InterfaceAudience;
 
-import static java.util.Objects.requireNonNull;
+@InterfaceAudience.Private
+class ZstdHadoopInputStream extends HadoopInputStream {
+  private final InputStream in;
+  private ZstdInputStream zstdInputStream;
 
-class ZstdHadoopInputStream
-        extends HadoopInputStream
-{
-    private final InputStream in;
-    private ZstdInputStream zstdInputStream;
+  public ZstdHadoopInputStream(InputStream in) {
+    this.in = requireNonNull(in, "in is null");
+    zstdInputStream = new ZstdInputStream(in);
+  }
 
-    public ZstdHadoopInputStream(InputStream in)
-    {
-        this.in = requireNonNull(in, "in is null");
-        zstdInputStream = new ZstdInputStream(in);
-    }
+  @Override
+  public int read() throws IOException {
+    return zstdInputStream.read();
+  }
 
-    @Override
-    public int read()
-            throws IOException
-    {
-        return zstdInputStream.read();
-    }
+  @Override
+  public int read(byte[] b) throws IOException {
+    return zstdInputStream.read(b);
+  }
 
-    @Override
-    public int read(byte[] b)
-            throws IOException
-    {
-        return zstdInputStream.read(b);
-    }
+  @Override
+  public int read(byte[] outputBuffer, int outputOffset, int outputLength) throws IOException {
+    return zstdInputStream.read(outputBuffer, outputOffset, outputLength);
+  }
 
-    @Override
-    public int read(byte[] outputBuffer, int outputOffset, int outputLength)
-            throws IOException
-    {
-        return zstdInputStream.read(outputBuffer, outputOffset, outputLength);
-    }
+  @Override
+  public void resetState() {
+    zstdInputStream = new ZstdInputStream(in);
+  }
 
-    @Override
-    public void resetState()
-    {
-        zstdInputStream = new ZstdInputStream(in);
-    }
-
-    @Override
-    public void close()
-            throws IOException
-    {
-        zstdInputStream.close();
-    }
+  @Override
+  public void close() throws IOException {
+    zstdInputStream.close();
+  }
 }

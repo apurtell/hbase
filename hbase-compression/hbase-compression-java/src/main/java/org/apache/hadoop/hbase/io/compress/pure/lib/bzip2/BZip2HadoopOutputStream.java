@@ -13,84 +13,69 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.bzip2;
 
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
+import static java.util.Objects.requireNonNull;
 
 import java.io.IOException;
 import java.io.OutputStream;
-
-import static java.util.Objects.requireNonNull;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
+import org.apache.yetus.audience.InterfaceAudience;
 
 // forked from Apache Hadoop
-class BZip2HadoopOutputStream
-        extends HadoopOutputStream
-{
-    private final OutputStream rawOutput;
-    private boolean initialized;
-    private CBZip2OutputStream output;
+@InterfaceAudience.Private
+class BZip2HadoopOutputStream extends HadoopOutputStream {
+  private final OutputStream rawOutput;
+  private boolean initialized;
+  private CBZip2OutputStream output;
 
-    public BZip2HadoopOutputStream(OutputStream out)
-    {
-        this.rawOutput = requireNonNull(out, "out is null");
+  public BZip2HadoopOutputStream(OutputStream out) {
+    this.rawOutput = requireNonNull(out, "out is null");
+  }
+
+  @Override
+  public void write(int b) throws IOException {
+    openStreamIfNecessary();
+    output.write(b);
+  }
+
+  @Override
+  public void write(byte[] b, int off, int len) throws IOException {
+    openStreamIfNecessary();
+    output.write(b, off, len);
+  }
+
+  @Override
+  public void finish() throws IOException {
+    if (output != null) {
+      output.finish();
+      output = null;
     }
+  }
 
-    @Override
-    public void write(int b)
-            throws IOException
-    {
+  @Override
+  public void flush() throws IOException {
+    rawOutput.flush();
+  }
+
+  @Override
+  public void close() throws IOException {
+    try {
+      // it the stream has never been initialized, create an empty block
+      if (!initialized) {
         openStreamIfNecessary();
-        output.write(b);
+      }
+      finish();
+    } finally {
+      rawOutput.close();
     }
+  }
 
-    @Override
-    public void write(byte[] b, int off, int len)
-            throws IOException
-    {
-        openStreamIfNecessary();
-        output.write(b, off, len);
+  private void openStreamIfNecessary() throws IOException {
+    if (output == null) {
+      initialized = true;
+      // write magic
+      rawOutput.write(new byte[] { 'B', 'Z' });
+      // open new block
+      output = new CBZip2OutputStream(rawOutput);
     }
-
-    @Override
-    public void finish()
-            throws IOException
-    {
-        if (output != null) {
-            output.finish();
-            output = null;
-        }
-    }
-
-    @Override
-    public void flush()
-            throws IOException
-    {
-        rawOutput.flush();
-    }
-
-    @Override
-    public void close()
-            throws IOException
-    {
-        try {
-            // it the stream has never been initialized, create an empty block
-            if (!initialized) {
-                openStreamIfNecessary();
-            }
-            finish();
-        }
-        finally {
-            rawOutput.close();
-        }
-    }
-
-    private void openStreamIfNecessary()
-            throws IOException
-    {
-        if (output == null) {
-            initialized = true;
-            // write magic
-            rawOutput.write(new byte[] {'B', 'Z'});
-            // open new block
-            output = new CBZip2OutputStream(rawOutput);
-        }
-    }
+  }
 }

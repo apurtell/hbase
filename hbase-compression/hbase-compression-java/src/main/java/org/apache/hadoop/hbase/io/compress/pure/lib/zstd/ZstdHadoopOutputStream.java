@@ -13,80 +13,65 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
+import static java.util.Objects.requireNonNull;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
+import org.apache.yetus.audience.InterfaceAudience;
 
-import static java.util.Objects.requireNonNull;
+@InterfaceAudience.Private
+class ZstdHadoopOutputStream extends HadoopOutputStream {
+  private final OutputStream out;
+  private boolean initialized;
+  private ZstdOutputStream zstdOutputStream;
 
-class ZstdHadoopOutputStream
-        extends HadoopOutputStream
-{
-    private final OutputStream out;
-    private boolean initialized;
-    private ZstdOutputStream zstdOutputStream;
+  public ZstdHadoopOutputStream(OutputStream out) {
+    this.out = requireNonNull(out, "out is null");
+  }
 
-    public ZstdHadoopOutputStream(OutputStream out)
-    {
-        this.out = requireNonNull(out, "out is null");
+  @Override
+  public void write(int b) throws IOException {
+    openStreamIfNecessary();
+    zstdOutputStream.write(b);
+  }
+
+  @Override
+  public void write(byte[] buffer, int offset, int length) throws IOException {
+    openStreamIfNecessary();
+    zstdOutputStream.write(buffer, offset, length);
+  }
+
+  @Override
+  public void finish() throws IOException {
+    if (zstdOutputStream != null) {
+      zstdOutputStream.finishWithoutClosingSource();
+      zstdOutputStream = null;
     }
+  }
 
-    @Override
-    public void write(int b)
-            throws IOException
-    {
+  @Override
+  public void flush() throws IOException {
+    out.flush();
+  }
+
+  @Override
+  public void close() throws IOException {
+    try {
+      // it the stream has never been initialized, create a valid empty file
+      if (!initialized) {
         openStreamIfNecessary();
-        zstdOutputStream.write(b);
+      }
+      finish();
+    } finally {
+      out.close();
     }
+  }
 
-    @Override
-    public void write(byte[] buffer, int offset, int length)
-            throws IOException
-    {
-        openStreamIfNecessary();
-        zstdOutputStream.write(buffer, offset, length);
+  private void openStreamIfNecessary() throws IOException {
+    if (zstdOutputStream == null) {
+      initialized = true;
+      zstdOutputStream = new ZstdOutputStream(out);
     }
-
-    @Override
-    public void finish()
-            throws IOException
-    {
-        if (zstdOutputStream != null) {
-            zstdOutputStream.finishWithoutClosingSource();
-            zstdOutputStream = null;
-        }
-    }
-
-    @Override
-    public void flush()
-            throws IOException
-    {
-        out.flush();
-    }
-
-    @Override
-    public void close()
-            throws IOException
-    {
-        try {
-            // it the stream has never been initialized, create a valid empty file
-            if (!initialized) {
-                openStreamIfNecessary();
-            }
-            finish();
-        }
-        finally {
-            out.close();
-        }
-    }
-
-    private void openStreamIfNecessary()
-            throws IOException
-    {
-        if (zstdOutputStream == null) {
-            initialized = true;
-            zstdOutputStream = new ZstdOutputStream(out);
-        }
-    }
+  }
 }

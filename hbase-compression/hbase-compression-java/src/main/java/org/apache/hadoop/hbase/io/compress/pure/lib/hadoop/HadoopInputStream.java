@@ -15,18 +15,16 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.hadoop;
 
 import java.io.IOException;
 import java.io.InputStream;
+import org.apache.yetus.audience.InterfaceAudience;
 
 @SuppressWarnings("AbstractMethodOverridesConcreteMethod")
-public abstract class HadoopInputStream
-        extends InputStream
-{
-    public abstract void resetState();
+@InterfaceAudience.Private
+public abstract class HadoopInputStream extends InputStream {
+  public abstract void resetState();
 
-    @Override
-    public abstract int read(byte[] b, int off, int len)
-            throws IOException;
+  @Override
+  public abstract int read(byte[] b, int off, int len) throws IOException;
 
-    @Override
-    public abstract void close()
-            throws IOException;
+  @Override
+  public abstract void close() throws IOException;
 }

@@ -17,16 +17,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
+import org.apache.yetus.audience.InterfaceAudience;
 
-public interface HadoopStreams
-{
-    String getDefaultFileExtension();
+@InterfaceAudience.Private
+public interface HadoopStreams {
+  String getDefaultFileExtension();
 
-    List<String> getHadoopCodecName();
+  List<String> getHadoopCodecName();
 
-    HadoopInputStream createInputStream(InputStream in)
-            throws IOException;
+  HadoopInputStream createInputStream(InputStream in) throws IOException;
 
-    HadoopOutputStream createOutputStream(OutputStream out)
-            throws IOException;
+  HadoopOutputStream createOutputStream(OutputStream out) throws IOException;
 }

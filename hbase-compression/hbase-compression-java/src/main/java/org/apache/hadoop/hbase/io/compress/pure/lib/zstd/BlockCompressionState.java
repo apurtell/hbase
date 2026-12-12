@@ -14,63 +14,59 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import java.util.Arrays;
+import org.apache.yetus.audience.InterfaceAudience;
 
-class BlockCompressionState
-{
-    public final int[] hashTable;
-    public final int[] chainTable;
+@InterfaceAudience.Private
+class BlockCompressionState {
+  final int[] hashTable;
+  final int[] chainTable;
 
-    private final long baseAddress;
+  private final long baseAddress;
 
-    // starting point of the window with respect to baseAddress
-    private int windowBaseOffset;
+  // starting point of the window with respect to baseAddress
+  private int windowBaseOffset;
 
-    public BlockCompressionState(CompressionParameters parameters, long baseAddress)
-    {
-        this.baseAddress = baseAddress;
-        hashTable = new int[1 << parameters.getHashLog()];
-        chainTable = new int[1 << parameters.getChainLog()]; // TODO: chain table not used by Strategy.FAST
+  public BlockCompressionState(CompressionParameters parameters, long baseAddress) {
+    this.baseAddress = baseAddress;
+    hashTable = new int[1 << parameters.getHashLog()];
+    // TODO: chain table not used by Strategy.FAST
+    chainTable = new int[1 << parameters.getChainLog()];
+  }
+
+  public void slideWindow(int slideWindowSize) {
+    for (int i = 0; i < hashTable.length; i++) {
+      int newValue = hashTable[i] - slideWindowSize;
+      // if new value is negative, set it to zero branchless
+      newValue = newValue & (~(newValue >> 31));
+      hashTable[i] = newValue;
     }
-
-    public void slideWindow(int slideWindowSize)
-    {
-        for (int i = 0; i < hashTable.length; i++) {
-            int newValue = hashTable[i] - slideWindowSize;
-            // if new value is negative, set it to zero branchless
-            newValue = newValue & (~(newValue >> 31));
-            hashTable[i] = newValue;
-        }
-        for (int i = 0; i < chainTable.length; i++) {
-            int newValue = chainTable[i] - slideWindowSize;
-            // if new value is negative, set it to zero branchless
-            newValue = newValue & (~(newValue >> 31));
-            chainTable[i] = newValue;
-        }
+    for (int i = 0; i < chainTable.length; i++) {
+      int newValue = chainTable[i] - slideWindowSize;
+      // if new value is negative, set it to zero branchless
+      newValue = newValue & (~(newValue >> 31));
+      chainTable[i] = newValue;
     }
+  }
 
-    public void reset()
-    {
-        Arrays.fill(hashTable, 0);
-        Arrays.fill(chainTable, 0);
+  public void reset() {
+    Arrays.fill(hashTable, 0);
+    Arrays.fill(chainTable, 0);
+  }
+
+  public void enforceMaxDistance(long inputLimit, int maxDistance) {
+    int distance = (int) (inputLimit - baseAddress);
+
+    int newOffset = distance - maxDistance;
+    if (windowBaseOffset < newOffset) {
+      windowBaseOffset = newOffset;
     }
+  }
 
-    public void enforceMaxDistance(long inputLimit, int maxDistance)
-    {
-        int distance = (int) (inputLimit - baseAddress);
+  public long getBaseAddress() {
+    return baseAddress;
+  }
 
-        int newOffset = distance - maxDistance;
-        if (windowBaseOffset < newOffset) {
-            windowBaseOffset = newOffset;
-        }
-    }
-
-    public long getBaseAddress()
-    {
-        return baseAddress;
-    }
-
-    public int getWindowBaseOffset()
-    {
-        return windowBaseOffset;
-    }
+  public int getWindowBaseOffset() {
+    return windowBaseOffset;
+  }
 }

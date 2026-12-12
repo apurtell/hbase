@@ -13,11 +13,11 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib;
 
-public class IncompatibleJvmException
-        extends RuntimeException
-{
-    public IncompatibleJvmException(String message)
-    {
-        super(message);
-    }
+import org.apache.yetus.audience.InterfaceAudience;
+
+@InterfaceAudience.Private
+public class IncompatibleJvmException extends RuntimeException {
+  public IncompatibleJvmException(String message) {
+    super(message);
+  }
 }

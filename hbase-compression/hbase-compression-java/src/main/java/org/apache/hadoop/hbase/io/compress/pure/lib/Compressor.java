@@ -14,15 +14,15 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib;
 
 import java.nio.ByteBuffer;
+import org.apache.yetus.audience.InterfaceAudience;
 
-public interface Compressor
-{
-    int maxCompressedLength(int uncompressedSize);
+@InterfaceAudience.Private
+public interface Compressor {
+  int maxCompressedLength(int uncompressedSize);
 
-    /**
-     * @return number of bytes written to the output
-     */
-    int compress(byte[] input, int inputOffset, int inputLength, byte[] output, int outputOffset, int maxOutputLength);
+  /** Returns number of bytes written to the output */
+  int compress(byte[] input, int inputOffset, int inputLength, byte[] output, int outputOffset,
+    int maxOutputLength);
 
-    void compress(ByteBuffer input, ByteBuffer output);
+  void compress(ByteBuffer input, ByteBuffer output);
 }

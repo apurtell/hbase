@@ -13,14 +13,17 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.lz4;
 
-final class Lz4Constants
-{
-    public static final int LAST_LITERAL_SIZE = 5;
-    public static final int MIN_MATCH = 4;
+import org.apache.yetus.audience.InterfaceAudience;
 
-    public static final int SIZE_OF_SHORT = 2;
-    public static final int SIZE_OF_INT = 4;
-    public static final int SIZE_OF_LONG = 8;
+@InterfaceAudience.Private
+final class Lz4Constants {
+  public static final int LAST_LITERAL_SIZE = 5;
+  public static final int MIN_MATCH = 4;
 
-    private Lz4Constants() {}
+  public static final int SIZE_OF_SHORT = 2;
+  public static final int SIZE_OF_INT = 4;
+  public static final int SIZE_OF_LONG = 8;
+
+  private Lz4Constants() {
+  }
 }

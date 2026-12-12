@@ -13,49 +13,49 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
-class HuffmanCompressionContext
-{
-    private final HuffmanTableWriterWorkspace tableWriterWorkspace = new HuffmanTableWriterWorkspace();
-    private final HuffmanCompressionTableWorkspace compressionTableWorkspace = new HuffmanCompressionTableWorkspace();
+import org.apache.yetus.audience.InterfaceAudience;
 
-    private HuffmanCompressionTable previousTable = new HuffmanCompressionTable(Huffman.MAX_SYMBOL_COUNT);
-    private HuffmanCompressionTable temporaryTable = new HuffmanCompressionTable(Huffman.MAX_SYMBOL_COUNT);
+@InterfaceAudience.Private
+class HuffmanCompressionContext {
+  private final HuffmanTableWriterWorkspace tableWriterWorkspace =
+    new HuffmanTableWriterWorkspace();
+  private final HuffmanCompressionTableWorkspace compressionTableWorkspace =
+    new HuffmanCompressionTableWorkspace();
 
-    private HuffmanCompressionTable previousCandidate = previousTable;
-    private HuffmanCompressionTable temporaryCandidate = temporaryTable;
+  private HuffmanCompressionTable previousTable =
+    new HuffmanCompressionTable(Huffman.MAX_SYMBOL_COUNT);
+  private HuffmanCompressionTable temporaryTable =
+    new HuffmanCompressionTable(Huffman.MAX_SYMBOL_COUNT);
 
-    public HuffmanCompressionTable getPreviousTable()
-    {
-        return previousTable;
-    }
+  private HuffmanCompressionTable previousCandidate = previousTable;
+  private HuffmanCompressionTable temporaryCandidate = temporaryTable;
 
-    public HuffmanCompressionTable borrowTemporaryTable()
-    {
-        previousCandidate = temporaryTable;
-        temporaryCandidate = previousTable;
+  public HuffmanCompressionTable getPreviousTable() {
+    return previousTable;
+  }
 
-        return temporaryTable;
-    }
+  public HuffmanCompressionTable borrowTemporaryTable() {
+    previousCandidate = temporaryTable;
+    temporaryCandidate = previousTable;
 
-    public void discardTemporaryTable()
-    {
-        previousCandidate = previousTable;
-        temporaryCandidate = temporaryTable;
-    }
+    return temporaryTable;
+  }
 
-    public void saveChanges()
-    {
-        temporaryTable = temporaryCandidate;
-        previousTable = previousCandidate;
-    }
+  public void discardTemporaryTable() {
+    previousCandidate = previousTable;
+    temporaryCandidate = temporaryTable;
+  }
 
-    public HuffmanCompressionTableWorkspace getCompressionTableWorkspace()
-    {
-        return compressionTableWorkspace;
-    }
+  public void saveChanges() {
+    temporaryTable = temporaryCandidate;
+    previousTable = previousCandidate;
+  }
 
-    public HuffmanTableWriterWorkspace getTableWriterWorkspace()
-    {
-        return tableWriterWorkspace;
-    }
+  public HuffmanCompressionTableWorkspace getCompressionTableWorkspace() {
+    return compressionTableWorkspace;
+  }
+
+  public HuffmanTableWriterWorkspace getTableWriterWorkspace() {
+    return tableWriterWorkspace;
+  }
 }

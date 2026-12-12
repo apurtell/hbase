@@ -13,40 +13,35 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.bzip2;
 
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopInputStream;
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopStreams;
+import static java.util.Collections.singletonList;
 
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopInputStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopStreams;
+import org.apache.yetus.audience.InterfaceAudience;
 
-import static java.util.Collections.singletonList;
+@InterfaceAudience.Private
+public class BZip2HadoopStreams implements HadoopStreams {
+  @Override
+  public String getDefaultFileExtension() {
+    return ".bz2";
+  }
 
-public class BZip2HadoopStreams
-        implements HadoopStreams
-{
-    @Override
-    public String getDefaultFileExtension()
-    {
-        return ".bz2";
-    }
+  @Override
+  public List<String> getHadoopCodecName() {
+    return singletonList("org.apache.hadoop.io.compress.BZip2Codec");
+  }
 
-    @Override
-    public List<String> getHadoopCodecName()
-    {
-        return singletonList("org.apache.hadoop.io.compress.BZip2Codec");
-    }
+  @Override
+  public HadoopInputStream createInputStream(InputStream in) {
+    return new BZip2HadoopInputStream(in);
+  }
 
-    @Override
-    public HadoopInputStream createInputStream(InputStream in)
-    {
-        return new BZip2HadoopInputStream(in);
-    }
-
-    @Override
-    public HadoopOutputStream createOutputStream(OutputStream out)
-    {
-        return new BZip2HadoopOutputStream(out);
-    }
+  @Override
+  public HadoopOutputStream createOutputStream(OutputStream out) {
+    return new BZip2HadoopOutputStream(out);
+  }
 }

@@ -13,43 +13,36 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopInputStream;
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
-import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopStreams;
+import static java.util.Collections.singletonList;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopInputStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopStreams;
+import org.apache.yetus.audience.InterfaceAudience;
 
-import static java.util.Collections.singletonList;
+@InterfaceAudience.Private
+public class ZstdHadoopStreams implements HadoopStreams {
+  @Override
+  public String getDefaultFileExtension() {
+    return ".zst";
+  }
 
-public class ZstdHadoopStreams
-        implements HadoopStreams
-{
-    @Override
-    public String getDefaultFileExtension()
-    {
-        return ".zst";
-    }
+  @Override
+  public List<String> getHadoopCodecName() {
+    return singletonList("org.apache.hadoop.io.compress.ZStandardCodec");
+  }
 
-    @Override
-    public List<String> getHadoopCodecName()
-    {
-        return singletonList("org.apache.hadoop.io.compress.ZStandardCodec");
-    }
+  @Override
+  public HadoopInputStream createInputStream(InputStream in) throws IOException {
+    return new ZstdHadoopInputStream(in);
+  }
 
-    @Override
-    public HadoopInputStream createInputStream(InputStream in)
-            throws IOException
-    {
-        return new ZstdHadoopInputStream(in);
-    }
-
-    @Override
-    public HadoopOutputStream createOutputStream(OutputStream out)
-            throws IOException
-    {
-        return new ZstdHadoopOutputStream(out);
-    }
+  @Override
+  public HadoopOutputStream createOutputStream(OutputStream out) throws IOException {
+    return new ZstdHadoopOutputStream(out);
+  }
 }
