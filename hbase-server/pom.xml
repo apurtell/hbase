@@ -176,6 +176,14 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <!-- HBase's pure Java compression codecs, so they are present wherever the server
+           classes are. Only the Java codec module belongs here; the codec modules that
+           wrap native libraries are added by deployments that want them. -->
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-compression-java</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
       <!-- For JspC used in ant task, then needed at compile /runtime
            because the source code made from the JSP refers to its runtime
         -->
