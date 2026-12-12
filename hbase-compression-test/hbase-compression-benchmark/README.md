@@ -34,6 +34,51 @@ HBase. So this module is not deployed, nothing depends on it, and it is not
 part of the binary assemblies or the shaded artifacts. The benchmarks are
 expected to move to a separate repository that builds against HBase artifacts.
 
+## Running
+
+Build the module and what it depends on, then run the script:
+
+```
+mvn install -DskipTests -pl hbase-compression-test/hbase-compression-benchmark -am
+hbase-compression-test/hbase-compression-benchmark/run-benchmarks.sh
+```
+
+The script runs `BenchmarkRunner` through the `run-benchmarks` execution of
+the exec plugin, which only runs when named. The runner first loads every
+implementation in its own JVM, records which ones load (and why the others do
+not), measures compression ratios, and checks that each implementation
+reproduces the inputs. Then it runs JMH once for each valid combination of
+suite, algorithm, implementation and direction, and writes to
+`target/benchmark-results`:
+
+- `results.json`: JMH's JSON results, which JMH tooling can read;
+- `results.csv`: one line per benchmark, with throughput in MB/s of
+  uncompressed data, its 99.9% confidence half-interval, and the ratio;
+- `results.md`: tables per suite and algorithm, with Java's throughput as a
+  percentage of the JNI codec's and of the fastest other implementation's.
+
+Options are passed as `--name=value`, lists separated by commas:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--suites` | `KERNEL,HBASE` | which benchmark classes to run |
+| `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_1,ZSTD_3,ZSTD_9` |
+| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM` |
+| `--inputs` | all | input classes, see below |
+| `--directions` | both | `COMPRESS,DECOMPRESS` |
+| `--forks` | 2 | JMH forks per benchmark |
+| `--warmup-iterations`, `--warmup-time` | 4, 1000 ms | JMH warmup |
+| `--iterations`, `--time` | 5, 1000 ms | JMH measurement |
+| `--jvm-args` | `-Xms1g,-Xmx1g` | options for the forked JVMs |
+| `--prof` | none | a JMH profiler, for example `gc` or `stack` |
+| `--output` | `target/benchmark-results` | where to write results |
+| `--echo` | off | also print the CSV and JSON to standard output |
+| `--plan` | off | print what loads, the ratios and the planned runs, and stop |
+
+With the defaults each benchmark takes about 20 seconds and the whole suite
+about 300 benchmarks, so a full run takes one to two hours. Restrict
+`--algorithms` or `--suites` for a quicker answer.
+
 ## What is measured
 
 Algorithms: SNAPPY, LZ4, LZO, and ZSTD at levels 1, 3 (the default) and 9.
@@ -84,8 +129,8 @@ every run. Nothing is downloaded. See `Inputs.java`.
 | Input | Size | Description |
 |---|---|---|
 | BLOCK_KV | ~64 KiB | An unencoded HFile data block, HFile v3 layout with tags length and memstore timestamp per cell, filled until it reaches 64 KiB as the writer does. One family, as in a store file, with eight qualifiers. |
-| BLOCK_FAST_DIFF | ~30 KiB | The cells of BLOCK_KV encoded with the FAST_DIFF data block encoding, as written when that encoding is on. |
-| WAL_VALUES | ~64 KiB | About 800 cell values, as WAL value compression sees them. |
+| BLOCK_FAST_DIFF | ~47 KiB | The cells of BLOCK_KV encoded with the FAST_DIFF data block encoding, as written when that encoding is on. |
+| WAL_VALUES | ~64 KiB | About 840 cell values averaging 78 bytes, as WAL value compression sees them. |
 | RPC_CELL_BLOCK | ~4 KiB | Cells of a few rows over three families, in KeyValueCodec framing. |
 | INCOMPRESSIBLE | 64 KiB | Uniformly random bytes. |
 | REPETITIVE | 64 KiB | One 47-byte text record repeated. |

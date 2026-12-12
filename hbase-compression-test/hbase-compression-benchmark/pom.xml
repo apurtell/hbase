@@ -33,7 +33,8 @@
   <!--
     Development-only module. It holds JMH benchmarks for the compression codecs and is built
     with the reactor so that it always compiles against the current code, but nothing runs its
-    benchmarks during a normal build or test run. See README.md.
+    benchmarks during a normal build or test run: they run only through the run-benchmarks
+    execution of the exec plugin (see run-benchmarks.sh and README.md).
 
     JMH is licensed under the GPLv2 with the Classpath Exception. It is used here only to build
     and run benchmarks on a developer's machine. This module is not deployed, no other module
@@ -45,6 +46,9 @@
     <jmh.version>1.37</jmh.version>
     <!-- Not published -->
     <maven.deploy.skip>true</maven.deploy.skip>
+    <!-- Options for the forked benchmark runner, see run-benchmarks.sh -->
+    <benchmark.args/>
+    <benchmark.jvm.args>-Xms1g -Xmx1g</benchmark.jvm.args>
   </properties>
 
   <dependencies>
@@ -150,6 +154,30 @@
         <configuration>
           <skipTests>true</skipTests>
         </configuration>
+      </plugin>
+      <plugin>
+        <!--
+          Runs the benchmarks only when invoked by execution id:
+            mvn -pl hbase-compression-test/hbase-compression-benchmark \
+              compile exec:exec@run-benchmarks -Dbenchmark.args="..."
+          The execution has no phase, so the build lifecycle never runs it.
+        -->
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>${exec.maven.version}</version>
+        <executions>
+          <execution>
+            <id>run-benchmarks</id>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <configuration>
+              <executable>${java.home}/bin/java</executable>
+              <classpathScope>runtime</classpathScope>
+              <commandlineArgs>${benchmark.jvm.args} -classpath %classpath org.apache.hadoop.hbase.io.compress.benchmark.BenchmarkRunner ${benchmark.args}</commandlineArgs>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
