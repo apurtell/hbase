@@ -392,9 +392,8 @@ public class TestAircompressorFormatValidation {
   }
 
   @Test
-  public void testCraftedInputsAreOtherwiseWellFormed() {
-    // The crafted inputs above differ from valid input only in the field under test; these valid
-    // variants, built the same way, decode
+  public void testHandBuiltValidInputsDecode() {
+    // Inputs built field by field as in the tests above, with every field valid, decode
     for (Memory memory : Memory.values()) {
       assertArrayEquals("aaaaabcdef".getBytes(StandardCharsets.US_ASCII),
         decode(Codec.LZ4, memory,

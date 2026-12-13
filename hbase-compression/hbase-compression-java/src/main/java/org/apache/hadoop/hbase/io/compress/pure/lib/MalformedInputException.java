@@ -29,8 +29,8 @@ public class MalformedInputException extends RuntimeException {
   }
 
   /**
-   * Creates an exception for input whose decoding ran outside the bounds of the input, the output
-   * or an internal table, which only malformed input can cause.
+   * Creates an exception for an index error raised by the JVM during decoding. Such errors are
+   * reported as malformed input.
    */
   public MalformedInputException(long offset, IndexOutOfBoundsException cause) {
     super("Malformed input: offset=" + offset, cause);
