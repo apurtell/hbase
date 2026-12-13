@@ -76,6 +76,7 @@ final class ZstdFrameWriter {
 
   private final ZstdMatchState ms = new ZstdMatchState();
   private final ZstdEntropyWorkspace ws = new ZstdEntropyWorkspace();
+  private final ZstdPreSplit preSplit = new ZstdPreSplit();
   private BlockState prev = new BlockState();
   private BlockState next = new BlockState();
   private ZstdSeqStore seqStore;
@@ -163,8 +164,11 @@ final class ZstdFrameWriter {
     int ip = inOff;
     int remaining = len;
     boolean isFirstBlock = true;
+    // bytes saved so far, block headers included; the pre-block splitter needs some
+    long savings = 0;
     while (remaining > 0) {
-      final int blockSize = Math.min(remaining, blockSizeMax);
+      final int blockSize =
+        preSplit.optimalBlockSize(in, ip, remaining, blockSizeMax, cParams.strategy, savings);
       final boolean lastBlock = blockSize == remaining;
       final int lastBlockBit = lastBlock ? 1 : 0;
       checkSpace(op, ZSTD_BLOCKHEADERSIZE + MIN_CBLOCK_SIZE + 1, outLimit);
@@ -197,6 +201,7 @@ final class ZstdFrameWriter {
         writeLE24(out, op, lastBlockBit + (BT_COMPRESSED << 1) + (cSize << 3));
         cSize += ZSTD_BLOCKHEADERSIZE;
       }
+      savings += blockSize - cSize;
       ip += blockSize;
       remaining -= blockSize;
       op += cSize;
