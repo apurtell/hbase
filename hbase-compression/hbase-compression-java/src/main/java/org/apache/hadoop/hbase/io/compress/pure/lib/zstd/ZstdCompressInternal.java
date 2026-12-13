@@ -35,9 +35,8 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
-import java.nio.ByteOrder;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -188,27 +187,23 @@ final class ZstdCompressInternal {
 
   // ---- little-endian memory access (mem.h) ----
 
-  private static final VarHandle SHORT_LE =
-    MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-  private static final VarHandle INT_LE =
-    MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-  private static final VarHandle LONG_LE =
-    MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+  /** The memory access of the selected tier, in a static final field so that calls inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
 
   static int readLE16(byte[] b, int pos) {
-    return ((short) SHORT_LE.get(b, pos)) & 0xFFFF;
+    return MEM.getShort(b, pos) & 0xFFFF;
   }
 
   static int readLE32(byte[] b, int pos) {
-    return (int) INT_LE.get(b, pos);
+    return MEM.getInt(b, pos);
   }
 
   static long readLE64(byte[] b, int pos) {
-    return (long) LONG_LE.get(b, pos);
+    return MEM.getLong(b, pos);
   }
 
   static void writeLE16(byte[] b, int pos, int v) {
-    SHORT_LE.set(b, pos, (short) v);
+    MEM.putShort(b, pos, (short) v);
   }
 
   static void writeLE24(byte[] b, int pos, int v) {
@@ -218,11 +213,11 @@ final class ZstdCompressInternal {
   }
 
   static void writeLE32(byte[] b, int pos, int v) {
-    INT_LE.set(b, pos, v);
+    MEM.putInt(b, pos, v);
   }
 
   static void writeLE64(byte[] b, int pos, long v) {
-    LONG_LE.set(b, pos, v);
+    MEM.putLong(b, pos, v);
   }
 
   // ---- match length counter ----
