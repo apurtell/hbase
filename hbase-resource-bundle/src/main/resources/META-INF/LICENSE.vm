@@ -225,7 +225,12 @@ under the License.
 #set($bundled_vega_enabled = ${bundled_vega.equalsIgnoreCase("true")})
 #set($bundled_logo_enabled = ${bundled_logo.equalsIgnoreCase("true")})
 #set($bundled_dependencies_enabled = ${bundled_dependencies.equalsIgnoreCase("true")})
-#if($bundled_jquery_enabled || $bundled_vega_enabled || $bundled_logo_enabled || $bundled_dependencies_enabled)
+## Only the modules that contain the Zstandard port set bundled_zstd, so it may be undefined here.
+#set($bundled_zstd_enabled = false)
+#if("$!{bundled_zstd}" == "true")
+#set($bundled_zstd_enabled = true)
+#end
+#if($bundled_jquery_enabled || $bundled_vega_enabled || $bundled_logo_enabled || $bundled_zstd_enabled || $bundled_dependencies_enabled)
 ====
 ${project.name} contained works
 
@@ -295,6 +300,45 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+#end
+#macro(zstd_license)
+----
+This project contains a Java port of portions of the Zstandard reference
+implementation version 1.5.7 (https://github.com/facebook/zstd), in the
+package org.apache.hadoop.hbase.io.compress.pure.lib.zstd. Zstandard
+is dual licensed under the BSD license and the GPLv2; the port is derived from
+it under the following '3-clause BSD' license.
+
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #end
 #macro(orca_logo_license)
 ----
@@ -631,6 +675,12 @@ available under the Creative Commons By Attribution 3.0 License.
 Apache HBase - Server contained works
 #jquery_license()
 #orca_logo_license()
+#end
+## supplemental for o.a.hbase:hbase-compression-java
+#macro( hbase_compression_java_license )
+====
+Apache HBase - Compression - Java contained works
+#zstd_license()
 #end
 ## supplemental from httpcomponents:httpcore
 #macro (httpcomponents_httpcore_license)
@@ -1350,6 +1400,9 @@ You can redistribute it and/or modify it under either the terms of the
 #if(${bundled_logo_enabled})
 #orca_logo_license()
 #end
+#if(${bundled_zstd_enabled})
+#zstd_license()
+#end
 ## when true, we're in a module that makes a binary dist with
 ## bundled works.
 #if(${bundled_dependencies_enabled})
@@ -1427,6 +1480,9 @@ ${dep.scm.url}
 #end
 #if($dep.artifactId.equals("hbase-server"))
 #hbase_server_license()
+#end
+#if($dep.artifactId.equals("hbase-compression-java"))
+#hbase_compression_java_license()
 #end
 #if($dep.artifactId.equals("httpcore") && $dep.groupId.equals("org.apache.httpcomponents"))
 ## Server includes httpcomponents:httpcore 4.1.2 (rather than 4.2.5 from client / assembly), and
