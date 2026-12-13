@@ -247,7 +247,7 @@ final class ZstdEntropyStage {
     huffLog =
       ZstdFseHuf.hufOptimalTableLog(huffLog, srcSize, maxSymbolValue, count, optimalDepth, ws);
     HufCTable newTable = ws.hufNew;
-    huffLog = ZstdFseHuf.hufBuildCTable(newTable, count, maxSymbolValue, huffLog);
+    huffLog = ZstdFseHuf.hufBuildCTable(newTable, count, maxSymbolValue, huffLog, ws);
     int hSize =
       ZstdFseHuf.hufWriteCTable(dst, ostart, dstSize, newTable, maxSymbolValue, huffLog, ws);
     if (hSize < 0) {

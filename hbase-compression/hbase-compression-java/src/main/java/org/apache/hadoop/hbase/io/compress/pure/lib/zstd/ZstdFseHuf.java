@@ -607,125 +607,12 @@ final class ZstdFseHuf {
   }
 
   /**
-   * HUF_buildCTable_wksp: builds a complete prefix code for the symbols with a non-zero count, with
-   * no code longer than maxNbBits, and assigns the canonical code values zstd decoders expect.
-   * Returns the longest code length.
+   * HUF_buildCTable_wksp: builds the Huffman table for count with no code longer than maxNbBits, as
+   * the reference does. Returns the longest code length.
    */
-  static int hufBuildCTable(HufCTable ct, int[] count, int maxSymbolValue, int maxNbBits) {
-    int n = 0;
-    int[] syms = new int[maxSymbolValue + 1];
-    for (int s = 0; s <= maxSymbolValue; s++) {
-      if (count[s] != 0) {
-        syms[n++] = s;
-      }
-    }
-    int[] lens = new int[maxSymbolValue + 1];
-    Integer[] order = new Integer[n];
-    for (int i = 0; i < n; i++) {
-      order[i] = syms[i];
-    }
-    // ascending count, ties by descending symbol value, so rarer symbols come first
-    Arrays.sort(order,
-      (a, b) -> count[a] != count[b] ? Integer.compare(count[a], count[b]) : Integer.compare(b, a));
-
-    // Huffman depths with the two-queue method
-    long[] weight = new long[2 * n];
-    int[] parent = new int[2 * n];
-    for (int i = 0; i < n; i++) {
-      weight[i] = count[order[i]];
-    }
-    int leafNext = 0;
-    int nodeNext = n;
-    int nodeEnd = n;
-    while (nodeEnd < 2 * n - 1) {
-      int[] picks = new int[2];
-      for (int k = 0; k < 2; k++) {
-        if (leafNext < n && (nodeNext >= nodeEnd || weight[leafNext] <= weight[nodeNext])) {
-          picks[k] = leafNext++;
-        } else {
-          picks[k] = nodeNext++;
-        }
-      }
-      weight[nodeEnd] = weight[picks[0]] + weight[picks[1]];
-      parent[picks[0]] = nodeEnd;
-      parent[picks[1]] = nodeEnd;
-      nodeEnd++;
-    }
-    int root = 2 * n - 2;
-    int[] depth = new int[2 * n];
-    depth[root] = 0;
-    for (int i = root - 1; i >= 0; i--) {
-      depth[i] = depth[parent[i]] + 1;
-    }
-    for (int i = 0; i < n; i++) {
-      lens[order[i]] = Math.max(1, depth[i]);
-    }
-
-    // limit code lengths to maxNbBits, keeping the code complete
-    long target = 1L << maxNbBits;
-    long kraft = 0;
-    for (int i = 0; i < n; i++) {
-      int s = order[i];
-      if (lens[s] > maxNbBits) {
-        lens[s] = maxNbBits;
-      }
-      kraft += 1L << (maxNbBits - lens[s]);
-    }
-    // too much: lengthen the rarest codes that are shorter than the limit
-    while (kraft > target) {
-      for (int i = 0; i < n && kraft > target; i++) {
-        int s = order[i];
-        if (lens[s] < maxNbBits) {
-          lens[s]++;
-          kraft -= 1L << (maxNbBits - lens[s]);
-        }
-      }
-    }
-    // not enough: shorten the most frequent codes while the code stays within the budget
-    while (kraft < target) {
-      long deficit = target - kraft;
-      boolean changed = false;
-      for (int i = n - 1; i >= 0; i--) {
-        int s = order[i];
-        if (lens[s] > 1 && (1L << (maxNbBits - lens[s])) <= deficit) {
-          kraft += 1L << (maxNbBits - lens[s]);
-          lens[s]--;
-          changed = true;
-          break;
-        }
-      }
-      if (!changed) {
-        throw new IllegalStateException("Cannot complete Huffman code");
-      }
-    }
-
-    int maxBits = 0;
-    for (int s = 0; s <= maxSymbolValue; s++) {
-      maxBits = Math.max(maxBits, lens[s]);
-    }
-    // canonical values: per length, a starting value; then symbol order within a length
-    int[] nbPerRank = new int[HUF_TABLELOG_MAX + 2];
-    int[] valPerRank = new int[HUF_TABLELOG_MAX + 2];
-    for (int s = 0; s <= maxSymbolValue; s++) {
-      nbPerRank[lens[s]]++;
-    }
-    int min = 0;
-    for (int b = maxBits; b > 0; b--) {
-      valPerRank[b] = min;
-      min += nbPerRank[b];
-      min >>>= 1;
-    }
-    Arrays.fill(ct.nbBits, 0);
-    Arrays.fill(ct.value, 0);
-    for (int s = 0; s <= maxSymbolValue; s++) {
-      ct.nbBits[s] = lens[s];
-      if (lens[s] > 0) {
-        ct.value[s] = valPerRank[lens[s]]++;
-      }
-    }
-    ct.tableLog = maxBits;
-    ct.maxSymbolValue = maxSymbolValue;
-    return maxBits;
+  static int hufBuildCTable(HufCTable ct, int[] count, int maxSymbolValue, int maxNbBits,
+    ZstdEntropyWorkspace ws) {
+    return ws.hufTree.build(ct, count, maxSymbolValue, maxNbBits);
   }
 
   /** HUF_estimateCompressedSize */
@@ -948,7 +835,7 @@ final class ZstdFseHuf {
     long optSize = Long.MAX_VALUE - 1;
     int optLog = maxTableLog;
     for (int optLogGuess = minTableLog; optLogGuess <= maxTableLog; optLogGuess++) {
-      int maxBits = hufBuildCTable(table, count, maxSymbolValue, optLogGuess);
+      int maxBits = hufBuildCTable(table, count, maxSymbolValue, optLogGuess, ws);
       if (maxBits < optLogGuess && optLogGuess > minTableLog) {
         break;
       }

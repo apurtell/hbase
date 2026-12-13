@@ -55,6 +55,8 @@ final class ZstdEntropyWorkspace {
   /** Huffman table and description built to measure the size of a table log */
   final HufCTable hufTrial = new HufCTable();
   final byte[] hufTrialOut = new byte[ZstdFseHuf.HUF_SYMBOLVALUE_MAX + 2];
+  /** Huffman tree construction */
+  final ZstdHufTreeBuilder hufTree = new ZstdHufTreeBuilder();
   final BitWriter bitWriter = new BitWriter();
   final FseCState state1 = new FseCState();
   final FseCState state2 = new FseCState();
