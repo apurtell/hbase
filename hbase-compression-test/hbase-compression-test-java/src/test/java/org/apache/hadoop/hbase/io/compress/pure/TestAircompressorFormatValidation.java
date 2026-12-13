@@ -346,6 +346,10 @@ public class TestAircompressorFormatValidation {
         bytes(0x01, 0x54, 0x01, 0x02, 0x1F), // one sequence, RLE: 1 literal, offset 1, match 34
         bytes(0x04))); // bit stream: two extra offset bits (0), under the end mark
       assertRejected(Codec.ZSTD, memory, longMatch, 8, "Zstandard match past the output " + memory);
+      // Zstandard: a single segment frame with an eight byte content size too large for a long
+      byte[] hugeContent = concat(bytes(0x28, 0xB5, 0x2F, 0xFD, 0xE0),
+        bytes(0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF), bytes(0x01, 0x00, 0x00));
+      assertRejected(Codec.ZSTD, memory, hugeContent, 64, "Zstandard content size " + memory);
     }
   }
 
@@ -407,6 +411,105 @@ public class TestAircompressorFormatValidation {
           bytes(0x04))), 64), // bit stream: two extra offset bits (0), under the end mark
         "Zstandard " + memory);
     }
+  }
+
+  /**
+   * A Zstandard frame with a one byte content size and the given compressed blocks, the last marked
+   * as such.
+   */
+  private static byte[] zstdFrameOfBlocks(int contentSize, byte[]... blocks) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    byte[] header = concat(bytes(0x28, 0xB5, 0x2F, 0xFD), bytes(0x20, contentSize));
+    out.write(header, 0, header.length);
+    for (int i = 0; i < blocks.length; i++) {
+      int blockHeader = (i == blocks.length - 1 ? 1 : 0) | (2 << 1) | (blocks[i].length << 3);
+      out.write(blockHeader & 0xFF);
+      out.write((blockHeader >>> 8) & 0xFF);
+      out.write((blockHeader >>> 16) & 0xFF);
+      out.write(blocks[i], 0, blocks[i].length);
+    }
+    return out.toByteArray();
+  }
+
+  /**
+   * A compressed block of Huffman coded literals in one stream and no sequences. The Huffman table
+   * is described by the given weights, four bits each, for symbols 0 and up; the weight of the next
+   * symbol is implied.
+   */
+  private static byte[] zstdHuffmanBlock(int literals, int[] weights, byte[] stream) {
+    byte[] table = new byte[1 + (weights.length + 1) / 2];
+    table[0] = (byte) (127 + weights.length);
+    for (int i = 0; i < weights.length; i++) {
+      table[1 + i / 2] |= (byte) (weights[i] << (i % 2 == 0 ? 4 : 0));
+    }
+    // compressed literals, one stream, 10 bit sizes
+    int header = 2 | (literals << 4) | ((table.length + stream.length) << 14);
+    return concat(bytes(header & 0xFF, (header >>> 8) & 0xFF, (header >>> 16) & 0xFF), table,
+      stream, bytes(0x00)); // no sequences
+  }
+
+  /** As {@link #zstdHuffmanBlock}, with literals coded with the previous block's Huffman table. */
+  private static byte[] zstdRepeatedTableBlock(int literals, byte[] stream) {
+    int header = 3 | (literals << 4) | (stream.length << 14);
+    return concat(bytes(header & 0xFF, (header >>> 8) & 0xFF, (header >>> 16) & 0xFF), stream,
+      bytes(0x00));
+  }
+
+  /**
+   * Eight literals, 0 1 1 0 1 0 0 1, coded with one bit each, as by a table of two symbols of
+   * weight one, read from the end of the stream down from the bit above them.
+   */
+  private static final byte[] HUFFMAN_STREAM = bytes(0x69, 0x01);
+
+  private static final byte[] HUFFMAN_LITERALS = bytes(0, 1, 1, 0, 1, 0, 0, 1);
+
+  private static void assertZstdRejected(byte[] frame, int capacity, String what) {
+    for (Memory memory : Memory.values()) {
+      assertRejected(Codec.ZSTD, memory, frame, capacity, what + " " + memory);
+    }
+  }
+
+  @Test
+  public void testZstdHuffmanTables() {
+    byte[] twice = concat(HUFFMAN_LITERALS, HUFFMAN_LITERALS);
+    for (Memory memory : Memory.values()) {
+      // Valid: a table, and a second block that uses it again
+      assertArrayEquals(HUFFMAN_LITERALS,
+        decode(Codec.ZSTD, memory,
+          zstdFrameOfBlocks(8, zstdHuffmanBlock(8, new int[] { 1 }, HUFFMAN_STREAM)), 64),
+        "one table " + memory);
+      assertArrayEquals(twice,
+        decode(Codec.ZSTD, memory,
+          zstdFrameOfBlocks(16, zstdHuffmanBlock(8, new int[] { 1 }, HUFFMAN_STREAM),
+            zstdRepeatedTableBlock(8, HUFFMAN_STREAM)),
+          64),
+        "table used again " + memory);
+      byte[] frame = zstdFrameOfBlocks(8, zstdHuffmanBlock(8, new int[] { 1 }, HUFFMAN_STREAM));
+      assertArrayEquals(twice, decode(Codec.ZSTD, memory, concat(frame, frame), 64),
+        "two frames " + memory);
+    }
+    // A table is only used again within its frame
+    assertZstdRejected(zstdFrameOfBlocks(8, zstdRepeatedTableBlock(8, HUFFMAN_STREAM)), 64,
+      "no table to use again");
+    assertZstdRejected(
+      concat(zstdFrameOfBlocks(8, zstdHuffmanBlock(8, new int[] { 1 }, HUFFMAN_STREAM)),
+        zstdFrameOfBlocks(8, zstdRepeatedTableBlock(8, HUFFMAN_STREAM))),
+      64, "table of the previous frame");
+    // Weights and the table log they give are at most 12
+    assertZstdRejected(zstdFrameOfBlocks(8, zstdHuffmanBlock(8, new int[] { 13 }, HUFFMAN_STREAM)),
+      64, "weight above the maximum");
+    assertZstdRejected(
+      zstdFrameOfBlocks(8, zstdHuffmanBlock(8, new int[] { 12, 12 }, HUFFMAN_STREAM)), 64,
+      "table log above the maximum");
+    // The weights must leave room for the implied weight, a power of two
+    assertZstdRejected(
+      zstdFrameOfBlocks(8, zstdHuffmanBlock(8, new int[] { 2, 2, 1 }, HUFFMAN_STREAM)), 64,
+      "implied weight not a power of two");
+    assertZstdRejected(zstdFrameOfBlocks(8, zstdHuffmanBlock(8, new int[] { 0 }, HUFFMAN_STREAM)),
+      64, "no weights");
+    // At least two symbols have weight one, the longest code
+    assertZstdRejected(zstdFrameOfBlocks(8, zstdHuffmanBlock(8, new int[] { 2 }, HUFFMAN_STREAM)),
+      64, "fewer than two symbols of weight one");
   }
 
   private static byte[] zstdStream(byte[] data) throws IOException {

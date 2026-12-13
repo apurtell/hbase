@@ -49,7 +49,21 @@ class Huffman {
     return tableLog != -1;
   }
 
+  /** Forgets the table, as at the start of a frame, which has no earlier table to repeat. */
+  public void reset() {
+    tableLog = -1;
+  }
+
+  /**
+   * Reads a Huffman tree description and builds the decoding table from it. The description is
+   * validated as the format requires: it describes at most {@link #MAX_SYMBOL} weights, each at
+   * most {@link #MAX_TABLE_LOG}; the table log that follows from their sum is at most
+   * {@link #MAX_TABLE_LOG}, and what the sum leaves of the table, the share of the last symbol, is
+   * a power of two; and the number of symbols of weight one is even and at least two. A description
+   * that does not meet these is rejected with a MalformedInputException and leaves no table loaded.
+   */
   public int readTable(final Object inputBase, final long inputAddress, final int size) {
+    tableLog = -1;
     Arrays.fill(ranks, 0);
     long input = inputAddress;
 
@@ -57,13 +71,14 @@ class Huffman {
     verify(size > 0, input, "Not enough input bytes");
     int inputSize = ByteAccess.getByte(inputBase, input++) & 0xFF;
 
+    // the number of weights described; the weight of the last symbol is implied
     int outputSize;
     if (inputSize >= 128) {
+      // weights as 4 bit values, two per byte, at most 128 of them
       outputSize = inputSize - 127;
       inputSize = ((outputSize + 1) / 2);
 
       verify(inputSize + 1 <= size, input, "Not enough input bytes");
-      verify(outputSize <= MAX_SYMBOL + 1, input, "Input is corrupted");
 
       for (int i = 0; i < outputSize; i += 2) {
         int value = ByteAccess.getByte(inputBase, input + i / 2) & 0xFF;
@@ -71,6 +86,7 @@ class Huffman {
         weights[i + 1] = (byte) (value & 0b1111);
       }
     } else {
+      // FSE compressed weights
       verify(inputSize + 1 <= size, input, "Not enough input bytes");
 
       long inputLimit = input + inputSize;
@@ -78,18 +94,22 @@ class Huffman {
         FiniteStateEntropy.MAX_SYMBOL, MAX_FSE_TABLE_LOG);
       outputSize = FiniteStateEntropy.decompress(fseTable, inputBase, input, inputLimit, weights);
     }
+    verify(outputSize <= MAX_SYMBOL, input, "Too many Huffman weights");
 
     int totalWeight = 0;
     for (int i = 0; i < outputSize; i++) {
-      ranks[weights[i]]++;
-      totalWeight += (1 << weights[i]) >> 1; // TODO same as 1 << (weights[n] - 1)?
+      int weight = weights[i] & 0xFF;
+      verify(weight <= MAX_TABLE_LOG, input, "Huffman weight out of range");
+      ranks[weight]++;
+      totalWeight += (1 << weight) >> 1;
     }
     verify(totalWeight != 0, input, "Input is corrupted");
 
-    tableLog = Util.highestBit(totalWeight) + 1;
-    verify(tableLog <= MAX_TABLE_LOG, input, "Input is corrupted");
+    int newTableLog = Util.highestBit(totalWeight) + 1;
+    verify(newTableLog <= MAX_TABLE_LOG, input, "Huffman table log out of range");
 
-    int total = 1 << tableLog;
+    // the last symbol takes the rest of the table, which must be a power of two
+    int total = 1 << newTableLog;
     int rest = total - totalWeight;
     verify(isPowerOf2(rest), input, "Input is corrupted");
 
@@ -98,11 +118,14 @@ class Huffman {
     weights[outputSize] = (byte) lastWeight;
     ranks[lastWeight]++;
 
+    // codes of weight one come in pairs, and there is at least one pair
+    verify(ranks[1] >= 2 && (ranks[1] & 1) == 0, input, "Input is corrupted");
+
     int numberOfSymbols = outputSize + 1;
 
     // populate table
     int nextRankStart = 0;
-    for (int i = 1; i < tableLog + 1; ++i) {
+    for (int i = 1; i < newTableLog + 1; ++i) {
       int current = nextRankStart;
       nextRankStart += ranks[i] << (i - 1);
       ranks[i] = current;
@@ -110,10 +133,10 @@ class Huffman {
 
     for (int n = 0; n < numberOfSymbols; n++) {
       int weight = weights[n];
-      int length = (1 << weight) >> 1; // TODO: 1 << (weight - 1) ??
+      int length = (1 << weight) >> 1;
 
       byte symbol = (byte) n;
-      byte numberOfBits = (byte) (tableLog + 1 - weight);
+      byte numberOfBits = (byte) (newTableLog + 1 - weight);
       for (int i = ranks[weight]; i < ranks[weight] + length; i++) {
         symbols[i] = symbol;
         numbersOfBits[i] = numberOfBits;
@@ -121,8 +144,7 @@ class Huffman {
       ranks[weight] += length;
     }
 
-    verify(ranks[1] >= 2 && (ranks[1] & 1) == 0, input, "Input is corrupted");
-
+    tableLog = newTableLog;
     return inputSize + 1;
   }
 

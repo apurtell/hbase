@@ -216,6 +216,8 @@ class ZstdFrameDecompressor {
     currentLiteralsLengthTable = null;
     currentOffsetCodesTable = null;
     currentMatchLengthTable = null;
+
+    huffman.reset();
   }
 
   static int decodeRawBlock(Object inputBase, long inputAddress, int blockSize, Object outputBase,
@@ -596,7 +598,8 @@ class ZstdFrameDecompressor {
         verify(input < inputLimit, input, "Not enough input bytes");
 
         byte value = ByteAccess.getByte(inputBase, input++);
-        verify(value <= MAX_MATCH_LENGTH_SYMBOL, input, "Value exceeds expected maximum value");
+        verify((value & 0xFF) <= MAX_MATCH_LENGTH_SYMBOL, input,
+          "Value exceeds expected maximum value");
 
         FseTableReader.initializeRleTable(matchLengthTable, value);
         currentMatchLengthTable = matchLengthTable;
@@ -625,7 +628,7 @@ class ZstdFrameDecompressor {
         verify(input < inputLimit, input, "Not enough input bytes");
 
         byte value = ByteAccess.getByte(inputBase, input++);
-        verify(value <= DEFAULT_MAX_OFFSET_CODE_SYMBOL, input,
+        verify((value & 0xFF) <= DEFAULT_MAX_OFFSET_CODE_SYMBOL, input,
           "Value exceeds expected maximum value");
 
         FseTableReader.initializeRleTable(offsetCodesTable, value);
@@ -655,7 +658,8 @@ class ZstdFrameDecompressor {
         verify(input < inputLimit, input, "Not enough input bytes");
 
         byte value = ByteAccess.getByte(inputBase, input++);
-        verify(value <= MAX_LITERALS_LENGTH_SYMBOL, input, "Value exceeds expected maximum value");
+        verify((value & 0xFF) <= MAX_LITERALS_LENGTH_SYMBOL, input,
+          "Value exceeds expected maximum value");
 
         FseTableReader.initializeRleTable(literalsLengthTable, value);
         currentLiteralsLengthTable = literalsLengthTable;
@@ -934,6 +938,10 @@ class ZstdFrameDecompressor {
       default:
         // not reached, the descriptor is two bits
     }
+
+    // a single segment frame has no window size, and an eight byte content size can be too large
+    // for a long
+    verify(contentSize >= 0 || windowSize >= 0, input, "Content size out of range");
 
     boolean hasChecksum = (frameHeaderDescriptor & 0b100) != 0;
 
