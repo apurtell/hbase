@@ -88,6 +88,17 @@
       <artifactId>aircompressor</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- The libraries Hadoop's Snappy and LZ4 codecs use, for the compatibility tests -->
+    <dependency>
+      <groupId>org.xerial.snappy</groupId>
+      <artifactId>snappy-java</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>at.yawk.lz4</groupId>
+      <artifactId>lz4-java</artifactId>
+      <scope>test</scope>
+    </dependency>
     <!--Test-->
     <dependency>
       <groupId>org.slf4j</groupId>
