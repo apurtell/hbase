@@ -41,22 +41,23 @@ import org.apache.hadoop.io.compress.Decompressor;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Hadoop codec implementation for Zstandard, implemented with aircompressor.
+ * Hadoop codec implementation for Zstandard, implemented in Java, derived from aircompressor.
  * <p>
- * Unlike the other codecs this one should be considered as under development and unstable (as in
- * changing), reflecting the status of aircompressor's zstandard implementation.
- * <p>
- * NOTE: This codec is NOT data format compatible with the Hadoop native zstandard codec. There are
- * issues with both framing and limitations of the aircompressor zstandard compressor. This codec
- * can be used as an alternative to the native codec, if the native codec cannot be made available
- * and/or an eventual migration will never be necessary (i.e. this codec's performance meets
- * anticipated requirements). Once you begin using this alternative you will be locked into it.
+ * NOTE: This codec is NOT data format compatible with the Hadoop native zstandard codec, because
+ * the two frame their compressed blocks differently. This codec can be used as an alternative to
+ * the native codec, if the native codec cannot be made available and/or an eventual migration will
+ * never be necessary (i.e. this codec's performance meets anticipated requirements). Once you begin
+ * using this alternative you will be locked into it.
  * <p>
  * The compression level is read from {@value #ZSTD_LEVEL_KEY}, falling back to Hadoop's
- * {@code io.compression.codec.zstd.level}, as the native codec does. The default level, 3, and
- * level 0 use the original aircompressor compressor. Any other level, including the negative
- * levels, uses {@link ZstdLevelCompressor}, which implements every strategy of the reference level
- * tables.
+ * {@code io.compression.codec.zstd.level}, as the native codec does. Every level of the reference
+ * implementation is supported: 1 to 22, the negative (fast) levels, and 0, which selects the
+ * default level 3. Level 3 uses the original aircompressor compressor, whose output on typical
+ * HBase blocks is slightly smaller than that of the reference strategy for the level. Any other
+ * level uses {@link ZstdLevelCompressor}, which follows the strategies and parameters of the
+ * reference level tables and produces the same output as version 1.5.7 of the reference
+ * implementation. Levels above 22 compress as level 22. Compressors keep their working memory from
+ * one block to the next.
  */
 @InterfaceAudience.Private
 public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecompressionCodec {
