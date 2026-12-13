@@ -97,7 +97,7 @@ final class ZstdFrameWriter {
     op = writeFrameHeader(out, op, outLimit, len, 1 << cParams.windowLog);
     op = compressFrame(in, inOff, len, out, op, outLimit, cParams);
     checkSpace(op, 4, outLimit);
-    writeLE32(out, op, (int) ZstdChecksum.xxh64(0, in, inOff, len));
+    writeLE32(out, op, (int) XxHash64.hash(0, in, inOff, len));
     op += 4;
     return op - outOff;
   }
