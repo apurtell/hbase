@@ -285,11 +285,11 @@ configuration.
 | Algorithm label | Codec implementation configuration key | Default value                                                 |
 | --------------- | -------------------------------------- | ------------------------------------------------------------- |
 | BROTLI          | hbase.io.compress.brotli.codec         | org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec        |
-| BZIP2           | hbase.io.compress.bzip2.codec          | org.apache.hadoop.io.compress.BZip2Codec                      |
+| BZIP2           | hbase.io.compress.bzip2.codec          | org.apache.hadoop.hbase.io.compress.pure.BZip2Codec  |
 | GZ              | hbase.io.compress.gz.codec             | org.apache.hadoop.hbase.io.compress.ReusableStreamGzipCodec   |
 | LZ4             | hbase.io.compress.lz4.codec            | org.apache.hadoop.hbase.io.compress.pure.Lz4Codec    |
 | LZMA            | hbase.io.compress.lzma.codec           | org.apache.hadoop.hbase.io.compress.xz.LzmaCodec              |
-| LZO             | hbase.io.compress.lzo.codec            | com.hadoop.compression.lzo.LzoCodec                           |
+| LZO             | hbase.io.compress.lzo.codec            | org.apache.hadoop.hbase.io.compress.pure.LzoCodec    |
 | SNAPPY          | hbase.io.compress.snappy.codec         | org.apache.hadoop.hbase.io.compress.pure.SnappyCodec |
 | ZSTD            | hbase.io.compress.zstd.codec           | org.apache.hadoop.io.compress.ZStandardCodec                  |
 
@@ -298,15 +298,16 @@ The available codec implementation options are:
 | Label  | Codec implementation class                                    | Notes                                                                                                                         |
 | ------ | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | BROTLI | org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec        | Implemented with [Brotli4j](https://github.com/hyperxpro/Brotli4j), not in the shaded artifacts                               |
-| BZIP2  | org.apache.hadoop.io.compress.BZip2Codec                      | Hadoop native codec                                                                                                           |
+| BZIP2  | org.apache.hadoop.io.compress.BZip2Codec                      | Hadoop codec, requires Hadoop native code, data compatible with the default                                                   |
+| BZIP2  | org.apache.hadoop.hbase.io.compress.pure.BZip2Codec  | Pure Java implementation, the default                                                                                         |
 | GZ     | org.apache.hadoop.hbase.io.compress.ReusableStreamGzipCodec   | Requires the Hadoop native GZ codec                                                                                           |
 | LZ4    | org.apache.hadoop.io.compress.Lz4Codec                        | Hadoop codec, implemented with lz4-java, data compatible with the default                                                     |
 | LZ4    | org.apache.hadoop.hbase.io.compress.pure.Lz4Codec    | Pure Java implementation, the default                                                                                         |
 | LZ4    | org.apache.hadoop.hbase.io.compress.lz4.Lz4Codec              | Implemented with [lz4-java](https://github.com/lz4/lz4-java), not in the shaded artifacts                                     |
 | LZMA   | org.apache.hadoop.hbase.io.compress.xz.LzmaCodec              | Implemented with [XZ For Java](https://tukaani.org/xz/java.html)                                                              |
-| LZO    | com.hadoop.compression.lzo.LzoCodec                           | Hadoop native codec, requires GPL licensed native dependencies                                                                |
+| LZO    | com.hadoop.compression.lzo.LzoCodec                           | Hadoop native codec, requires GPL licensed native dependencies, data compatible with the default                              |
 | LZO    | org.apache.hadoop.io.compress.LzoCodec                        | Hadoop native codec, requires GPL licensed native dependencies                                                                |
-| LZO    | org.apache.hadoop.hbase.io.compress.aircompressor.LzoCodec    | Pure Java implementation                                                                                                      |
+| LZO    | org.apache.hadoop.hbase.io.compress.pure.LzoCodec    | Pure Java implementation, the default                                                                                         |
 | SNAPPY | org.apache.hadoop.io.compress.SnappyCodec                     | Hadoop codec, implemented with snappy-java, data compatible with the default                                                  |
 | SNAPPY | org.apache.hadoop.hbase.io.compress.pure.SnappyCodec | Pure Java implementation, the default                                                                                         |
 | SNAPPY | org.apache.hadoop.hbase.io.compress.xerial.SnappyCodec        | Implemented with [snappy-java](https://github.com/xerial/snappy-java), not in the shaded artifacts                            |
@@ -394,11 +395,9 @@ See [brand.new.compressor](/docs/troubleshooting#logs-flooded-with-2011-01-10-12
 
 #### Install Hadoop Native LZO Support
 
+The default codec for LZO is HBase's Java codec, described below, which needs no native code.
 HBase cannot ship with the Hadoop native LZO codec because of incompatibility between HBase, which uses an Apache Software License (ASL) and LZO, which uses a GPL license.
-See the [Hadoop-LZO at Twitter](https://github.com/twitter/hadoop-lzo/blob/master/README.md) for information on configuring LZO support for HBase.
-
-If you depend upon LZO compression, consider using the pure Java and ASL licensed
-AirCompressor LZO codec option instead of the Hadoop native default, or configure your
+If you choose to use the Hadoop native LZO codec instead, see the [Hadoop-LZO at Twitter](https://github.com/twitter/hadoop-lzo/blob/master/README.md) for information on configuring it, and consider configuring your
 RegionServers to fail to start if native LZO support is not available.
 See [hbase.regionserver.codecs](/docs/compression#enforce-compression-settings-on-a-regionserver).
 
@@ -426,6 +425,60 @@ using them, set in site configuration:
   <value>org.apache.hadoop.io.compress.Lz4Codec</value>
 </property>
 ```
+
+#### LZO
+
+The default codec for LZO is HBase's Java codec,
+`org.apache.hadoop.hbase.io.compress.pure.LzoCodec`. Like the default SNAPPY and LZ4
+codecs it is in the hbase-compression-java module, so it is present wherever HBase's server
+classes are, and it needs no native libraries. Before, the default was hadoop-lzo's
+`com.hadoop.compression.lzo.LzoCodec`, which HBase cannot ship and which needs GPL licensed native
+libraries.
+
+HBase's Java codec uses the same block framing as hadoop-lzo's codec, the framing of Hadoop's block
+compression streams, and the same LZO1X compressed format, so data written with either codec can
+be read with the other. The Java codec reads chunks larger than its own buffer, including the
+larger chunks hadoop-lzo writes with its default buffer size. It writes chunks of at most 64 KB, which hadoop-lzo
+reads with its default configuration, so a cluster can return to hadoop-lzo after writing data
+with the Java codec.
+
+This compatibility follows from the shared framing and block format. It has been tested with data
+the Java codec wrote at the chunk sizes hadoop-lzo writes, not with data written by hadoop-lzo
+itself. If you have data written by hadoop-lzo, verify that the Java codec reads it before relying
+on it, for example by exporting a snapshot of a table to a test cluster that uses the Java codec
+and reading all of the table there.
+
+To keep using hadoop-lzo, set in site configuration:
+
+```xml
+<property>
+  <name>hbase.io.compress.lzo.codec</name>
+  <value>com.hadoop.compression.lzo.LzoCodec</value>
+</property>
+```
+
+#### BZIP2
+
+The default codec for BZIP2 is HBase's Java codec,
+`org.apache.hadoop.hbase.io.compress.pure.BZip2Codec`, in the
+hbase-compression-java module. It needs no native libraries. Before, the default was
+Hadoop's `org.apache.hadoop.io.compress.BZip2Codec`, which HBase could only use for BZIP2 when
+Hadoop's native library with bzip2 support was loaded.
+
+HBase's Java codec writes standard bzip2 streams with the largest block size, 900 KB, as Hadoop's
+codec does by default, and reads standard bzip2 streams of any block size. Data written with either
+codec can be read with the other, so the codec can be changed without rewriting existing data. To
+keep using Hadoop's codec, set in site configuration:
+
+```xml
+<property>
+  <name>hbase.io.compress.bzip2.codec</name>
+  <value>org.apache.hadoop.io.compress.BZip2Codec</value>
+</property>
+```
+
+bzip2 compresses well but is much slower than the other algorithms, especially when compressing.
+It is best suited to data that is written once and rarely read.
 
 #### CompressionTest
 
