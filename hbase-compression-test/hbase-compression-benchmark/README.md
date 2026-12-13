@@ -62,7 +62,7 @@ Options are passed as `--name=value`, lists separated by commas:
 | Option | Default | Meaning |
 |---|---|---|
 | `--suites` | `KERNEL,HBASE` | which benchmark classes to run |
-| `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_NEG5,ZSTD_1,ZSTD_3,ZSTD_9` |
+| `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_NEG5,ZSTD_1,ZSTD_3,ZSTD_9,BZIP2` |
 | `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM` |
 | `--inputs` | all | input classes, see below |
 | `--directions` | both | `COMPRESS,DECOMPRESS` |
@@ -81,7 +81,7 @@ about 300 benchmarks, so a full run takes one to two hours. Restrict
 
 ## What is measured
 
-Algorithms: SNAPPY, LZ4, LZO, and ZSTD at levels -5, 1, 3 (the default) and 9.
+Algorithms: SNAPPY, LZ4, LZO, ZSTD at levels -5, 1, 3 (the default) and 9, and BZIP2.
 
 Implementations:
 
@@ -158,3 +158,9 @@ inputs the columns are spread over three families.
   libhadoop. Hadoop's Zstandard codec needs a libhadoop built with zstd
   support, and LZO is not part of Hadoop at all; when these do not load, the
   report says so.
+- bzip2 is a stream format. Both bzip2 codecs do their work in the streams they
+  create, so the kernel suite measures BZIP2 through the codec's streams, one
+  stream per buffer, rather than through a compressor and decompressor.
+  Without Hadoop's native library, Hadoop's BZip2Codec uses its pure Java
+  streams, and it cannot provide the pooled compressor the HBase paths need,
+  so on the HBase suite HADOOP BZIP2 loads only with the native library.

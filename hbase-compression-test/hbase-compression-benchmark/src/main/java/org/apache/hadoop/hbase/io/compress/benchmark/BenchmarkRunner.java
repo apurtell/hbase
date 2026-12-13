@@ -51,7 +51,7 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * Options, each written as --name=value, lists separated by commas:
  * <ul>
  * <li>--suites: KERNEL, HBASE (default both)</li>
- * <li>--algorithms: SNAPPY, LZ4, LZO, ZSTD_NEG5, ZSTD_1, ZSTD_3, ZSTD_9 (default all)</li>
+ * <li>--algorithms: SNAPPY, LZ4, LZO, ZSTD_NEG5, ZSTD_1, ZSTD_3, ZSTD_9, BZIP2 (default all)</li>
  * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM, JAVA_DIRECT, JAVA_MIXED, JAVA_STREAM (default
  * all)</li>
  * <li>--inputs: the {@link InputClass} names (default all)</li>
@@ -158,7 +158,7 @@ public final class BenchmarkRunner {
       return suite == Suite.HBASE;
     }
     if (impl == Impl.JNI) {
-      return algo != Algo.LZO;
+      return algo.hasJniImpl();
     }
     if (impl == Impl.JAVA_DIRECT || impl == Impl.JAVA_MIXED) {
       return suite == Suite.KERNEL;

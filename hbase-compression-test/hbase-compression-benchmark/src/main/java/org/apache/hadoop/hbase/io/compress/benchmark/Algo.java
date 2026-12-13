@@ -32,7 +32,8 @@ public enum Algo {
   ZSTD_NEG5(Compression.Algorithm.ZSTD, -5),
   ZSTD_1(Compression.Algorithm.ZSTD, 1),
   ZSTD_3(Compression.Algorithm.ZSTD, 3),
-  ZSTD_9(Compression.Algorithm.ZSTD, 9);
+  ZSTD_9(Compression.Algorithm.ZSTD, 9),
+  BZIP2(Compression.Algorithm.BZIP2, 0);
 
   /** The level HBase's and Hadoop's Zstandard codecs use when none is configured. */
   public static final int ZSTD_DEFAULT_LEVEL = 3;
@@ -58,11 +59,17 @@ public enum Algo {
     return algorithm == Compression.Algorithm.ZSTD;
   }
 
+  /** Whether there is a library-backed codec for the algorithm. */
+  public boolean hasJniImpl() {
+    return this != LZO && this != BZIP2;
+  }
+
   /**
    * The implementation whose output the decompression benchmarks read: the library-backed codec
-   * where there is one, so that every decoder of an algorithm reads identical bytes.
+   * where there is one, so that every decoder of an algorithm reads identical bytes. Otherwise
+   * HBase's Java codec, which works through every HBase path without native code.
    */
   public Impl getReferenceImpl() {
-    return this == LZO ? Impl.JAVA : Impl.JNI;
+    return hasJniImpl() ? Impl.JNI : Impl.JAVA;
   }
 }

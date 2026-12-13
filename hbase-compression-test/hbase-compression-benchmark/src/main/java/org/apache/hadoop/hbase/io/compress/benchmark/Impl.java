@@ -75,6 +75,8 @@ public enum Impl {
             return "org.apache.hadoop.hbase.io.compress.pure.LzoCodec";
           case ZSTD:
             return "org.apache.hadoop.hbase.io.compress.pure.ZstdCodec";
+          case BZIP2:
+            return "org.apache.hadoop.hbase.io.compress.pure.BZip2Codec";
           default:
             break;
         }
@@ -103,6 +105,9 @@ public enum Impl {
             return "com.hadoop.compression.lzo.LzoCodec";
           case ZSTD:
             return "org.apache.hadoop.io.compress.ZStandardCodec";
+          case BZIP2:
+            // Pure Java unless Hadoop's native library with bzip2 support is loaded
+            return "org.apache.hadoop.io.compress.BZip2Codec";
           default:
             break;
         }

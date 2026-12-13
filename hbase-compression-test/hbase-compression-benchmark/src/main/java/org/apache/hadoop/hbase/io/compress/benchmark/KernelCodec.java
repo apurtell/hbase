@@ -20,8 +20,11 @@ package org.apache.hadoop.hbase.io.compress.benchmark;
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdCompressCtx;
 import com.github.luben.zstd.ZstdDecompressCtx;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.io.InputStream;
+import java.io.OutputStream;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
@@ -37,7 +40,9 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
+import org.apache.hadoop.io.IOUtils;
 import org.apache.hadoop.io.compress.CompressionCodec;
+import org.apache.hadoop.io.compress.CompressionOutputStream;
 import org.apache.hadoop.util.ReflectionUtils;
 import org.apache.yetus.audience.InterfaceAudience;
 import org.xerial.snappy.Snappy;
@@ -74,6 +79,10 @@ public abstract class KernelCodec {
    * @throws Exception                     if the implementation does not load in this JVM
    */
   public static KernelCodec create(Algo algo, Impl impl) throws Exception {
+    if (algo == Algo.BZIP2 && (impl == Impl.JAVA || impl == Impl.HADOOP)) {
+      return new StreamKernel((CompressionCodec) ReflectionUtils
+        .newInstance(Class.forName(impl.codecClassName(algo)), new Configuration()));
+    }
     switch (impl) {
       case JAVA:
       case JAVA_MIXED: {
@@ -389,6 +398,76 @@ public abstract class KernelCodec {
     public String describe() {
       return codec.getClass().getName() + " " + compressor.getClass().getSimpleName() + "/"
         + decompressor.getClass().getSimpleName();
+    }
+  }
+
+  /**
+   * A codec through the streams it creates, one stream per buffer, for stream formats such as
+   * bzip2, where the codec's streams do the work. This is what HBase asks of the codec for one
+   * HFile block.
+   */
+  static final class StreamKernel extends KernelCodec {
+    private final CompressionCodec codec;
+    private final ArraySink sink = new ArraySink();
+
+    StreamKernel(CompressionCodec codec) {
+      this.codec = codec;
+    }
+
+    @Override
+    public int maxCompressedLength(int length) {
+      return length + length / 100 + 1024;
+    }
+
+    @Override
+    public int compress(byte[] src, int srcLength, byte[] dst) throws IOException {
+      sink.reset(dst);
+      try (CompressionOutputStream out = codec.createOutputStream(sink)) {
+        out.write(src, 0, srcLength);
+        out.finish();
+      }
+      return sink.count;
+    }
+
+    @Override
+    public int decompress(byte[] src, int srcLength, byte[] dst, int dstLength) throws IOException {
+      try (InputStream in = codec.createInputStream(new ByteArrayInputStream(src, 0, srcLength))) {
+        IOUtils.readFully(in, dst, 0, dstLength);
+      }
+      return dstLength;
+    }
+
+    @Override
+    public String describe() {
+      return codec.getClass().getName() + " streams";
+    }
+  }
+
+  /** Writes into a given array. */
+  static final class ArraySink extends OutputStream {
+    private byte[] buf;
+    private int count;
+
+    void reset(byte[] buf) {
+      this.buf = buf;
+      this.count = 0;
+    }
+
+    @Override
+    public void write(int b) throws IOException {
+      if (count >= buf.length) {
+        throw new IOException("Output buffer full");
+      }
+      buf[count++] = (byte) b;
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
+      if (len > buf.length - count) {
+        throw new IOException("Output buffer full");
+      }
+      System.arraycopy(b, off, buf, count, len);
+      count += len;
     }
   }
 }

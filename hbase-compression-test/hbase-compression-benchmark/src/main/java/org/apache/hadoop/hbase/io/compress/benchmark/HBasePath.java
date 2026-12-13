@@ -116,6 +116,8 @@ public abstract class HBasePath {
         return Compression.LZO_CODEC_CLASS_KEY;
       case ZSTD:
         return Compression.ZSTD_CODEC_CLASS_KEY;
+      case BZIP2:
+        return Compression.BZIP2_CODEC_CLASS_KEY;
       default:
         throw new IllegalArgumentException(algorithm.toString());
     }
