@@ -20,39 +20,66 @@ import java.io.OutputStream;
 import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
 import org.apache.yetus.audience.InterfaceAudience;
 
+/**
+ * Writes bzip2 streams, each starting with "BZh". Data written after {@link #finish()} starts a new
+ * stream.
+ */
 // forked from Apache Hadoop
 @InterfaceAudience.Private
 class BZip2HadoopOutputStream extends HadoopOutputStream {
-  private final OutputStream rawOutput;
-  private boolean initialized;
-  private CBZip2OutputStream output;
+  private static final byte[] SIGNATURE = { 'B', 'Z' };
+  static final int DEFAULT_BLOCK_SIZE = 9;
 
-  public BZip2HadoopOutputStream(OutputStream out) {
+  private final OutputStream rawOutput;
+  private final CBZip2OutputStream encoder;
+  private final int blockSize100k;
+  private boolean initialized;
+  // Whether this stream has started a bzip2 stream and not finished it
+  private boolean streamOpen;
+
+  BZip2HadoopOutputStream(OutputStream out) {
+    this(out, new CBZip2OutputStream(), DEFAULT_BLOCK_SIZE);
+  }
+
+  /**
+   * Writes to the given output with the given encoder, which this stream uses until it is closed,
+   * and the given block size, in units of 100 KB, from 1 to 9.
+   */
+  BZip2HadoopOutputStream(OutputStream out, CBZip2OutputStream encoder, int blockSize100k) {
+    if (blockSize100k < 1 || blockSize100k > 9) {
+      throw new IllegalArgumentException(
+        "bzip2 block size must be between 1 and 9, not " + blockSize100k);
+    }
     this.rawOutput = requireNonNull(out, "out is null");
+    this.encoder = requireNonNull(encoder, "encoder is null");
+    this.blockSize100k = blockSize100k;
   }
 
   @Override
   public void write(int b) throws IOException {
     openStreamIfNecessary();
-    output.write(b);
+    encoder.write(b);
   }
 
   @Override
   public void write(byte[] b, int off, int len) throws IOException {
     openStreamIfNecessary();
-    output.write(b, off, len);
+    encoder.write(b, off, len);
   }
 
   @Override
   public void finish() throws IOException {
-    if (output != null) {
-      output.finish();
-      output = null;
+    if (streamOpen) {
+      streamOpen = false;
+      encoder.finish();
     }
   }
 
   @Override
   public void flush() throws IOException {
+    if (streamOpen) {
+      encoder.flush();
+    }
     rawOutput.flush();
   }
 
@@ -70,12 +97,13 @@ class BZip2HadoopOutputStream extends HadoopOutputStream {
   }
 
   private void openStreamIfNecessary() throws IOException {
-    if (output == null) {
+    if (!streamOpen) {
       initialized = true;
       // write magic
-      rawOutput.write(new byte[] { 'B', 'Z' });
+      rawOutput.write(SIGNATURE);
       // open new block
-      output = new CBZip2OutputStream(rawOutput);
+      encoder.start(rawOutput, blockSize100k);
+      streamOpen = true;
     }
   }
 }

@@ -13,203 +13,75 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.bzip2;
 
+import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.BASE_BLOCK_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.G_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.MAX_ALPHA_SIZE;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.MAX_SELECTORS;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.N_GROUPS;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.RUN_A;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.RUN_B;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Arrays;
+import java.util.Objects;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * An output stream that compresses into the BZip2 format (without the file header chars) into
- * another stream.
+ * Compresses data into the bzip2 format, without the leading "BZ" signature, which the caller
+ * writes.
  * <p>
- * The compression requires large amounts of memory. Thus you should call the {@link #close()
- * close()} method as soon as possible, to force <tt>CBZip2OutputStream</tt> to release the
- * allocated memory.
- * </p>
+ * One instance writes one stream at a time and can be used for any number of streams, one after
+ * another: {@link #start(OutputStream, int)} begins a stream and {@link #finish()} completes it.
+ * The working memory is kept from one stream to the next, so a caller that writes many streams,
+ * such as a pooled compressor, allocates it once. It is allocated when first needed and grows with
+ * the blocks the instance compresses, up to what the block size of a stream requires, so a stream
+ * with little data needs little memory. At the largest block size, 900 KB, the working memory is
+ * about ten times the block size.
  * <p>
- * You can shrink the amount of allocated memory and maybe raise the compression speed by choosing a
- * lower blocksize, which in turn may cause a lower compression ratio. You can avoid unnecessary
- * memory allocation by avoiding using a blocksize which is bigger than the size of the input.
- * </p>
- * <p>
- * You can compute the memory usage for compressing by the following formula:
- * </p>
- *
- * <pre>
- * &lt;code&gt;400k + (9 * blocksize)&lt;/code&gt;.
- * </pre>
- * <p>
- * To get the memory required for decompression by {@link CBZip2InputStream CBZip2InputStream} use
- * </p>
- *
- * <pre>
- * &lt;code&gt;65k + (5 * blocksize)&lt;/code&gt;.
- * </pre>
- * <table width="100%" border="1">
- * <colgroup> <col width="33%" /> <col width="33%" /> <col width="33%" /> </colgroup>
- * <tr>
- * <th colspan="3">Memory usage by blocksize</th>
- * </tr>
- * <tr>
- * <th align="right">Blocksize</th>
- * <th align="right">Compression<br>
- * memory usage</th>
- * <th align="right">Decompression<br>
- * memory usage</th>
- * </tr>
- * <tr>
- * <td align="right">100k</td>
- * <td align="right">1300k</td>
- * <td align="right">565k</td>
- * </tr>
- * <tr>
- * <td align="right">200k</td>
- * <td align="right">2200k</td>
- * <td align="right">1065k</td>
- * </tr>
- * <tr>
- * <td align="right">300k</td>
- * <td align="right">3100k</td>
- * <td align="right">1565k</td>
- * </tr>
- * <tr>
- * <td align="right">400k</td>
- * <td align="right">4000k</td>
- * <td align="right">2065k</td>
- * </tr>
- * <tr>
- * <td align="right">500k</td>
- * <td align="right">4900k</td>
- * <td align="right">2565k</td>
- * </tr>
- * <tr>
- * <td align="right">600k</td>
- * <td align="right">5800k</td>
- * <td align="right">3065k</td>
- * </tr>
- * <tr>
- * <td align="right">700k</td>
- * <td align="right">6700k</td>
- * <td align="right">3565k</td>
- * </tr>
- * <tr>
- * <td align="right">800k</td>
- * <td align="right">7600k</td>
- * <td align="right">4065k</td>
- * </tr>
- * <tr>
- * <td align="right">900k</td>
- * <td align="right">8500k</td>
- * <td align="right">4565k</td>
- * </tr>
- * </table>
- * <p>
- * For decompression <tt>CBZip2InputStream</tt> allocates less memory if the bzipped input is
- * smaller than one block.
- * </p>
+ * Blocks are sorted with the main sort of bzip2, or with its fallback sort for blocks smaller than
+ * 10000 bytes and for blocks the main sort finds too repetitive, as libbz2 does. Blocks are never
+ * randomised.
  * <p>
  * Instances of this class are not thread safe.
- * </p>
- * <p>
- * TODO: Update to BZip2 1.0.1
- * </p>
  */
 // forked from Apache Hadoop
 @InterfaceAudience.Private
-class CBZip2OutputStream extends OutputStream {
+public class CBZip2OutputStream extends OutputStream {
   /**
    * The maximum supported block size <tt> == 9</tt>.
    */
   private static final int MAX_BLOCK_SIZE = 9;
-  private static final int[] R_NUMS =
-    { 619, 720, 127, 481, 931, 816, 813, 233, 566, 247, 985, 724, 205, 454, 863, 491, 741, 242, 949,
-      214, 733, 859, 335, 708, 621, 574, 73, 654, 730, 472, 419, 436, 278, 496, 867, 210, 399, 680,
-      480, 51, 878, 465, 811, 169, 869, 675, 611, 697, 867, 561, 862, 687, 507, 283, 482, 129, 807,
-      591, 733, 623, 150, 238, 59, 379, 684, 877, 625, 169, 643, 105, 170, 607, 520, 932, 727, 476,
-      693, 425, 174, 647, 73, 122, 335, 530, 442, 853, 695, 249, 445, 515, 909, 545, 703, 919, 874,
-      474, 882, 500, 594, 612, 641, 801, 220, 162, 819, 984, 589, 513, 495, 799, 161, 604, 958, 533,
-      221, 400, 386, 867, 600, 782, 382, 596, 414, 171, 516, 375, 682, 485, 911, 276, 98, 553, 163,
-      354, 666, 933, 424, 341, 533, 870, 227, 730, 475, 186, 263, 647, 537, 686, 600, 224, 469, 68,
-      770, 919, 190, 373, 294, 822, 808, 206, 184, 943, 795, 384, 383, 461, 404, 758, 839, 887, 715,
-      67, 618, 276, 204, 918, 873, 777, 604, 560, 951, 160, 578, 722, 79, 804, 96, 409, 713, 940,
-      652, 934, 970, 447, 318, 353, 859, 672, 112, 785, 645, 863, 803, 350, 139, 93, 354, 99, 820,
-      908, 609, 772, 154, 274, 580, 184, 79, 626, 630, 742, 653, 282, 762, 623, 680, 81, 927, 626,
-      789, 125, 411, 521, 938, 300, 821, 78, 343, 175, 128, 250, 170, 774, 972, 275, 999, 639, 495,
-      78, 352, 126, 857, 956, 358, 619, 580, 124, 737, 594, 701, 612, 669, 112, 134, 694, 363, 992,
-      809, 743, 168, 974, 944, 375, 748, 52, 600, 747, 642, 182, 862, 81, 344, 805, 988, 739, 511,
-      655, 814, 334, 249, 515, 897, 955, 664, 981, 649, 113, 974, 459, 893, 228, 433, 837, 553, 268,
-      926, 240, 102, 654, 459, 51, 686, 754, 806, 760, 493, 403, 415, 394, 687, 700, 946, 670, 656,
-      610, 738, 392, 760, 799, 887, 653, 978, 321, 576, 617, 626, 502, 894, 679, 243, 440, 680, 879,
-      194, 572, 640, 724, 926, 56, 204, 700, 707, 151, 457, 449, 797, 195, 791, 558, 945, 679, 297,
-      59, 87, 824, 713, 663, 412, 693, 342, 606, 134, 108, 571, 364, 631, 212, 174, 643, 304, 329,
-      343, 97, 430, 751, 497, 314, 983, 374, 822, 928, 140, 206, 73, 263, 980, 736, 876, 478, 430,
-      305, 170, 514, 364, 692, 829, 82, 855, 953, 676, 246, 369, 970, 294, 750, 807, 827, 150, 790,
-      288, 923, 804, 378, 215, 828, 592, 281, 565, 555, 710, 82, 896, 831, 547, 261, 524, 462, 293,
-      465, 502, 56, 661, 821, 976, 991, 658, 869, 905, 758, 745, 193, 768, 550, 608, 933, 378, 286,
-      215, 979, 792, 961, 61, 688, 793, 644, 986, 403, 106, 366, 905, 644, 372, 567, 466, 434, 645,
-      210, 389, 550, 919, 135, 780, 773, 635, 389, 707, 100, 626, 958, 165, 504, 920, 176, 193, 713,
-      857, 265, 203, 50, 668, 108, 645, 990, 626, 197, 510, 357, 358, 850, 858, 364, 936, 638 };
   private static final int N_ITERS = 4;
   private static final int NUM_OVERSHOOT_BYTES = 20;
 
-  /**
-   * This constant is accessible by subclasses for historical purposes. If you don't know what it
-   * means then you don't need it.
-   */
   private static final int SET_MASK = (1 << 21);
-
-  /**
-   * This constant is accessible by subclasses for historical purposes. If you don't know what it
-   * means then you don't need it.
-   */
   private static final int CLEAR_MASK = (~SET_MASK);
-
-  /**
-   * This constant is accessible by subclasses for historical purposes. If you don't know what it
-   * means then you don't need it.
-   */
   private static final int GREATER_ICOST = 15;
-
-  /**
-   * This constant is accessible by subclasses for historical purposes. If you don't know what it
-   * means then you don't need it.
-   */
   private static final int LESSER_ICOST = 0;
-
-  /**
-   * This constant is accessible by subclasses for historical purposes. If you don't know what it
-   * means then you don't need it.
-   */
   private static final int SMALL_THRESH = 20;
-
-  /**
-   * This constant is accessible by subclasses for historical purposes. If you don't know what it
-   * means then you don't need it.
-   */
   private static final int DEPTH_THRESH = 10;
-
-  /**
-   * This constant is accessible by subclasses for historical purposes. If you don't know what it
-   * means then you don't need it.
-   */
   private static final int WORK_FACTOR = 30;
 
   /**
-   * This constant is accessible by subclasses for historical purposes. If you don't know what it
-   * means then you don't need it.
-   * <p>
    * If you are ever unlucky/improbable enough to get a stack overflow whilst sorting, increase the
    * following constant and try again. In practice I have never seen the stack go above 27 elems, so
    * the following limit seems very generous.
-   * </p>
    */
   private static final int QSORT_STACK_SIZE = 1000;
+
+  /**
+   * Blocks smaller than this are sorted with the fallback sort, which needs no 64K-entry frequency
+   * table and is faster on small blocks. The same threshold as libbz2.
+   */
+  private static final int FALLBACK_THRESHOLD = 10000;
+  private static final int FALLBACK_QSORT_SMALL_THRESH = 10;
+  private static final int FALLBACK_QSORT_STACK_SIZE = 100;
+
+  /** Initial capacity of the block buffer, which grows as data is written. */
+  private static final int INITIAL_BLOCK_CAPACITY = 4096;
+
+  /** Size of the buffer that collects the compressed bytes before they are written out. */
+  private static final int OUTPUT_BUFFER_SIZE = 8192;
 
   /**
    * Knuth's increments seem to work better than Incerpi-Sedgewick here. Possibly because the number
@@ -218,14 +90,14 @@ class CBZip2OutputStream extends OutputStream {
   private static final int[] INCS =
     { 1, 4, 13, 40, 121, 364, 1093, 3280, 9841, 29524, 88573, 265720, 797161, 2391484 };
 
-  private static void hbMakeCodeLengths(final byte[] len, final int[] freq, final Data dat,
-    final int alphaSize, final int maxLen) {
+  private void hbMakeCodeLengths(final byte[] len, final int[] freq, final int alphaSize,
+    final int maxLen) {
     /*
      * Nodes and heap entries run from 1. Entry 0 for both the heap and nodes is a sentinel.
      */
-    final int[] heap = dat.heap;
-    final int[] weight = dat.weight;
-    final int[] parent = dat.parent;
+    final int[] heap = this.heap;
+    final int[] weight = this.weight;
+    final int[] parent = this.parent;
 
     for (int i = alphaSize; --i >= 0;) {
       weight[i + 1] = (freq[i] == 0 ? 1 : freq[i]) << 8;
@@ -359,6 +231,29 @@ class CBZip2OutputStream extends OutputStream {
     }
   }
 
+  // State of the current stream
+
+  /** Where the current stream is written, or null when no stream is open. */
+  private OutputStream out;
+
+  /**
+   * In the range 1 .. 9 while a stream is open. The block size of the current stream is 100000 *
+   * this number.
+   */
+  private int blockSize100k;
+  private int allowableBlockSize;
+  private int combinedCRC;
+  private final Crc32 crc32 = new Crc32();
+
+  // Bit and byte output
+
+  private int bsBuff;
+  private int bsLive;
+  private final byte[] outBuf = new byte[OUTPUT_BUFFER_SIZE];
+  private int outPos;
+
+  // State of the current block
+
   /**
    * Index of the last char in the block, so the block size == last + 1.
    */
@@ -369,41 +264,68 @@ class CBZip2OutputStream extends OutputStream {
    */
   private int origPtr;
 
-  /**
-   * Always: in the range 0 .. 9. The current block size is 100000 * this number.
-   */
-  private final int blockSize100k;
-
-  private boolean blockRandomised;
-
-  private int bsBuff;
-  private int bsLive;
-  private final Crc32 crc32 = new Crc32();
-
   private int nInUse;
-
   private int nMTF;
 
   /*
-   * Used when sorting. If too many long comparisons happen, we stop sorting, randomise the block
-   * slightly, and try again.
+   * Used when sorting. If too many long comparisons happen, the main sort stops and the block is
+   * sorted with the fallback sort.
    */
   private int workDone;
   private int workLimit;
-  private boolean firstAttempt;
 
   private int currentChar = -1;
   private int runLength;
 
-  private int combinedCRC;
-  private int allowableBlockSize;
+  // Working memory. Small tables are allocated with the instance. The block-sized arrays are
+  // allocated when first needed and grow with the blocks, up to what the block size requires. The
+  // tables only the main sort uses are allocated the first time it runs.
+
+  private final boolean[] inUse = new boolean[256];
+  private final byte[] unseqToSeq = new byte[256];
+  private final int[] mtfFreq = new int[MAX_ALPHA_SIZE];
+  private final byte[] generateMTFValuesYy = new byte[256];
+  private final byte[][] sendMTFValuesLen = new byte[N_GROUPS][MAX_ALPHA_SIZE];
+  private final int[][] sendMTFValuesRfreq = new int[N_GROUPS][MAX_ALPHA_SIZE];
+  private final int[] sendMTFValuesFave = new int[N_GROUPS];
+  private final short[] sendMTFValuesCost = new short[N_GROUPS];
+  private final int[][] sendMTFValuesCode = new int[N_GROUPS][MAX_ALPHA_SIZE];
+  private final byte[] sendMTFValues2Pos = new byte[N_GROUPS];
+  private final boolean[] sentMTFValues4InUse16 = new boolean[16];
+  private final int[] heap = new int[MAX_ALPHA_SIZE + 2];
+  private final int[] weight = new int[MAX_ALPHA_SIZE * 2];
+  private final int[] parent = new int[MAX_ALPHA_SIZE * 2];
+  private final int[] fallbackFtab = new int[257];
+  private final int[] fallbackStackLo = new int[FALLBACK_QSORT_STACK_SIZE];
+  private final int[] fallbackStackHi = new int[FALLBACK_QSORT_STACK_SIZE];
+
+  private byte[] selector = new byte[0];
+  private byte[] selectorMtf = new byte[0];
+
+  /** The block, from index 1, with room after it for the overshoot area of the main sort. */
+  private byte[] block;
+  private int[] fmap = new int[0];
+  /**
+   * Shared by the main sort, which uses it as the quadrant array, and the move-to-front coding,
+   * which uses it for the coded symbols. Both are used only temporarily and independently.
+   */
+  private char[] sfmap = new char[0];
+  private int[] eclass = new int[0];
+  private int[] bhtab = new int[0];
+
+  private int[] ftab;
+  private int[] stackLl;
+  private int[] stackHh;
+  private int[] stackDd;
+  private int[] mainSortRunningOrder;
+  private int[] mainSortCopy;
+  private boolean[] mainSortBigDone;
 
   /**
-   * All memory intensive stuff.
+   * Creates a compressor with no stream open. Call {@link #start(OutputStream, int)} to begin one.
    */
-  private Data data;
-
-  private OutputStream out;
+  public CBZip2OutputStream() {
+  }
 
   /**
    * Constructs a new <tt>CBZip2OutputStream</tt> with a block size of 900k.
@@ -416,33 +338,68 @@ class CBZip2OutputStream extends OutputStream {
    * @throws NullPointerException if <code>out == null</code>.
    */
   public CBZip2OutputStream(final OutputStream out) throws IOException {
-    this(out, MAX_BLOCK_SIZE);
+    start(out, MAX_BLOCK_SIZE);
   }
 
   /**
-   * Constructs a new <tt>CBZip2OutputStream</tt> with specified block size.
-   * <p>
-   * <b>Attention: </b>The caller is responsible to write the two BZip2 magic bytes <tt>"BZ"</tt> to
-   * the specified stream prior to calling this constructor.
-   * </p>
-   * @param out       the destination stream.
-   * @param blockSize the blockSize as 100k units.
-   * @throws IOException              if an I/O error occurs in the specified stream.
-   * @throws IllegalArgumentException if <code>(blockSize < 1) || (blockSize > 9)</code>.
-   * @throws NullPointerException     if <code>out == null</code>.
-   * @see #MAX_BLOCK_SIZE
+   * Begins a new stream, written to the given output, with the given block size. The caller is
+   * responsible for writing the two signature bytes "BZ" before this call. Any stream this instance
+   * was writing and did not finish is abandoned.
+   * @param out           the destination
+   * @param blockSize100k the block size in units of 100 KB, 1 to 9
+   * @throws IllegalArgumentException if the block size is out of range
    */
-  private CBZip2OutputStream(final OutputStream out, final int blockSize) throws IOException {
-    if (blockSize < 1) {
-      throw new IllegalArgumentException("blockSize(" + blockSize + ") < 1");
+  public void start(final OutputStream out, final int blockSize100k) throws IOException {
+    if (blockSize100k < 1 || blockSize100k > MAX_BLOCK_SIZE) {
+      throw new IllegalArgumentException(
+        "blockSize(" + blockSize100k + ") must be between 1 and " + MAX_BLOCK_SIZE);
     }
-    if (blockSize > 9) {
-      throw new IllegalArgumentException("blockSize(" + blockSize + ") > 9");
+    this.out = Objects.requireNonNull(out, "out is null");
+    this.blockSize100k = blockSize100k;
+    this.bsBuff = 0;
+    this.bsLive = 0;
+    this.outPos = 0;
+    this.combinedCRC = 0;
+    this.currentChar = -1;
+    this.runLength = 0;
+    if (this.block == null) {
+      this.block = new byte[Math.min(INITIAL_BLOCK_CAPACITY, maxBlockArrayLength())];
     }
 
-    this.blockSize100k = blockSize;
-    this.out = out;
-    init();
+    /*
+     * Write `magic' bytes h indicating file-format == huffmanised, followed by a digit indicating
+     * blockSize100k.
+     */
+    bsPutUByte('h');
+    bsPutUByte((int) '0' + this.blockSize100k);
+
+    initBlock();
+  }
+
+  /** Returns whether a stream is open, that is started and not yet finished. */
+  public boolean isStarted() {
+    return out != null;
+  }
+
+  /** The length of the block array the block size of the current stream needs at most. */
+  private int maxBlockArrayLength() {
+    return this.blockSize100k * BASE_BLOCK_SIZE + 1 + NUM_OVERSHOOT_BYTES;
+  }
+
+  /**
+   * Returns a capacity for an array that must hold at least {@code needed} entries: the next power
+   * of two, but no more than {@code max}, and never less than {@code needed}.
+   */
+  private static int capacity(int needed, int max) {
+    int c = needed <= 1024 ? 1024 : Integer.highestOneBit(needed - 1) << 1;
+    return Math.max(needed, Math.min(c, max));
+  }
+
+  private byte[] growBlock(int needed) {
+    byte[] newBlock = new byte[capacity(needed, maxBlockArrayLength())];
+    System.arraycopy(this.block, 0, newBlock, 0, this.last + 2);
+    this.block = newBlock;
+    return newBlock;
   }
 
   @Override
@@ -459,45 +416,46 @@ class CBZip2OutputStream extends OutputStream {
 
     if (lastShadow < this.allowableBlockSize) {
       final int currentCharShadow = this.currentChar;
-      final Data dataShadow = this.data;
-      dataShadow.inUse[currentCharShadow] = true;
+      final boolean[] inUseShadow = this.inUse;
+      inUseShadow[currentCharShadow] = true;
       final byte ch = (byte) currentCharShadow;
 
       int runLengthShadow = this.runLength;
       this.crc32.updateCRC(currentCharShadow, runLengthShadow);
 
+      byte[] block = this.block;
+      if (lastShadow + 6 >= block.length) {
+        block = growBlock(lastShadow + 7);
+      }
+
       switch (runLengthShadow) {
         case 1:
-          dataShadow.block[lastShadow + 2] = ch;
+          block[lastShadow + 2] = ch;
           this.last = lastShadow + 1;
           break;
 
         case 2:
-          dataShadow.block[lastShadow + 2] = ch;
-          dataShadow.block[lastShadow + 3] = ch;
+          block[lastShadow + 2] = ch;
+          block[lastShadow + 3] = ch;
           this.last = lastShadow + 2;
           break;
 
-        case 3: {
-          final byte[] block = dataShadow.block;
+        case 3:
           block[lastShadow + 2] = ch;
           block[lastShadow + 3] = ch;
           block[lastShadow + 4] = ch;
           this.last = lastShadow + 3;
-        }
           break;
 
-        default: {
+        default:
           runLengthShadow -= 4;
-          dataShadow.inUse[runLengthShadow] = true;
-          final byte[] block = dataShadow.block;
+          inUseShadow[runLengthShadow] = true;
           block[lastShadow + 2] = ch;
           block[lastShadow + 3] = ch;
           block[lastShadow + 4] = ch;
           block[lastShadow + 5] = ch;
           block[lastShadow + 6] = (byte) runLengthShadow;
           this.last = lastShadow + 5;
-        }
           break;
       }
     } else {
@@ -508,15 +466,9 @@ class CBZip2OutputStream extends OutputStream {
   }
 
   /**
-   * Overridden to close the stream.
+   * Completes the current stream, writing everything that is buffered to the output. The output is
+   * not closed. The working memory is kept for the next stream. Does nothing if no stream is open.
    */
-  @SuppressWarnings("checkstyle:NoFinalizer")
-  @Override
-  protected void finalize() throws Throwable {
-    finish();
-    super.finalize();
-  }
-
   public void finish() throws IOException {
     if (out != null) {
       try {
@@ -526,51 +478,36 @@ class CBZip2OutputStream extends OutputStream {
         this.currentChar = -1;
         endBlock();
         endCompression();
+        drain();
       } finally {
         this.out = null;
-        this.data = null;
       }
     }
   }
 
   @Override
   public void close() throws IOException {
-    if (out != null) {
-      OutputStream outShadow = this.out;
+    OutputStream outShadow = this.out;
+    if (outShadow != null) {
       try {
         finish();
-        outShadow.close();
-        outShadow = null;
       } finally {
         outShadow.close();
       }
     }
   }
 
+  /**
+   * Writes the compressed bytes buffered so far to the output and flushes it. The bits of a byte
+   * that is not complete yet, and the block being collected, stay buffered.
+   */
   @Override
   public void flush() throws IOException {
     OutputStream outShadow = this.out;
     if (outShadow != null) {
+      drain();
       outShadow.flush();
     }
-  }
-
-  private void init() throws IOException {
-    // write magic: done by caller who created this stream
-    // this.out.write('B');
-    // this.out.write('Z');
-
-    this.data = new Data(this.blockSize100k);
-
-    /*
-     * Write `magic' bytes h indicating file-format == huffmanised, followed by a digit indicating
-     * blockSize100k.
-     */
-    bsPutUByte('h');
-    bsPutUByte((int) '0' + this.blockSize100k);
-
-    this.combinedCRC = 0;
-    initBlock();
   }
 
   private void initBlock() {
@@ -579,13 +516,13 @@ class CBZip2OutputStream extends OutputStream {
     this.last = -1;
     // ch = 0;
 
-    boolean[] inUse = this.data.inUse;
+    boolean[] inUse = this.inUse;
     for (int i = 256; --i >= 0;) {
       inUse[i] = false;
     }
 
     /* 20 is just a paranoia constant */
-    this.allowableBlockSize = (this.blockSize100k * BZip2Constants.BASE_BLOCK_SIZE) - 20;
+    this.allowableBlockSize = (this.blockSize100k * BASE_BLOCK_SIZE) - 20;
   }
 
   private void endBlock() throws IOException {
@@ -620,12 +557,8 @@ class CBZip2OutputStream extends OutputStream {
     /* Now the block's CRC, so it is in a known place. */
     bsPutInt(blockCRC);
 
-    /* Now a single bit indicating randomisation. */
-    if (this.blockRandomised) {
-      bsW(1, 1);
-    } else {
-      bsW(1, 0);
-    }
+    /* Now a single bit indicating randomisation, which this compressor never uses. */
+    bsW(1, 0);
 
     /* Finally, block's contents proper. */
     moveToFrontCodeAndSend();
@@ -704,24 +637,56 @@ class CBZip2OutputStream extends OutputStream {
     }
   }
 
-  private void bsFinishedWithStream() throws IOException {
-    while (this.bsLive > 0) {
-      int ch = this.bsBuff >> 24;
-      this.out.write(ch); // write 8-bit
-      this.bsBuff <<= 8;
-      this.bsLive -= 8;
+  // Byte output. Compressed bytes are collected in outBuf and written to the output when it is
+  // full, at the end of a stream, and on flush. The coding loops that write many bits first make
+  // sure that outBuf has room for what they write, then write to it directly.
+
+  /** Writes the collected compressed bytes to the output. */
+  private void drain() throws IOException {
+    if (this.outPos > 0) {
+      this.out.write(this.outBuf, 0, this.outPos);
+      this.outPos = 0;
     }
   }
 
+  /**
+   * Returns the position in outBuf at which the caller may write the given number of bytes, which
+   * is the given position unless the collected bytes had to be written out first.
+   */
+  private int reserve(int pos, int bytes) throws IOException {
+    if (pos > OUTPUT_BUFFER_SIZE - bytes) {
+      this.outPos = pos;
+      drain();
+      return 0;
+    }
+    return pos;
+  }
+
+  private void bsFinishedWithStream() throws IOException {
+    int pos = reserve(this.outPos, 8);
+    while (this.bsLive > 0) {
+      int ch = this.bsBuff >> 24;
+      this.outBuf[pos++] = (byte) ch; // write 8-bit
+      this.bsBuff <<= 8;
+      this.bsLive -= 8;
+    }
+    this.bsLive = 0;
+    this.outPos = pos;
+  }
+
   private void bsW(final int n, final int v) throws IOException {
-    final OutputStream outShadow = this.out;
     int bsLiveShadow = this.bsLive;
     int bsBuffShadow = this.bsBuff;
 
-    while (bsLiveShadow >= 8) {
-      outShadow.write(bsBuffShadow >> 24); // write 8-bit
-      bsBuffShadow <<= 8;
-      bsLiveShadow -= 8;
+    if (bsLiveShadow >= 8) {
+      final byte[] buf = this.outBuf;
+      int pos = reserve(this.outPos, 4);
+      while (bsLiveShadow >= 8) {
+        buf[pos++] = (byte) (bsBuffShadow >> 24); // write 8-bit
+        bsBuffShadow <<= 8;
+        bsLiveShadow -= 8;
+      }
+      this.outPos = pos;
     }
 
     this.bsBuff = bsBuffShadow | (v << (32 - bsLiveShadow - n));
@@ -740,7 +705,7 @@ class CBZip2OutputStream extends OutputStream {
   }
 
   private void sendMTFValues() throws IOException {
-    final byte[][] len = this.data.sendMTFValuesLen;
+    final byte[][] len = this.sendMTFValuesLen;
     final int alphaSize = this.nInUse + 2;
 
     for (int t = N_GROUPS; --t >= 0;) {
@@ -786,8 +751,8 @@ class CBZip2OutputStream extends OutputStream {
   }
 
   private void sendMTFValues0(final int nGroups, final int alphaSize) {
-    final byte[][] len = this.data.sendMTFValuesLen;
-    final int[] mtfFreq = this.data.mtfFreq;
+    final byte[][] len = this.sendMTFValuesLen;
+    final int[] mtfFreq = this.mtfFreq;
 
     int remF = this.nMTF;
     int gs = 0;
@@ -820,20 +785,24 @@ class CBZip2OutputStream extends OutputStream {
   }
 
   private int sendMTFValues1(final int nGroups, final int alphaSize) {
-    final Data dataShadow = this.data;
-    final int[][] rfreq = dataShadow.sendMTFValuesRfreq;
-    final int[] fave = dataShadow.sendMTFValuesFave;
-    final short[] cost = dataShadow.sendMTFValuesCost;
-    final char[] sfmap = dataShadow.sfmap;
-    final byte[] selector = dataShadow.selector;
-    final byte[][] len = dataShadow.sendMTFValuesLen;
+    final int[][] rfreq = this.sendMTFValuesRfreq;
+    final int[] fave = this.sendMTFValuesFave;
+    final short[] cost = this.sendMTFValuesCost;
+    final char[] sfmap = this.sfmap;
+    final int nMTFShadow = this.nMTF;
+    final int maxSelectors = (nMTFShadow + G_SIZE - 1) / G_SIZE;
+    if (this.selector.length < maxSelectors) {
+      this.selector = new byte[maxSelectors];
+      this.selectorMtf = new byte[maxSelectors];
+    }
+    final byte[] selector = this.selector;
+    final byte[][] len = this.sendMTFValuesLen;
     final byte[] len0 = len[0];
     final byte[] len1 = len[1];
     final byte[] len2 = len[2];
     final byte[] len3 = len[3];
     final byte[] len4 = len[4];
     final byte[] len5 = len[5];
-    final int nMTFShadow = this.nMTF;
 
     int nSelectors = 0;
 
@@ -928,7 +897,7 @@ class CBZip2OutputStream extends OutputStream {
        * Recompute the tables based on the accumulated frequencies.
        */
       for (int t = 0; t < nGroups; t++) {
-        hbMakeCodeLengths(len[t], rfreq[t], this.data, alphaSize, 20);
+        hbMakeCodeLengths(len[t], rfreq[t], alphaSize, 20);
       }
     }
 
@@ -938,15 +907,16 @@ class CBZip2OutputStream extends OutputStream {
   private void sendMTFValues2(final int nGroups, final int nSelectors) {
     // assert (nGroups < 8) : nGroups;
 
-    final Data dataShadow = this.data;
-    byte[] pos = dataShadow.sendMTFValues2Pos;
+    byte[] pos = this.sendMTFValues2Pos;
+    final byte[] selector = this.selector;
+    final byte[] selectorMtf = this.selectorMtf;
 
     for (int i = nGroups; --i >= 0;) {
       pos[i] = (byte) i;
     }
 
     for (int i = 0; i < nSelectors; i++) {
-      final byte llI = dataShadow.selector[i];
+      final byte llI = selector[i];
       byte tmp = pos[0];
       int j = 0;
 
@@ -958,13 +928,13 @@ class CBZip2OutputStream extends OutputStream {
       }
 
       pos[0] = tmp;
-      dataShadow.selectorMtf[i] = (byte) j;
+      selectorMtf[i] = (byte) j;
     }
   }
 
   private void sendMTFValues3(final int nGroups, final int alphaSize) {
-    int[][] code = this.data.sendMTFValuesCode;
-    byte[][] len = this.data.sendMTFValuesLen;
+    int[][] code = this.sendMTFValuesCode;
+    byte[][] len = this.sendMTFValuesLen;
 
     for (int t = 0; t < nGroups; t++) {
       int minLen = 32;
@@ -988,8 +958,8 @@ class CBZip2OutputStream extends OutputStream {
   }
 
   private void sendMTFValues4() throws IOException {
-    final boolean[] inUse = this.data.inUse;
-    final boolean[] inUse16 = this.data.sentMTFValues4InUse16;
+    final boolean[] inUse = this.inUse;
+    final boolean[] inUse16 = this.sentMTFValues4InUse16;
 
     for (int i = 16; --i >= 0;) {
       inUse16[i] = false;
@@ -1006,7 +976,9 @@ class CBZip2OutputStream extends OutputStream {
       bsW(1, inUse16[i] ? 1 : 0);
     }
 
-    final OutputStream outShadow = this.out;
+    final byte[] buf = this.outBuf;
+    // At most 256 bits follow
+    int pos = reserve(this.outPos, 40);
     int bsLiveShadow = this.bsLive;
     int bsBuffShadow = this.bsBuff;
 
@@ -1016,7 +988,7 @@ class CBZip2OutputStream extends OutputStream {
         for (int j = 0; j < 16; j++) {
           // inlined: bsW(1, inUse[i16 + j] ? 1 : 0);
           while (bsLiveShadow >= 8) {
-            outShadow.write(bsBuffShadow >> 24); // write 8-bit
+            buf[pos++] = (byte) (bsBuffShadow >> 24); // write 8-bit
             bsBuffShadow <<= 8;
             bsLiveShadow -= 8;
           }
@@ -1028,6 +1000,7 @@ class CBZip2OutputStream extends OutputStream {
       }
     }
 
+    this.outPos = pos;
     this.bsBuff = bsBuffShadow;
     this.bsLive = bsLiveShadow;
   }
@@ -1036,17 +1009,20 @@ class CBZip2OutputStream extends OutputStream {
     bsW(3, nGroups);
     bsW(15, nSelectors);
 
-    final OutputStream outShadow = this.out;
-    final byte[] selectorMtf = this.data.selectorMtf;
+    final byte[] buf = this.outBuf;
+    final byte[] selectorMtf = this.selectorMtf;
 
+    int pos = this.outPos;
     int bsLiveShadow = this.bsLive;
     int bsBuffShadow = this.bsBuff;
 
     for (int i = 0; i < nSelectors; i++) {
+      // Each selector takes at most 6 bits
+      pos = reserve(pos, 8);
       for (int j = 0, hj = selectorMtf[i] & 0xff; j < hj; j++) {
         // inlined: bsW(1, 1);
         while (bsLiveShadow >= 8) {
-          outShadow.write(bsBuffShadow >> 24);
+          buf[pos++] = (byte) (bsBuffShadow >> 24);
           bsBuffShadow <<= 8;
           bsLiveShadow -= 8;
         }
@@ -1056,7 +1032,7 @@ class CBZip2OutputStream extends OutputStream {
 
       // inlined: bsW(1, 0);
       while (bsLiveShadow >= 8) {
-        outShadow.write(bsBuffShadow >> 24);
+        buf[pos++] = (byte) (bsBuffShadow >> 24);
         bsBuffShadow <<= 8;
         bsLiveShadow -= 8;
       }
@@ -1064,24 +1040,28 @@ class CBZip2OutputStream extends OutputStream {
       bsLiveShadow++;
     }
 
+    this.outPos = pos;
     this.bsBuff = bsBuffShadow;
     this.bsLive = bsLiveShadow;
   }
 
   private void sendMTFValues6(final int nGroups, final int alphaSize) throws IOException {
-    final byte[][] len = this.data.sendMTFValuesLen;
-    final OutputStream outShadow = this.out;
+    final byte[][] len = this.sendMTFValuesLen;
+    final byte[] buf = this.outBuf;
 
+    int pos = this.outPos;
     int bsLiveShadow = this.bsLive;
     int bsBuffShadow = this.bsBuff;
 
     for (int t = 0; t < nGroups; t++) {
+      // A table takes at most 5 + 258 * 41 bits
+      pos = reserve(pos, 1400);
       byte[] lenT = len[t];
       int curr = lenT[0] & 0xff;
 
       // inlined: bsW(5, curr);
       while (bsLiveShadow >= 8) {
-        outShadow.write(bsBuffShadow >> 24); // write 8-bit
+        buf[pos++] = (byte) (bsBuffShadow >> 24); // write 8-bit
         bsBuffShadow <<= 8;
         bsLiveShadow -= 8;
       }
@@ -1093,7 +1073,7 @@ class CBZip2OutputStream extends OutputStream {
         while (curr < lti) {
           // inlined: bsW(2, 2);
           while (bsLiveShadow >= 8) {
-            outShadow.write(bsBuffShadow >> 24); // write 8-bit
+            buf[pos++] = (byte) (bsBuffShadow >> 24); // write 8-bit
             bsBuffShadow <<= 8;
             bsLiveShadow -= 8;
           }
@@ -1106,7 +1086,7 @@ class CBZip2OutputStream extends OutputStream {
         while (curr > lti) {
           // inlined: bsW(2, 3);
           while (bsLiveShadow >= 8) {
-            outShadow.write(bsBuffShadow >> 24); // write 8-bit
+            buf[pos++] = (byte) (bsBuffShadow >> 24); // write 8-bit
             bsBuffShadow <<= 8;
             bsLiveShadow -= 8;
           }
@@ -1118,7 +1098,7 @@ class CBZip2OutputStream extends OutputStream {
 
         // inlined: bsW(1, 0);
         while (bsLiveShadow >= 8) {
-          outShadow.write(bsBuffShadow >> 24); // write 8-bit
+          buf[pos++] = (byte) (bsBuffShadow >> 24); // write 8-bit
           bsBuffShadow <<= 8;
           bsLiveShadow -= 8;
         }
@@ -1127,25 +1107,28 @@ class CBZip2OutputStream extends OutputStream {
       }
     }
 
+    this.outPos = pos;
     this.bsBuff = bsBuffShadow;
     this.bsLive = bsLiveShadow;
   }
 
   private void sendMTFValues7() throws IOException {
-    final Data dataShadow = this.data;
-    final byte[][] len = dataShadow.sendMTFValuesLen;
-    final int[][] code = dataShadow.sendMTFValuesCode;
-    final OutputStream outShadow = this.out;
-    final byte[] selector = dataShadow.selector;
-    final char[] sfmap = dataShadow.sfmap;
+    final byte[][] len = this.sendMTFValuesLen;
+    final int[][] code = this.sendMTFValuesCode;
+    final byte[] buf = this.outBuf;
+    final byte[] selector = this.selector;
+    final char[] sfmap = this.sfmap;
     final int nMTFShadow = this.nMTF;
 
     int selCtr = 0;
 
+    int pos = this.outPos;
     int bsLiveShadow = this.bsLive;
     int bsBuffShadow = this.bsBuff;
 
     for (int gs = 0; gs < nMTFShadow;) {
+      // A group of 50 symbols takes at most 50 * 20 bits
+      pos = reserve(pos, 132);
       final int ge = Math.min(gs + G_SIZE - 1, nMTFShadow - 1);
       final int selectorSelCtr = selector[selCtr] & 0xff;
       final int[] codeSelCtr = code[selectorSelCtr];
@@ -1157,7 +1140,7 @@ class CBZip2OutputStream extends OutputStream {
         // inlined: bsW(lenSelCtr[sfmapI] & 0xff,
         // codeSelCtr[sfmapI]);
         while (bsLiveShadow >= 8) {
-          outShadow.write(bsBuffShadow >> 24);
+          buf[pos++] = (byte) (bsBuffShadow >> 24);
           bsBuffShadow <<= 8;
           bsLiveShadow -= 8;
         }
@@ -1172,6 +1155,7 @@ class CBZip2OutputStream extends OutputStream {
       selCtr++;
     }
 
+    this.outPos = pos;
     this.bsBuff = bsBuffShadow;
     this.bsLive = bsLiveShadow;
   }
@@ -1189,13 +1173,14 @@ class CBZip2OutputStream extends OutputStream {
    * unrolling has shown a noticeable performance improvement on JRE 1.4.2 (Linux i586 / HotSpot
    * Client). Of course it depends on the JIT compiler of the vm.
    * </p>
+   * @return whether the sort has done more work than allowed, and should be abandoned
    */
   @SuppressWarnings({ "checkstyle:InnerAssignment", "checkstyle:EmptyBlock",
     "checkstyle:MethodLength" })
-  private boolean mainSimpleSort(final Data dataShadow, final int lo, final int hi, final int d) {
+  private boolean mainSimpleSort(final int lo, final int hi, final int d) {
     final int bigN = hi - lo + 1;
     if (bigN < 2) {
-      return this.firstAttempt && (this.workDone > this.workLimit);
+      return this.workDone > this.workLimit;
     }
 
     int hp = 0;
@@ -1203,12 +1188,11 @@ class CBZip2OutputStream extends OutputStream {
       hp++;
     }
 
-    final int[] fmap = dataShadow.fmap;
-    final char[] quadrant = dataShadow.quadrant;
-    final byte[] block = dataShadow.block;
+    final int[] fmap = this.fmap;
+    final char[] quadrant = this.sfmap;
+    final byte[] block = this.block;
     final int lastShadow = this.last;
     final int lastPlus1 = lastShadow + 1;
-    final boolean firstAttemptShadow = this.firstAttempt;
     final int workLimitShadow = this.workLimit;
     int workDoneShadow = this.workDone;
 
@@ -1358,14 +1342,14 @@ class CBZip2OutputStream extends OutputStream {
           fmap[j] = v;
         }
 
-        if (firstAttemptShadow && (i <= hi) && (workDoneShadow > workLimitShadow)) {
+        if ((i <= hi) && (workDoneShadow > workLimitShadow)) {
           break HP;
         }
       }
     }
 
     this.workDone = workDoneShadow;
-    return firstAttemptShadow && (workDoneShadow > workLimitShadow);
+    return workDoneShadow > workLimitShadow;
   }
 
   private static void vswap(int[] fmap, int p1, int p2, int n) {
@@ -1382,21 +1366,30 @@ class CBZip2OutputStream extends OutputStream {
   }
 
   private void blockSort() {
-    this.workLimit = WORK_FACTOR * this.last;
-    this.workDone = 0;
-    this.blockRandomised = false;
-    this.firstAttempt = true;
-    mainSort();
-
-    if (this.firstAttempt && (this.workDone > this.workLimit)) {
-      randomiseBlock();
-      this.workLimit = 0;
-      this.workDone = 0;
-      this.firstAttempt = false;
-      mainSort();
+    final int nblock = this.last + 1;
+    if (this.fmap.length < nblock) {
+      this.fmap = new int[capacity(nblock, this.blockSize100k * BASE_BLOCK_SIZE)];
+    }
+    // The main sort reads the block, and the quadrant array it keeps in sfmap, up to
+    // NUM_OVERSHOOT_BYTES + 1 entries past the end of the block. Both arrays get as much room
+    // again, as the fixed size arrays of the original implementation had. The move-to-front
+    // coding uses sfmap for at most nblock + 1 symbols.
+    final int needed = nblock + 2 * (NUM_OVERSHOOT_BYTES + 1);
+    if (this.sfmap.length < needed) {
+      this.sfmap = new char[capacity(needed, maxBlockArrayLength())];
+    }
+    if (this.block.length < needed) {
+      growBlock(needed);
     }
 
-    int[] fmap = this.data.fmap;
+    // The byte before the first in the block, for the rotation that starts at the first
+    this.block[0] = this.block[nblock];
+
+    if (nblock < FALLBACK_THRESHOLD || !mainSort()) {
+      fallbackSort(nblock);
+    }
+
+    int[] fmap = this.fmap;
     this.origPtr = -1;
     for (int i = 0, lastShadow = this.last; i <= lastShadow; i++) {
       if (fmap[i] == 0) {
@@ -1408,13 +1401,14 @@ class CBZip2OutputStream extends OutputStream {
 
   /**
    * Method "mainQSort3", file "blocksort.c", BZip2 1.0.2
+   * @return whether the sort has done more work than allowed, and should be abandoned
    */
-  private void mainQSort3(final Data dataShadow, final int loSt, final int hiSt, final int dSt) {
-    final int[] stackLl = dataShadow.stackLl;
-    final int[] stackHh = dataShadow.stackHh;
-    final int[] stackDd = dataShadow.stackDd;
-    final int[] fmap = dataShadow.fmap;
-    final byte[] block = dataShadow.block;
+  private boolean mainQSort3(final int loSt, final int hiSt, final int dSt) {
+    final int[] stackLl = this.stackLl;
+    final int[] stackHh = this.stackHh;
+    final int[] stackDd = this.stackDd;
+    final int[] fmap = this.fmap;
+    final byte[] block = this.block;
 
     stackLl[0] = loSt;
     stackHh[0] = hiSt;
@@ -1426,8 +1420,8 @@ class CBZip2OutputStream extends OutputStream {
       final int d = stackDd[sp];
 
       if ((hi - lo < SMALL_THRESH) || (d > DEPTH_THRESH)) {
-        if (mainSimpleSort(dataShadow, lo, hi, d)) {
-          return;
+        if (mainSimpleSort(lo, hi, d)) {
+          return true;
         }
       } else {
         final int d1 = d + 1;
@@ -1507,21 +1501,36 @@ class CBZip2OutputStream extends OutputStream {
         }
       }
     }
+    return false;
   }
 
+  /**
+   * The main sort of bzip2. Gives up when the block is so repetitive that sorting it takes more
+   * comparisons than allowed.
+   * @return whether the block was sorted
+   */
   @SuppressWarnings("checkstyle:MethodLength")
-  private void mainSort() {
-    final Data dataShadow = this.data;
-    final int[] runningOrder = dataShadow.mainSortRunningOrder;
-    final int[] copy = dataShadow.mainSortCopy;
-    final boolean[] bigDone = dataShadow.mainSortBigDone;
-    final int[] ftab = dataShadow.ftab;
-    final byte[] block = dataShadow.block;
-    final int[] fmap = dataShadow.fmap;
-    final char[] quadrant = dataShadow.quadrant;
+  private boolean mainSort() {
+    if (this.ftab == null) {
+      this.ftab = new int[65537];
+      this.stackLl = new int[QSORT_STACK_SIZE];
+      this.stackHh = new int[QSORT_STACK_SIZE];
+      this.stackDd = new int[QSORT_STACK_SIZE];
+      this.mainSortRunningOrder = new int[256];
+      this.mainSortCopy = new int[256];
+      this.mainSortBigDone = new boolean[256];
+    }
+    final int[] runningOrder = this.mainSortRunningOrder;
+    final int[] copy = this.mainSortCopy;
+    final boolean[] bigDone = this.mainSortBigDone;
+    final int[] ftab = this.ftab;
+    final byte[] block = this.block;
+    final int[] fmap = this.fmap;
+    final char[] quadrant = this.sfmap;
     final int lastShadow = this.last;
+    this.workLimit = WORK_FACTOR * lastShadow;
+    this.workDone = 0;
     final int workLimitShadow = this.workLimit;
-    final boolean firstAttemptShadow = this.firstAttempt;
 
     // Set up the 2-byte frequency table
     for (int i = 65537; --i >= 0;) {
@@ -1612,9 +1621,8 @@ class CBZip2OutputStream extends OutputStream {
           final int lo = ftabSb & CLEAR_MASK;
           final int hi = (ftab[sb + 1] & CLEAR_MASK) - 1;
           if (hi > lo) {
-            mainQSort3(dataShadow, lo, hi, 2);
-            if (firstAttemptShadow && (this.workDone > workLimitShadow)) {
-              return;
+            if (mainQSort3(lo, hi, 2) || this.workDone > workLimitShadow) {
+              return false;
             }
           }
           ftab[sb] = ftabSb | SET_MASK;
@@ -1671,47 +1679,301 @@ class CBZip2OutputStream extends OutputStream {
         }
       }
     }
+    return true;
   }
 
-  private void randomiseBlock() {
-    final boolean[] inUse = this.data.inUse;
-    final byte[] block = this.data.block;
-    final int lastShadow = this.last;
+  // The fallback sort of bzip2 (function "fallbackSort", file "blocksort.c", bzip2 1.0.6), which
+  // refines buckets of rotations sorted by their first 1, 2, 4, ... bytes until all are distinct.
+  // Its time does not depend on how repetitive the block is. Here the block stays in place, and
+  // the equivalence classes have their own array. The bucket boundaries are bits in bhtab.
 
-    for (int i = 256; --i >= 0;) {
-      inUse[i] = false;
+  private static void setBh(int[] bhtab, int i) {
+    bhtab[i >> 5] |= 1 << (i & 31);
+  }
+
+  private static void clearBh(int[] bhtab, int i) {
+    bhtab[i >> 5] &= ~(1 << (i & 31));
+  }
+
+  private static boolean isSetBh(int[] bhtab, int i) {
+    return (bhtab[i >> 5] & (1 << (i & 31))) != 0;
+  }
+
+  private void fallbackSort(final int nblock) {
+    final byte[] block = this.block;
+    final int[] fmap = this.fmap;
+    if (this.eclass.length < nblock) {
+      this.eclass = new int[capacity(nblock, this.blockSize100k * BASE_BLOCK_SIZE)];
+    }
+    final int[] eclass = this.eclass;
+    // Room for a bit per position, the sentinel bits after the block, and a spare word
+    final int nBhtab = ((nblock + 64) >> 5) + 2;
+    if (this.bhtab.length < nBhtab) {
+      this.bhtab = new int[nBhtab];
+    }
+    final int[] bhtab = this.bhtab;
+    final int[] ftab = this.fallbackFtab;
+
+    /*
+     * Initial 1-char radix sort to generate initial fmap and initial BH bits.
+     */
+    for (int i = 0; i < 257; i++) {
+      ftab[i] = 0;
+    }
+    for (int i = 0; i < nblock; i++) {
+      ftab[block[i + 1] & 0xff]++;
+    }
+    for (int i = 1; i < 257; i++) {
+      ftab[i] += ftab[i - 1];
+    }
+    for (int i = 0; i < nblock; i++) {
+      final int j = block[i + 1] & 0xff;
+      final int k = ftab[j] - 1;
+      ftab[j] = k;
+      fmap[k] = i;
     }
 
-    int rNToGo = 0;
-    int rTPos = 0;
-    for (int i = 0, j = 1; i <= lastShadow; i = j, j++) {
-      if (rNToGo == 0) {
-        rNToGo = (char) R_NUMS[rTPos];
-        if (++rTPos == 512) {
-          rTPos = 0;
+    Arrays.fill(bhtab, 0, nBhtab, 0);
+    for (int i = 0; i < 256; i++) {
+      setBh(bhtab, ftab[i]);
+    }
+
+    /*
+     * Inductively refine the buckets. Kind-of an "exponential radix sort" (!), inspired by the
+     * Manber-Myers suffix array construction algorithm.
+     */
+
+    /*-- set sentinel bits for block-end detection --*/
+    for (int i = 0; i < 32; i++) {
+      setBh(bhtab, nblock + 2 * i);
+      clearBh(bhtab, nblock + 2 * i + 1);
+    }
+
+    /*-- the log(N) loop --*/
+    int h = 1;
+    while (true) {
+      int j = 0;
+      for (int i = 0; i < nblock; i++) {
+        if (isSetBh(bhtab, i)) {
+          j = i;
+        }
+        int k = fmap[i] - h;
+        if (k < 0) {
+          k += nblock;
+        }
+        eclass[k] = j;
+      }
+
+      int nNotDone = 0;
+      int r = -1;
+      while (true) {
+        /*-- find the next non-singleton bucket --*/
+        int k = r + 1;
+        while (isSetBh(bhtab, k) && (k & 0x1f) != 0) {
+          k++;
+        }
+        if (isSetBh(bhtab, k)) {
+          while (bhtab[k >> 5] == 0xffffffff) {
+            k += 32;
+          }
+          while (isSetBh(bhtab, k)) {
+            k++;
+          }
+        }
+        final int l = k - 1;
+        if (l >= nblock) {
+          break;
+        }
+        while (!isSetBh(bhtab, k) && (k & 0x1f) != 0) {
+          k++;
+        }
+        if (!isSetBh(bhtab, k)) {
+          while (bhtab[k >> 5] == 0) {
+            k += 32;
+          }
+          while (!isSetBh(bhtab, k)) {
+            k++;
+          }
+        }
+        r = k - 1;
+        if (r >= nblock) {
+          break;
+        }
+
+        /*-- now [l, r] bracket current bucket --*/
+        if (r > l) {
+          nNotDone += (r - l + 1);
+          fallbackQSort3(fmap, eclass, l, r);
+
+          /*-- scan bucket and generate header bits-- */
+          int cc = -1;
+          for (int i = l; i <= r; i++) {
+            final int cc1 = eclass[fmap[i]];
+            if (cc != cc1) {
+              setBh(bhtab, i);
+              cc = cc1;
+            }
+          }
         }
       }
 
-      rNToGo--;
-      block[j] ^= ((rNToGo == 1) ? 1 : 0);
+      h *= 2;
+      if (h > nblock || nNotDone == 0) {
+        break;
+      }
+    }
+  }
 
-      // handle 16 bit signed numbers
-      inUse[block[j] & 0xff] = true;
+  private void fallbackQSort3(final int[] fmap, final int[] eclass, final int loSt,
+    final int hiSt) {
+    final int[] stackLo = this.fallbackStackLo;
+    final int[] stackHi = this.fallbackStackHi;
+    int r = 0;
+    int sp = 0;
+    stackLo[sp] = loSt;
+    stackHi[sp] = hiSt;
+    sp++;
+
+    while (sp > 0) {
+      sp--;
+      final int lo = stackLo[sp];
+      final int hi = stackHi[sp];
+      if (hi - lo < FALLBACK_QSORT_SMALL_THRESH) {
+        fallbackSimpleSort(fmap, eclass, lo, hi);
+        continue;
+      }
+
+      /*
+       * Random partitioning. Median of 3 sometimes fails to avoid bad cases. Median of 9 seems to
+       * help but looks rather expensive. This too seems to work but is cheaper. Guidance for the
+       * magic constants 7621 and 32768 is taken from Sedgewick's algorithms book, chapter 35.
+       */
+      r = ((r * 7621) + 1) % 32768;
+      final int r3 = r % 3;
+      final int med;
+      if (r3 == 0) {
+        med = eclass[fmap[lo]];
+      } else if (r3 == 1) {
+        med = eclass[fmap[(lo + hi) >>> 1]];
+      } else {
+        med = eclass[fmap[hi]];
+      }
+
+      int unLo = lo;
+      int ltLo = lo;
+      int unHi = hi;
+      int gtHi = hi;
+
+      while (true) {
+        while (unLo <= unHi) {
+          final int n = eclass[fmap[unLo]] - med;
+          if (n == 0) {
+            final int t = fmap[unLo];
+            fmap[unLo] = fmap[ltLo];
+            fmap[ltLo] = t;
+            ltLo++;
+            unLo++;
+            continue;
+          }
+          if (n > 0) {
+            break;
+          }
+          unLo++;
+        }
+        while (unLo <= unHi) {
+          final int n = eclass[fmap[unHi]] - med;
+          if (n == 0) {
+            final int t = fmap[unHi];
+            fmap[unHi] = fmap[gtHi];
+            fmap[gtHi] = t;
+            gtHi--;
+            unHi--;
+            continue;
+          }
+          if (n < 0) {
+            break;
+          }
+          unHi--;
+        }
+        if (unLo > unHi) {
+          break;
+        }
+        final int t = fmap[unLo];
+        fmap[unLo] = fmap[unHi];
+        fmap[unHi] = t;
+        unLo++;
+        unHi--;
+      }
+
+      if (gtHi < ltLo) {
+        continue;
+      }
+
+      int n = Math.min(ltLo - lo, unLo - ltLo);
+      vswap(fmap, lo, unLo - n, n);
+      int m = Math.min(hi - gtHi, gtHi - unHi);
+      vswap(fmap, unLo, hi - m + 1, m);
+
+      n = lo + unLo - ltLo - 1;
+      m = hi - (gtHi - unHi) + 1;
+
+      // Sort the smaller part first, which bounds the stack depth
+      if (n - lo > hi - m) {
+        stackLo[sp] = lo;
+        stackHi[sp] = n;
+        sp++;
+        stackLo[sp] = m;
+        stackHi[sp] = hi;
+        sp++;
+      } else {
+        stackLo[sp] = m;
+        stackHi[sp] = hi;
+        sp++;
+        stackLo[sp] = lo;
+        stackHi[sp] = n;
+        sp++;
+      }
+    }
+  }
+
+  private static void fallbackSimpleSort(final int[] fmap, final int[] eclass, final int lo,
+    final int hi) {
+    if (lo == hi) {
+      return;
     }
 
-    this.blockRandomised = true;
+    if (hi - lo > 3) {
+      for (int i = hi - 4; i >= lo; i--) {
+        final int tmp = fmap[i];
+        final int ecTmp = eclass[tmp];
+        int j = i + 4;
+        for (; j <= hi && ecTmp > eclass[fmap[j]]; j += 4) {
+          fmap[j - 4] = fmap[j];
+        }
+        fmap[j - 4] = tmp;
+      }
+    }
+
+    for (int i = hi - 1; i >= lo; i--) {
+      final int tmp = fmap[i];
+      final int ecTmp = eclass[tmp];
+      int j = i + 1;
+      for (; j <= hi && ecTmp > eclass[fmap[j]]; j++) {
+        fmap[j - 1] = fmap[j];
+      }
+      fmap[j - 1] = tmp;
+    }
   }
 
   private void generateMTFValues() {
     final int lastShadow = this.last;
-    final Data dataShadow = this.data;
-    final boolean[] inUse = dataShadow.inUse;
-    final byte[] block = dataShadow.block;
-    final int[] fmap = dataShadow.fmap;
-    final char[] sfmap = dataShadow.sfmap;
-    final int[] mtfFreq = dataShadow.mtfFreq;
-    final byte[] unseqToSeq = dataShadow.unseqToSeq;
-    final byte[] yy = dataShadow.generateMTFValuesYy;
+    final boolean[] inUse = this.inUse;
+    final byte[] block = this.block;
+    final int[] fmap = this.fmap;
+    final char[] sfmap = this.sfmap;
+    final int[] mtfFreq = this.mtfFreq;
+    final byte[] unseqToSeq = this.unseqToSeq;
+    final byte[] yy = this.generateMTFValuesYy;
 
     // make maps
     int nInUseShadow = 0;
@@ -1803,63 +2065,5 @@ class CBZip2OutputStream extends OutputStream {
     sfmap[wr] = (char) eob;
     mtfFreq[eob]++;
     this.nMTF = wr + 1;
-  }
-
-  private static final class Data {
-    // with blockSize 900k
-    final boolean[] inUse = new boolean[256]; // 256 byte
-    final byte[] unseqToSeq = new byte[256]; // 256 byte
-    final int[] mtfFreq = new int[MAX_ALPHA_SIZE]; // 1032 byte
-    final byte[] selector = new byte[MAX_SELECTORS]; // 18002 byte
-    final byte[] selectorMtf = new byte[MAX_SELECTORS]; // 18002 byte
-
-    final byte[] generateMTFValuesYy = new byte[256]; // 256 byte
-    final byte[][] sendMTFValuesLen = new byte[N_GROUPS][MAX_ALPHA_SIZE]; // 1548
-    // byte
-    final int[][] sendMTFValuesRfreq = new int[N_GROUPS][MAX_ALPHA_SIZE]; // 6192
-    // byte
-    final int[] sendMTFValuesFave = new int[N_GROUPS]; // 24 byte
-    final short[] sendMTFValuesCost = new short[N_GROUPS]; // 12 byte
-    final int[][] sendMTFValuesCode = new int[N_GROUPS][MAX_ALPHA_SIZE]; // 6192
-    // byte
-    final byte[] sendMTFValues2Pos = new byte[N_GROUPS]; // 6 byte
-    final boolean[] sentMTFValues4InUse16 = new boolean[16]; // 16 byte
-
-    final int[] stackLl = new int[QSORT_STACK_SIZE]; // 4000 byte
-    final int[] stackHh = new int[QSORT_STACK_SIZE]; // 4000 byte
-    final int[] stackDd = new int[QSORT_STACK_SIZE]; // 4000 byte
-
-    final int[] mainSortRunningOrder = new int[256]; // 1024 byte
-    final int[] mainSortCopy = new int[256]; // 1024 byte
-    final boolean[] mainSortBigDone = new boolean[256]; // 256 byte
-
-    final int[] heap = new int[MAX_ALPHA_SIZE + 2]; // 1040 byte
-    final int[] weight = new int[MAX_ALPHA_SIZE * 2]; // 2064 byte
-    final int[] parent = new int[MAX_ALPHA_SIZE * 2]; // 2064 byte
-
-    final int[] ftab = new int[65537]; // 262148 byte
-    // ------------
-    // 333408 byte
-
-    final byte[] block; // 900021 byte
-    final int[] fmap; // 3600000 byte
-    final char[] sfmap; // 3600000 byte
-    // ------------
-    // 8433529 byte
-    // ============
-
-    /**
-     * Array instance identical to sfmap, both are used only temporarily and independently, so we do
-     * not need to allocate additional memory.
-     */
-    final char[] quadrant;
-
-    Data(int blockSize100k) {
-      final int n = blockSize100k * BZip2Constants.BASE_BLOCK_SIZE;
-      this.block = new byte[(n + 1 + NUM_OVERSHOOT_BYTES)];
-      this.fmap = new int[n];
-      this.sfmap = new char[2 * n];
-      this.quadrant = this.sfmap;
-    }
   }
 }

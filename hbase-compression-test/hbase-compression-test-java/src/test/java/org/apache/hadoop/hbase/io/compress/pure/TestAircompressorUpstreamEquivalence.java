@@ -537,12 +537,7 @@ public class TestAircompressorUpstreamEquivalence {
     };
   }
 
-  @Test
-  public void testBzip2Streams() {
-    checkStreams("bzip2",
-      hbaseStreams(new org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2HadoopStreams()),
-      upstreamStreams(new io.airlift.compress.bzip2.BZip2HadoopStreams()));
-  }
+  // bzip2 is compared in TestBZip2UpstreamEquivalence
 
   @Test
   public void testZstdHadoopStreams() {

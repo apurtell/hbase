@@ -167,6 +167,54 @@ public class TestBZip2HadoopCompatibility extends HadoopCodecCompatibilityTestBa
     }
   }
 
+  private static byte[] compress(CompressionCodec codec, Compressor compressor, byte[] input)
+    throws IOException {
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    try (CompressionOutputStream out = codec.createOutputStream(baos, compressor)) {
+      out.write(input);
+    }
+    return baos.toByteArray();
+  }
+
+  /**
+   * One compressor and one decompressor used for one stream after another, of different sizes, as
+   * when taken from a codec pool, write the same bytes as new ones and read them back.
+   */
+  @Test
+  public void testReusedCompressorAndDecompressor() throws Exception {
+    CompressionCodec hbase = newCodec(HBASE_CODEC, conf());
+    CompressionCodec hadoop = newCodec(HADOOP_CODEC, conf());
+    Compressor compressor = hbase.createCompressor();
+    Decompressor decompressor = hbase.createDecompressor();
+    List<byte[]> inputs = new ArrayList<>();
+    inputs.add(zipf(1024 * 1024 + 300 * 1024, 2, 14L));
+    inputs.add(smallInput());
+    inputs.add(new byte[0]);
+    inputs.add(randomInput(64 * 1024, 15L));
+    inputs.add(zipf(5000, 2, 16L));
+    inputs.add(zipf(950 * 1024, 3, 17L));
+    inputs.add(new byte[] { 1 });
+    for (int round = 0; round < 2; round++) {
+      for (byte[] input : inputs) {
+        String what = "round " + round + ", input of " + input.length;
+        byte[] reused = compress(hbase, compressor, input);
+        compressor.reset();
+        assertArrayEquals(compress(hbase, input, input.length), reused, what);
+        assertArrayEquals(input, decompress(hadoop, reused, input.length), what);
+        byte[] plain = new byte[input.length];
+        try (CompressionInputStream in =
+          hbase.createInputStream(new ByteArrayInputStream(reused), decompressor)) {
+          IOUtils.readFully(in, plain, 0, plain.length);
+          assertEquals(-1, in.read(), what);
+        }
+        decompressor.reset();
+        assertArrayEquals(input, plain, what);
+      }
+    }
+    compressor.end();
+    decompressor.end();
+  }
+
   /**
    * Standard bzip2 streams written one after another with different block sizes, with and without
    * the leading "BZ", each read from its own input segment.

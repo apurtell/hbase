@@ -24,6 +24,7 @@ import java.io.OutputStream;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2HadoopStreams;
+import org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.CBZip2OutputStream;
 import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopInputStream;
 import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopOutputStream;
 import org.apache.hadoop.io.compress.CompressionCodec;
@@ -44,9 +45,12 @@ import org.apache.yetus.audience.InterfaceAudience;
  * them, one stream per value. See {@link BZip2CompressionInputStream}.
  * <p>
  * bzip2 is a stream format, so as with Hadoop's pure Java implementation the work is done by the
- * streams this codec creates. The compressor and decompressor this codec provides hold no state.
- * They are there so the codec can be pooled and used through the same code paths as other codecs,
- * and they cannot compress or decompress data on their own.
+ * streams this codec creates. The compressor this codec provides holds the working memory of the
+ * output streams, so a pooled compressor lets one stream after another reuse it. That memory is
+ * allocated when first needed and grows with the blocks compressed, up to about ten times the block
+ * size. The decompressor holds no state. The compressor and decompressor are there so the codec can
+ * be pooled and used through the same code paths as other codecs, and they cannot compress or
+ * decompress data on their own.
  */
 @InterfaceAudience.Private
 public class BZip2Codec implements Configurable, CompressionCodec {
@@ -92,13 +96,20 @@ public class BZip2Codec implements Configurable, CompressionCodec {
 
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out) throws IOException {
-    return createOutputStream(out, createCompressor());
+    return new BZip2CompressionOutputStream(out, new CBZip2OutputStream());
   }
 
+  /**
+   * Creates a stream that writes bzip2 streams to the given output. If the given compressor is one
+   * of this codec's, the stream uses its working memory, so the compressor must not be used for
+   * another stream until this one is no longer written.
+   */
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out, Compressor c)
     throws IOException {
-    return new BZip2CompressionOutputStream(out);
+    CBZip2OutputStream encoder =
+      c instanceof BZip2Compressor ? ((BZip2Compressor) c).encoder() : new CBZip2OutputStream();
+    return new BZip2CompressionOutputStream(out, encoder);
   }
 
   @Override
@@ -122,13 +133,16 @@ public class BZip2Codec implements Configurable, CompressionCodec {
   @InterfaceAudience.Private
   public static class BZip2CompressionOutputStream extends CompressionOutputStream {
 
+    private static final byte[] EMPTY = new byte[0];
+    private static final int BLOCK_SIZE = 9;
+
     private final HadoopOutputStream output;
     // Whether data has been written to a stream that is not finished yet
     private boolean streamOpen;
 
-    BZip2CompressionOutputStream(OutputStream out) throws IOException {
+    BZip2CompressionOutputStream(OutputStream out, CBZip2OutputStream encoder) throws IOException {
       super(out);
-      this.output = STREAMS.createOutputStream(out);
+      this.output = STREAMS.createOutputStream(out, encoder, BLOCK_SIZE);
     }
 
     @Override
@@ -151,7 +165,7 @@ public class BZip2Codec implements Configurable, CompressionCodec {
     public void finish() throws IOException {
       if (!streamOpen) {
         // Starts a stream without writing data to it
-        output.write(new byte[0], 0, 0);
+        output.write(EMPTY, 0, 0);
       }
       output.finish();
       streamOpen = false;
@@ -376,10 +390,20 @@ public class BZip2Codec implements Configurable, CompressionCodec {
   }
 
   /**
-   * A placeholder that lets the codec be pooled. The codec's streams do the compression.
+   * Holds the working memory of the codec's output streams, so a pooled compressor lets one stream
+   * after another reuse it. The codec's streams do the compression.
    */
   @InterfaceAudience.Private
   public static class BZip2Compressor implements Compressor {
+
+    private CBZip2OutputStream encoder;
+
+    CBZip2OutputStream encoder() {
+      if (encoder == null) {
+        encoder = new CBZip2OutputStream();
+      }
+      return encoder;
+    }
 
     @Override
     public void setInput(byte[] b, int off, int len) {
@@ -424,10 +448,13 @@ public class BZip2Codec implements Configurable, CompressionCodec {
 
     @Override
     public void reset() {
+      // Nothing to do. Each stream starts the encoder afresh. The working memory is kept.
     }
 
+    /** Releases the working memory. */
     @Override
     public void end() {
+      encoder = null;
     }
 
     @Override

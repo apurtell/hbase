@@ -44,4 +44,14 @@ public class BZip2HadoopStreams implements HadoopStreams {
   public HadoopOutputStream createOutputStream(OutputStream out) {
     return new BZip2HadoopOutputStream(out);
   }
+
+  /**
+   * Creates a stream that writes bzip2 streams of the given block size, in units of 100 KB from 1
+   * to 9, to the given output with the given encoder. The encoder must not be used for anything
+   * else until the stream is closed.
+   */
+  public HadoopOutputStream createOutputStream(OutputStream out, CBZip2OutputStream encoder,
+    int blockSize100k) {
+    return new BZip2HadoopOutputStream(out, encoder, blockSize100k);
+  }
 }
