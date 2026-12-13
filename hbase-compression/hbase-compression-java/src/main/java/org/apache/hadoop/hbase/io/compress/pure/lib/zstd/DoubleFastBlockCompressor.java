@@ -15,8 +15,8 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_INT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
 
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -78,7 +78,7 @@ class DoubleFastBlockCompressor implements BlockCompressor {
       int shortHash = hash(inputBase, input, shortHashBits, matchSearchLength);
       long shortMatchAddress = baseAddress + shortHashTable[shortHash];
 
-      int longHash = hash8(UNSAFE.getLong(inputBase, input), longHashBits);
+      int longHash = hash8(ByteAccess.getLong(inputBase, input), longHashBits);
       long longMatchAddress = baseAddress + longHashTable[longHash];
 
       // update hash tables
@@ -90,8 +90,8 @@ class DoubleFastBlockCompressor implements BlockCompressor {
       int offset;
 
       if (
-        offset1 > 0
-          && UNSAFE.getInt(inputBase, input + 1 - offset1) == UNSAFE.getInt(inputBase, input + 1)
+        offset1 > 0 && ByteAccess.getInt(inputBase, input + 1 - offset1)
+            == ByteAccess.getInt(inputBase, input + 1)
       ) {
         // found a repeated sequence of at least 4 bytes, separated by offset1
         matchLength =
@@ -102,8 +102,8 @@ class DoubleFastBlockCompressor implements BlockCompressor {
       } else {
         // check prefix long match
         if (
-          longMatchAddress > windowBaseAddress
-            && UNSAFE.getLong(inputBase, longMatchAddress) == UNSAFE.getLong(inputBase, input)
+          longMatchAddress > windowBaseAddress && ByteAccess.getLong(inputBase, longMatchAddress)
+              == ByteAccess.getLong(inputBase, input)
         ) {
           matchLength =
             count(inputBase, input + SIZE_OF_LONG, inputEnd, longMatchAddress + SIZE_OF_LONG)
@@ -111,8 +111,8 @@ class DoubleFastBlockCompressor implements BlockCompressor {
           offset = (int) (input - longMatchAddress);
           while (
             input > anchor && longMatchAddress > windowBaseAddress
-              && UNSAFE.getByte(inputBase, input - 1)
-                  == UNSAFE.getByte(inputBase, longMatchAddress - 1)
+              && ByteAccess.getByte(inputBase, input - 1)
+                  == ByteAccess.getByte(inputBase, longMatchAddress - 1)
           ) {
             input--;
             longMatchAddress--;
@@ -121,18 +121,18 @@ class DoubleFastBlockCompressor implements BlockCompressor {
         } else {
           // check prefix short match
           if (
-            shortMatchAddress > windowBaseAddress
-              && UNSAFE.getInt(inputBase, shortMatchAddress) == UNSAFE.getInt(inputBase, input)
+            shortMatchAddress > windowBaseAddress && ByteAccess.getInt(inputBase, shortMatchAddress)
+                == ByteAccess.getInt(inputBase, input)
           ) {
-            int nextOffsetHash = hash8(UNSAFE.getLong(inputBase, input + 1), longHashBits);
+            int nextOffsetHash = hash8(ByteAccess.getLong(inputBase, input + 1), longHashBits);
             long nextOffsetMatchAddress = baseAddress + longHashTable[nextOffsetHash];
             longHashTable[nextOffsetHash] = current + 1;
 
             // check prefix long +1 match
             if (
               nextOffsetMatchAddress > windowBaseAddress
-                && UNSAFE.getLong(inputBase, nextOffsetMatchAddress)
-                    == UNSAFE.getLong(inputBase, input + 1)
+                && ByteAccess.getLong(inputBase, nextOffsetMatchAddress)
+                    == ByteAccess.getLong(inputBase, input + 1)
             ) {
               matchLength = count(inputBase, input + 1 + SIZE_OF_LONG, inputEnd,
                 nextOffsetMatchAddress + SIZE_OF_LONG) + SIZE_OF_LONG;
@@ -140,8 +140,8 @@ class DoubleFastBlockCompressor implements BlockCompressor {
               offset = (int) (input - nextOffsetMatchAddress);
               while (
                 input > anchor && nextOffsetMatchAddress > windowBaseAddress
-                  && UNSAFE.getByte(inputBase, input - 1)
-                      == UNSAFE.getByte(inputBase, nextOffsetMatchAddress - 1)
+                  && ByteAccess.getByte(inputBase, input - 1)
+                      == ByteAccess.getByte(inputBase, nextOffsetMatchAddress - 1)
               ) {
                 input--;
                 nextOffsetMatchAddress--;
@@ -155,8 +155,8 @@ class DoubleFastBlockCompressor implements BlockCompressor {
               offset = (int) (input - shortMatchAddress);
               while (
                 input > anchor && shortMatchAddress > windowBaseAddress
-                  && UNSAFE.getByte(inputBase, input - 1)
-                      == UNSAFE.getByte(inputBase, shortMatchAddress - 1)
+                  && ByteAccess.getByte(inputBase, input - 1)
+                      == ByteAccess.getByte(inputBase, shortMatchAddress - 1)
               ) {
                 input--;
                 shortMatchAddress--;
@@ -181,19 +181,19 @@ class DoubleFastBlockCompressor implements BlockCompressor {
 
       if (input <= inputLimit) {
         // Fill Table
-        longHashTable[hash8(UNSAFE.getLong(inputBase, baseAddress + current + 2), longHashBits)] =
-          current + 2;
+        longHashTable[hash8(ByteAccess.getLong(inputBase, baseAddress + current + 2),
+          longHashBits)] = current + 2;
         shortHashTable[hash(inputBase, baseAddress + current + 2, shortHashBits,
           matchSearchLength)] = current + 2;
 
-        longHashTable[hash8(UNSAFE.getLong(inputBase, input - 2), longHashBits)] =
+        longHashTable[hash8(ByteAccess.getLong(inputBase, input - 2), longHashBits)] =
           (int) (input - 2 - baseAddress);
         shortHashTable[hash(inputBase, input - 2, shortHashBits, matchSearchLength)] =
           (int) (input - 2 - baseAddress);
 
         while (
           input <= inputLimit && offset2 > 0
-            && UNSAFE.getInt(inputBase, input) == UNSAFE.getInt(inputBase, input - offset2)
+            && ByteAccess.getInt(inputBase, input) == ByteAccess.getInt(inputBase, input - offset2)
         ) {
           int repetitionLength =
             count(inputBase, input + SIZE_OF_INT, inputEnd, input + SIZE_OF_INT - offset2)
@@ -206,7 +206,7 @@ class DoubleFastBlockCompressor implements BlockCompressor {
 
           shortHashTable[hash(inputBase, input, shortHashBits, matchSearchLength)] =
             (int) (input - baseAddress);
-          longHashTable[hash8(UNSAFE.getLong(inputBase, input), longHashBits)] =
+          longHashTable[hash8(ByteAccess.getLong(inputBase, input), longHashBits)] =
             (int) (input - baseAddress);
 
           output.storeSequence(inputBase, anchor, 0, 0, repetitionLength - MIN_MATCH);
@@ -240,7 +240,7 @@ class DoubleFastBlockCompressor implements BlockCompressor {
     // first, compare long at a time
     int count = 0;
     while (count < remaining - (SIZE_OF_LONG - 1)) {
-      long diff = UNSAFE.getLong(inputBase, match) ^ UNSAFE.getLong(inputBase, input);
+      long diff = ByteAccess.getLong(inputBase, match) ^ ByteAccess.getLong(inputBase, input);
       if (diff != 0) {
         return count + (Long.numberOfTrailingZeros(diff) >> 3);
       }
@@ -251,7 +251,8 @@ class DoubleFastBlockCompressor implements BlockCompressor {
     }
 
     while (
-      count < remaining && UNSAFE.getByte(inputBase, match) == UNSAFE.getByte(inputBase, input)
+      count < remaining
+        && ByteAccess.getByte(inputBase, match) == ByteAccess.getByte(inputBase, input)
     ) {
       count++;
       input++;
@@ -264,15 +265,15 @@ class DoubleFastBlockCompressor implements BlockCompressor {
   private static int hash(Object inputBase, long inputAddress, int bits, int matchSearchLength) {
     switch (matchSearchLength) {
       case 8:
-        return hash8(UNSAFE.getLong(inputBase, inputAddress), bits);
+        return hash8(ByteAccess.getLong(inputBase, inputAddress), bits);
       case 7:
-        return hash7(UNSAFE.getLong(inputBase, inputAddress), bits);
+        return hash7(ByteAccess.getLong(inputBase, inputAddress), bits);
       case 6:
-        return hash6(UNSAFE.getLong(inputBase, inputAddress), bits);
+        return hash6(ByteAccess.getLong(inputBase, inputAddress), bits);
       case 5:
-        return hash5(UNSAFE.getLong(inputBase, inputAddress), bits);
+        return hash5(ByteAccess.getLong(inputBase, inputAddress), bits);
       default:
-        return hash4(UNSAFE.getInt(inputBase, inputAddress), bits);
+        return hash4(ByteAccess.getInt(inputBase, inputAddress), bits);
     }
   }
 

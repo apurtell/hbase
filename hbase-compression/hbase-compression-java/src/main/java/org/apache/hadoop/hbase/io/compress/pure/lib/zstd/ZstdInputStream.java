@@ -17,11 +17,11 @@ import static java.lang.Math.max;
 import static java.util.Objects.requireNonNull;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkPositionIndexes;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
-import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -83,9 +83,12 @@ public class ZstdInputStream extends InputStream {
         throw new IOException("Not enough input bytes");
       }
 
-      decompressor.partialDecompress(inputBuffer, inputBufferOffset + ARRAY_BYTE_BASE_OFFSET,
-        inputBufferLimit + ARRAY_BYTE_BASE_OFFSET, outputBuffer, outputOffset + outputUsed,
-        outputLimit);
+      try {
+        decompressor.partialDecompress(inputBuffer, inputBufferOffset, inputBufferLimit,
+          outputBuffer, outputOffset + outputUsed, outputLimit);
+      } catch (IndexOutOfBoundsException e) {
+        throw new MalformedInputException(inputBufferOffset, e);
+      }
 
       inputBufferOffset += decompressor.getInputConsumed();
       outputUsed += decompressor.getOutputBufferUsed();

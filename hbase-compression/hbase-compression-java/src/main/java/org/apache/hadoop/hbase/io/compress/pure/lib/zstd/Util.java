@@ -14,8 +14,8 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_SHORT;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
 
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.yetus.audience.InterfaceAudience;
 
@@ -99,13 +99,13 @@ final class Util {
   }
 
   public static int get24BitLittleEndian(Object inputBase, long inputAddress) {
-    return (UNSAFE.getShort(inputBase, inputAddress) & 0xFFFF)
-      | ((UNSAFE.getByte(inputBase, inputAddress + SIZE_OF_SHORT) & 0xFF) << Short.SIZE);
+    return (ByteAccess.getShort(inputBase, inputAddress) & 0xFFFF)
+      | ((ByteAccess.getByte(inputBase, inputAddress + SIZE_OF_SHORT) & 0xFF) << Short.SIZE);
   }
 
   public static void put24BitLittleEndian(Object outputBase, long outputAddress, int value) {
-    UNSAFE.putShort(outputBase, outputAddress, (short) value);
-    UNSAFE.putByte(outputBase, outputAddress + SIZE_OF_SHORT, (byte) (value >>> Short.SIZE));
+    ByteAccess.putShort(outputBase, outputAddress, (short) value);
+    ByteAccess.putByte(outputBase, outputAddress + SIZE_OF_SHORT, (byte) (value >>> Short.SIZE));
   }
 
   // provides the minimum logSize to safely represent a distribution

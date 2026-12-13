@@ -18,11 +18,11 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Huffman.MAX_SYMB
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Huffman.MAX_SYMBOL_COUNT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Huffman.MAX_TABLE_LOG;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Huffman.MIN_TABLE_LOG;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgument;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.minTableLog;
 
 import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -234,7 +234,7 @@ final class HuffmanCompressionTable {
       // - the compressed size is <= 127 bytes, which is the most that the encoding can hold for
       // FSE-compressed weights (see RFC 8478 section 4.2.1.1). This is implied
       // by the maxSymbol / 2 check, since maxSymbol must be <= 255
-      UNSAFE.putByte(outputBase, output, (byte) size);
+      ByteAccess.putByte(outputBase, output, (byte) size);
       return size + 1; // header + size
     } else {
       // Use raw encoding (4 bits per entry)
@@ -249,13 +249,13 @@ final class HuffmanCompressionTable {
 
       // encode number of symbols
       // header = #entries + 127 per RFC
-      UNSAFE.putByte(outputBase, output, (byte) (127 + entryCount));
+      ByteAccess.putByte(outputBase, output, (byte) (127 + entryCount));
       output++;
 
       // last weight is implicit, so set to 0 so that it doesn't get encoded below
       weights[maxSymbol] = 0;
       for (int i = 0; i < entryCount; i += 2) {
-        UNSAFE.putByte(outputBase, output, (byte) ((weights[i] << 4) + weights[i + 1]));
+        ByteAccess.putByte(outputBase, output, (byte) ((weights[i] << 4) + weights[i + 1]));
         output++;
       }
 

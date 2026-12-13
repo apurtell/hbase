@@ -17,11 +17,11 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.BitInputStream.i
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.BitInputStream.peekBitsFast;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_INT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_SHORT;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.isPowerOf2;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 
 import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -55,7 +55,7 @@ class Huffman {
 
     // read table header
     verify(size > 0, input, "Not enough input bytes");
-    int inputSize = UNSAFE.getByte(inputBase, input++) & 0xFF;
+    int inputSize = ByteAccess.getByte(inputBase, input++) & 0xFF;
 
     int outputSize;
     if (inputSize >= 128) {
@@ -66,7 +66,7 @@ class Huffman {
       verify(outputSize <= MAX_SYMBOL + 1, input, "Input is corrupted");
 
       for (int i = 0; i < outputSize; i += 2) {
-        int value = UNSAFE.getByte(inputBase, input + i / 2) & 0xFF;
+        int value = ByteAccess.getByte(inputBase, input + i / 2) & 0xFF;
         weights[i] = (byte) (value >>> 4);
         weights[i + 1] = (byte) (value & 0b1111);
       }
@@ -177,9 +177,9 @@ class Huffman {
     verify(inputLimit - inputAddress >= 10, inputAddress, "Input is corrupted");
 
     long start1 = inputAddress + 3 * SIZE_OF_SHORT; // for the shorts we read below
-    long start2 = start1 + (UNSAFE.getShort(inputBase, inputAddress) & 0xFFFF);
-    long start3 = start2 + (UNSAFE.getShort(inputBase, inputAddress + 2) & 0xFFFF);
-    long start4 = start3 + (UNSAFE.getShort(inputBase, inputAddress + 4) & 0xFFFF);
+    long start2 = start1 + (ByteAccess.getShort(inputBase, inputAddress) & 0xFFFF);
+    long start3 = start2 + (ByteAccess.getShort(inputBase, inputAddress + 2) & 0xFFFF);
+    long start4 = start3 + (ByteAccess.getShort(inputBase, inputAddress + 4) & 0xFFFF);
 
     verify(start2 < start3 && start3 < start4 && start4 < inputLimit, inputAddress,
       "Input is corrupted");
@@ -360,7 +360,7 @@ class Huffman {
   private static int decodeSymbol(Object outputBase, long outputAddress, long bitContainer,
     int bitsConsumed, int tableLog, byte[] numbersOfBits, byte[] symbols) {
     int value = (int) peekBitsFast(bitsConsumed, bitContainer, tableLog);
-    UNSAFE.putByte(outputBase, outputAddress, symbols[value]);
+    ByteAccess.putByte(outputBase, outputAddress, symbols[value]);
     return bitsConsumed + numbersOfBits[value];
   }
 }

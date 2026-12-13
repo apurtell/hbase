@@ -23,7 +23,6 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.RAW_BL
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.RLE_BLOCK;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_BLOCK_HEADER;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_INT;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgument;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.fail;
@@ -33,9 +32,9 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompr
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.decodeRleBlock;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.readFrameHeader;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.verifyMagic;
-import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
 
 import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.yetus.audience.InterfaceAudience;
 
@@ -65,9 +64,9 @@ public class ZstdIncrementalFrameDecompressor {
 
   // current window buffer
   private byte[] windowBase = new byte[0];
-  private long windowAddress = ARRAY_BYTE_BASE_OFFSET;
-  private long windowLimit = ARRAY_BYTE_BASE_OFFSET;
-  private long windowPosition = ARRAY_BYTE_BASE_OFFSET;
+  private long windowAddress = 0;
+  private long windowLimit = 0;
+  private long windowPosition = 0;
 
   private XxHash64 partialHash;
 
@@ -115,8 +114,7 @@ public class ZstdIncrementalFrameDecompressor {
           int freeOutputSize = outputLimit - output;
           if (freeOutputSize > 0) {
             int copySize = min(freeOutputSize, flushableOutputSize);
-            System.arraycopy(windowBase, toIntExact(windowAddress - ARRAY_BYTE_BASE_OFFSET),
-              outputArray, output, copySize);
+            System.arraycopy(windowBase, toIntExact(windowAddress), outputArray, output, copySize);
             if (partialHash != null) {
               partialHash.update(outputArray, output, copySize);
             }
@@ -172,12 +170,12 @@ public class ZstdIncrementalFrameDecompressor {
           return;
         }
         if (inputBufferSize >= SIZE_OF_INT) {
-          blockHeader = UNSAFE.getInt(inputBase, input) & 0xFF_FFFF;
+          blockHeader = ByteAccess.getInt(inputBase, input) & 0xFF_FFFF;
         } else {
-          blockHeader = UNSAFE.getByte(inputBase, input) & 0xFF
-            | (UNSAFE.getByte(inputBase, input + 1) & 0xFF) << 8
-            | (UNSAFE.getByte(inputBase, input + 2) & 0xFF) << 16;
-          int expected = UNSAFE.getInt(inputBase, input) & 0xFF_FFFF;
+          blockHeader = ByteAccess.getByte(inputBase, input) & 0xFF
+            | (ByteAccess.getByte(inputBase, input + 1) & 0xFF) << 8
+            | (ByteAccess.getByte(inputBase, input + 2) & 0xFF) << 16;
+          int expected = ByteAccess.getInt(inputBase, input) & 0xFF_FFFF;
           verify(blockHeader == expected, input, "oops");
         }
         input += SIZE_OF_BLOCK_HEADER;
@@ -248,15 +246,14 @@ public class ZstdIncrementalFrameDecompressor {
           }
 
           // read checksum
-          int checksum = UNSAFE.getInt(inputBase, input);
+          int checksum = ByteAccess.getInt(inputBase, input);
           input += SIZE_OF_INT;
 
           checkState(partialHash != null, "Partial hash not set");
 
           // hash remaining frame data
           int pendingOutputSize = toIntExact(windowPosition - windowAddress);
-          partialHash.update(windowBase, toIntExact(windowAddress - ARRAY_BYTE_BASE_OFFSET),
-            pendingOutputSize);
+          partialHash.update(windowBase, toIntExact(windowAddress), pendingOutputSize);
 
           // verify hash
           long hash = partialHash.hash();
@@ -276,8 +273,8 @@ public class ZstdIncrementalFrameDecompressor {
   private void reset() {
     frameDecompressor.reset();
 
-    windowAddress = ARRAY_BYTE_BASE_OFFSET;
-    windowPosition = ARRAY_BYTE_BASE_OFFSET;
+    windowAddress = 0;
+    windowPosition = 0;
   }
 
   private int computeFlushableOutputSize(FrameHeader frameHeader) {
@@ -304,14 +301,13 @@ public class ZstdIncrementalFrameDecompressor {
       int windowContentsSize = toIntExact(windowPosition - windowAddress);
 
       // if window content is currently offset from the array base, move to the front
-      if (windowAddress != ARRAY_BYTE_BASE_OFFSET) {
+      if (windowAddress != 0) {
         // copy the window contents to the head of the window buffer
-        System.arraycopy(windowBase, toIntExact(windowAddress - ARRAY_BYTE_BASE_OFFSET), windowBase,
-          0, windowContentsSize);
-        windowAddress = ARRAY_BYTE_BASE_OFFSET;
+        System.arraycopy(windowBase, toIntExact(windowAddress), windowBase, 0, windowContentsSize);
+        windowAddress = 0;
         windowPosition = windowAddress + windowContentsSize;
       }
-      checkState(windowAddress == ARRAY_BYTE_BASE_OFFSET, "Window should be packed");
+      checkState(windowAddress == 0, "Window should be packed");
 
       // if window free space is still too small, grow array
       if (windowLimit - windowPosition < maxBlockOutput) {
@@ -332,7 +328,7 @@ public class ZstdIncrementalFrameDecompressor {
             "Computed new window size buffer is not large enough");
         }
         windowBase = Arrays.copyOf(windowBase, newWindowSize);
-        windowLimit = newWindowSize + ARRAY_BYTE_BASE_OFFSET;
+        windowLimit = newWindowSize;
       }
 
       checkState(windowLimit - windowPosition >= maxBlockOutput, "window buffer is too small");
@@ -343,7 +339,7 @@ public class ZstdIncrementalFrameDecompressor {
     final long inputLimit) {
     verify(inputAddress < inputLimit, inputAddress, "Not enough input bytes");
 
-    int frameHeaderDescriptor = UNSAFE.getByte(inputBase, inputAddress) & 0xFF;
+    int frameHeaderDescriptor = ByteAccess.getByte(inputBase, inputAddress) & 0xFF;
     boolean singleSegment = (frameHeaderDescriptor & 0b100000) != 0;
     int dictionaryDescriptor = frameHeaderDescriptor & 0b11;
     int contentSizeDescriptor = frameHeaderDescriptor >>> 6;

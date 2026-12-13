@@ -15,10 +15,10 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.FiniteStateEntropy.MAX_SYMBOL;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.FiniteStateEntropy.MIN_TABLE_LOG;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.highestBit;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -36,7 +36,7 @@ class FseTableReader {
     int symbolNumber = 0;
     boolean previousIsZero = false;
 
-    int bitStream = UNSAFE.getInt(inputBase, input);
+    int bitStream = ByteAccess.getInt(inputBase, input);
 
     int tableLog = (bitStream & 0xF) + MIN_TABLE_LOG;
 
@@ -56,7 +56,7 @@ class FseTableReader {
           n0 += 24;
           if (input < inputLimit - 5) {
             input += 2;
-            bitStream = (UNSAFE.getInt(inputBase, input) >>> bitCount);
+            bitStream = (ByteAccess.getInt(inputBase, input) >>> bitCount);
           } else {
             // end of bit stream
             bitStream >>>= 16;
@@ -79,7 +79,7 @@ class FseTableReader {
         if ((input <= inputLimit - 7) || (input + (bitCount >>> 3) <= inputLimit - 4)) {
           input += bitCount >>> 3;
           bitCount &= 7;
-          bitStream = UNSAFE.getInt(inputBase, input) >>> bitCount;
+          bitStream = ByteAccess.getInt(inputBase, input) >>> bitCount;
         } else {
           bitStream >>>= 2;
         }
@@ -115,7 +115,7 @@ class FseTableReader {
         bitCount -= (int) (8 * (inputLimit - 4 - input));
         input = inputLimit - 4;
       }
-      bitStream = UNSAFE.getInt(inputBase, input) >>> (bitCount & 31);
+      bitStream = ByteAccess.getInt(inputBase, input) >>> (bitCount & 31);
     }
 
     verify(remaining == 1 && bitCount <= 32, input, "Input is corrupted");

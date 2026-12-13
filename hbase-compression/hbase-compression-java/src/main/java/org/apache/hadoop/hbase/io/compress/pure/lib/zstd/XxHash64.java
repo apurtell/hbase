@@ -16,12 +16,11 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 import static java.lang.Long.rotateLeft;
 import static java.lang.Math.min;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkPositionIndexes;
-import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
 
 import java.io.IOException;
 import java.io.InputStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 // forked from https://github.com/airlift/slice
@@ -37,7 +36,7 @@ final class XxHash64 {
 
   private final long seed;
 
-  private static final long BUFFER_ADDRESS = ARRAY_BYTE_BASE_OFFSET;
+  private static final long BUFFER_ADDRESS = 0;
   private final byte[] buffer = new byte[32];
   private int bufferSize;
 
@@ -66,7 +65,7 @@ final class XxHash64 {
 
   public XxHash64 update(byte[] data, int offset, int length) {
     checkPositionIndexes(offset, offset + length, data.length);
-    updateHash(data, ARRAY_BYTE_BASE_OFFSET + offset, length);
+    updateHash(data, offset, length);
     return this;
   }
 
@@ -98,7 +97,7 @@ final class XxHash64 {
     if (bufferSize > 0) {
       int available = min(32 - bufferSize, length);
 
-      UNSAFE.copyMemory(base, address, buffer, BUFFER_ADDRESS + bufferSize, available);
+      ByteAccess.copyMemory(base, address, buffer, BUFFER_ADDRESS + bufferSize, available);
 
       bufferSize += available;
       address += available;
@@ -117,7 +116,7 @@ final class XxHash64 {
     }
 
     if (length > 0) {
-      UNSAFE.copyMemory(base, address, buffer, BUFFER_ADDRESS, length);
+      ByteAccess.copyMemory(base, address, buffer, BUFFER_ADDRESS, length);
       bufferSize = length;
     }
   }
@@ -125,10 +124,10 @@ final class XxHash64 {
   private int updateBody(Object base, long address, int length) {
     int remaining = length;
     while (remaining >= 32) {
-      v1 = mix(v1, UNSAFE.getLong(base, address));
-      v2 = mix(v2, UNSAFE.getLong(base, address + 8));
-      v3 = mix(v3, UNSAFE.getLong(base, address + 16));
-      v4 = mix(v4, UNSAFE.getLong(base, address + 24));
+      v1 = mix(v1, ByteAccess.getLong(base, address));
+      v2 = mix(v2, ByteAccess.getLong(base, address + 8));
+      v3 = mix(v3, ByteAccess.getLong(base, address + 16));
+      v4 = mix(v4, ByteAccess.getLong(base, address + 24));
 
       address += 32;
       remaining -= 32;
@@ -183,17 +182,17 @@ final class XxHash64 {
 
   private static long updateTail(long hash, Object base, long address, int index, int length) {
     while (index <= length - 8) {
-      hash = updateTail(hash, UNSAFE.getLong(base, address + index));
+      hash = updateTail(hash, ByteAccess.getLong(base, address + index));
       index += 8;
     }
 
     if (index <= length - 4) {
-      hash = updateTail(hash, UNSAFE.getInt(base, address + index));
+      hash = updateTail(hash, ByteAccess.getInt(base, address + index));
       index += 4;
     }
 
     while (index < length) {
-      hash = updateTail(hash, UNSAFE.getByte(base, address + index));
+      hash = updateTail(hash, ByteAccess.getByte(base, address + index));
       index++;
     }
 
@@ -210,10 +209,10 @@ final class XxHash64 {
 
     int remaining = length;
     while (remaining >= 32) {
-      v1 = mix(v1, UNSAFE.getLong(base, address));
-      v2 = mix(v2, UNSAFE.getLong(base, address + 8));
-      v3 = mix(v3, UNSAFE.getLong(base, address + 16));
-      v4 = mix(v4, UNSAFE.getLong(base, address + 24));
+      v1 = mix(v1, ByteAccess.getLong(base, address));
+      v2 = mix(v2, ByteAccess.getLong(base, address + 8));
+      v3 = mix(v3, ByteAccess.getLong(base, address + 16));
+      v4 = mix(v4, ByteAccess.getLong(base, address + 24));
 
       address += 32;
       remaining -= 32;

@@ -20,7 +20,6 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.CompressionParam
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_BLOCK_HEADER;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
-import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -47,9 +46,8 @@ public class ZstdOutputStream extends OutputStream {
 
   public ZstdOutputStream(OutputStream outputStream) throws IOException {
     this.outputStream = requireNonNull(outputStream, "outputStream is null");
-    this.context =
-      new CompressionContext(CompressionParameters.compute(DEFAULT_COMPRESSION_LEVEL, -1),
-        ARRAY_BYTE_BASE_OFFSET, Integer.MAX_VALUE);
+    this.context = new CompressionContext(
+      CompressionParameters.compute(DEFAULT_COMPRESSION_LEVEL, -1), 0, Integer.MAX_VALUE);
     this.maxBufferSize = context.parameters.getWindowSize() * 4;
 
     // create output buffer large enough for a single block
@@ -165,11 +163,11 @@ public class ZstdOutputStream extends OutputStream {
       // streaming
       int inputSize = lastChunk ? chunkSize : -1;
 
-      int outputAddress = ARRAY_BYTE_BASE_OFFSET;
+      int outputAddress = 0;
       outputAddress += ZstdFrameCompressor.writeMagic(compressed, outputAddress, outputAddress + 4);
       outputAddress += ZstdFrameCompressor.writeFrameHeader(compressed, outputAddress,
         outputAddress + 14, inputSize, context.parameters.getWindowSize());
-      outputStream.write(compressed, 0, outputAddress - ARRAY_BYTE_BASE_OFFSET);
+      outputStream.write(compressed, 0, outputAddress);
     }
 
     partialHash.update(uncompressed, uncompressedOffset, chunkSize);
@@ -178,9 +176,9 @@ public class ZstdOutputStream extends OutputStream {
     // note this is a do while to ensure that zero length input gets at least one block written
     do {
       int blockSize = min(chunkSize, context.parameters.getBlockSize());
-      int compressedSize = ZstdFrameCompressor.writeCompressedBlock(uncompressed,
-        ARRAY_BYTE_BASE_OFFSET + uncompressedOffset, blockSize, compressed, ARRAY_BYTE_BASE_OFFSET,
-        compressed.length, context, lastChunk && blockSize == chunkSize);
+      int compressedSize =
+        ZstdFrameCompressor.writeCompressedBlock(uncompressed, uncompressedOffset, blockSize,
+          compressed, 0, compressed.length, context, lastChunk && blockSize == chunkSize);
       outputStream.write(compressed, 0, compressedSize);
       uncompressedOffset += blockSize;
       chunkSize -= blockSize;

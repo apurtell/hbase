@@ -14,9 +14,8 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
-import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
 
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -68,18 +67,17 @@ class SequenceStore {
   }
 
   public void appendLiterals(Object inputBase, long inputAddress, int inputSize) {
-    UNSAFE.copyMemory(inputBase, inputAddress, literalsBuffer,
-      ARRAY_BYTE_BASE_OFFSET + literalsLength, inputSize);
+    ByteAccess.copyMemory(inputBase, inputAddress, literalsBuffer, literalsLength, inputSize);
     literalsLength += inputSize;
   }
 
   public void storeSequence(Object literalBase, long literalAddress, int literalLength,
     int offsetCode, int matchLengthBase) {
     long input = literalAddress;
-    long output = ARRAY_BYTE_BASE_OFFSET + literalsLength;
+    long output = literalsLength;
     int copied = 0;
     do {
-      UNSAFE.putLong(literalsBuffer, output, UNSAFE.getLong(literalBase, input));
+      ByteAccess.putLong(literalsBuffer, output, ByteAccess.getLong(literalBase, input));
       input += SIZE_OF_LONG;
       output += SIZE_OF_LONG;
       copied += SIZE_OF_LONG;

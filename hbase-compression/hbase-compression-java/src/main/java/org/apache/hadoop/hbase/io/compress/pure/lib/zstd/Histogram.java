@@ -13,10 +13,8 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
-import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
-
 import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -31,7 +29,7 @@ final class Histogram {
     Arrays.fill(counts, 0);
 
     for (int i = 0; i < inputSize; i++) {
-      int symbol = UNSAFE.getByte(inputBase, input) & 0xFF;
+      int symbol = ByteAccess.getByte(inputBase, input) & 0xFF;
       input++;
       counts[symbol]++;
     }
@@ -56,6 +54,6 @@ final class Histogram {
   }
 
   public static void count(byte[] input, int length, int[] counts) {
-    count(input, ARRAY_BYTE_BASE_OFFSET, length, counts);
+    count(input, 0, length, counts);
   }
 }

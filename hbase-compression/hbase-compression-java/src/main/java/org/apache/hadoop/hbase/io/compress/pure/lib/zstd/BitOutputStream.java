@@ -14,9 +14,9 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.UnsafeUtil.UNSAFE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgument;
 
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -61,7 +61,7 @@ class BitOutputStream {
   public void flush() {
     int bytes = bitCount >>> 3;
 
-    UNSAFE.putLong(outputBase, currentAddress, container);
+    ByteAccess.putLong(outputBase, currentAddress, container);
     currentAddress += bytes;
 
     if (currentAddress > outputLimit) {
