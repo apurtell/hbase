@@ -96,6 +96,7 @@ public final class Compression {
 
   // LZMA
 
+  // HBase provides no LZMA codec. An operator must supply one and configure it with this key.
   public static final String LZMA_CODEC_CLASS_KEY = "hbase.io.compress.lzma.codec";
   public static final String LZMA_CODEC_CLASS_DEFAULT =
     "org.apache.hadoop.hbase.io.compress.xz.LzmaCodec";

@@ -20,6 +20,7 @@ package org.apache.hadoop.hbase.util;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -33,6 +34,8 @@ import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.apache.hadoop.io.DataOutputBuffer;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
+import org.apache.hadoop.io.compress.Compressor;
+import org.apache.hadoop.io.compress.DefaultCodec;
 import org.apache.hadoop.util.NativeCodeLoader;
 import org.apache.hadoop.util.ReflectionUtils;
 import org.junit.jupiter.api.Tag;
@@ -46,10 +49,28 @@ public class TestCompressionTest {
 
   private static final Logger LOG = LoggerFactory.getLogger(TestCompressionTest.class);
 
+  /**
+   * A codec that cannot provide a compressor, standing in for a codec that is not available.
+   */
+  public static class UnavailableCodec extends DefaultCodec {
+    @Override
+    public Compressor createCompressor() {
+      throw new UnsupportedOperationException("This codec is not available");
+    }
+  }
+
   @Test
   public void testExceptionCaching() {
-    // LZMA's default codec class is not part of HBase, so the test fails.
-    // This test will fail if you run the tests with an LZMA codec available.
+    // A codec class that does not exist is rejected when the algorithm is configured with it
+    Configuration conf = new Configuration();
+    conf.set(Compression.LZMA_CODEC_CLASS_KEY, "org.apache.hadoop.hbase.io.compress.NoSuchCodec");
+    assertThrows(RuntimeException.class, () -> Compression.Algorithm.LZMA.reload(conf));
+
+    // Configure LZMA with a codec that fails to provide a compressor. HBase provides no LZMA codec,
+    // so LZMA is not usable without an operator supplied codec in any case.
+    conf.set(Compression.LZMA_CODEC_CLASS_KEY, UnavailableCodec.class.getName());
+    Compression.Algorithm.LZMA.reload(conf);
+
     try {
       CompressionTest.testCompression(Compression.Algorithm.LZMA);
       fail(); // always throws

@@ -68,7 +68,8 @@ To enable data block encoding for a ColumnFamily, see [data.block.encoding.enabl
   compression dictionary, while still maintaining decompression speed similar to other commonly used
   compression algorithms. LZMA is superior to all other options in general compression ratio but as
   a compressor it can be extremely slow, especially when configured to operate at higher levels of
-  compression.
+  compression. HBase does not provide an LZMA codec. To use LZMA, supply a codec and configure it
+  with `hbase.io.compress.lzma.codec`, as described below.
 - **LZO**  
   [LZO](https://en.wikipedia.org/wiki/Lempel%E2%80%93Ziv%E2%80%93Oberhumer) is another LZ-variant
   data compression algorithm, with an implementation focused on decompression speed. It is almost
@@ -288,7 +289,7 @@ configuration.
 | BZIP2           | hbase.io.compress.bzip2.codec          | org.apache.hadoop.hbase.io.compress.pure.BZip2Codec  |
 | GZ              | hbase.io.compress.gz.codec             | org.apache.hadoop.hbase.io.compress.ReusableStreamGzipCodec   |
 | LZ4             | hbase.io.compress.lz4.codec            | org.apache.hadoop.hbase.io.compress.pure.Lz4Codec    |
-| LZMA            | hbase.io.compress.lzma.codec           | org.apache.hadoop.hbase.io.compress.xz.LzmaCodec              |
+| LZMA            | hbase.io.compress.lzma.codec           | none, a codec must be supplied, see below                     |
 | LZO             | hbase.io.compress.lzo.codec            | org.apache.hadoop.hbase.io.compress.pure.LzoCodec    |
 | SNAPPY          | hbase.io.compress.snappy.codec         | org.apache.hadoop.hbase.io.compress.pure.SnappyCodec |
 | ZSTD            | hbase.io.compress.zstd.codec           | org.apache.hadoop.io.compress.ZStandardCodec                  |
@@ -304,7 +305,7 @@ The available codec implementation options are:
 | LZ4    | org.apache.hadoop.io.compress.Lz4Codec                        | Hadoop codec, implemented with lz4-java, data compatible with the default                                                     |
 | LZ4    | org.apache.hadoop.hbase.io.compress.pure.Lz4Codec    | Pure Java implementation, the default                                                                                         |
 | LZ4    | org.apache.hadoop.hbase.io.compress.lz4.Lz4Codec              | Implemented with [lz4-java](https://github.com/lz4/lz4-java), not in the shaded artifacts                                     |
-| LZMA   | org.apache.hadoop.hbase.io.compress.xz.LzmaCodec              | Implemented with [XZ For Java](https://tukaani.org/xz/java.html)                                                              |
+| LZMA   | supplied by the operator                                      | HBase no longer provides an LZMA codec. Configure one with `hbase.io.compress.lzma.codec`                                     |
 | LZO    | com.hadoop.compression.lzo.LzoCodec                           | Hadoop native codec, requires GPL licensed native dependencies, data compatible with the default                              |
 | LZO    | org.apache.hadoop.io.compress.LzoCodec                        | Hadoop native codec, requires GPL licensed native dependencies                                                                |
 | LZO    | org.apache.hadoop.hbase.io.compress.pure.LzoCodec    | Pure Java implementation, the default                                                                                         |
