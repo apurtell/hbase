@@ -24,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdCompressCtx;
 import com.github.luben.zstd.util.ZstdVersion;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -34,6 +38,7 @@ import java.util.Map;
 import java.util.SplittableRandom;
 import org.apache.hadoop.hbase.io.compress.pure.ZstdLevelTestInputs.InputClass;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdInputStream;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
 import org.apache.hadoop.hbase.testclassification.MediumTests;
 import org.junit.jupiter.api.BeforeAll;
@@ -44,12 +49,13 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Checks the Zstandard compressor for every level against zstd-jni: the output of each level must
- * decode with zstd-jni and with the Java decompressor, and must be byte-identical with the output
- * of zstd-jni at the same level, over deterministic inputs that cover the empty input, tiny inputs,
- * exactly one block, sizes just below and above multiples of the block size, several blocks,
- * regions of different statistics (where the block splitters cut blocks), incompressible and
- * repetitive data, and long-range repeats, plus the inputs of the compression benchmark. A
- * compressor reused for many inputs must produce the same output as a new one.
+ * decode with zstd-jni and with both Java decoders, the whole-frame decompressor and the streaming
+ * decoder, and must be byte-identical with the output of zstd-jni at the same level, over
+ * deterministic inputs that cover the empty input, tiny inputs, exactly one block, sizes just below
+ * and above multiples of the block size, several blocks, regions of different statistics (where the
+ * block splitters cut blocks), incompressible and repetitive data, and long-range repeats, plus the
+ * inputs of the compression benchmark. A compressor reused for many inputs must produce the same
+ * output as a new one.
  */
 @Tag(MediumTests.TAG)
 public class TestZstdLevelCompressor {
@@ -197,6 +203,24 @@ public class TestZstdLevelCompressor {
       viaJava.length);
     assertEquals(input.length, n, what + ": Java decoded length");
     assertArrayEquals(input, viaJava, what + ": Java decoding differs");
+    assertArrayEquals(input, streamDecode(compressed), what + ": Java stream decoding differs");
+  }
+
+  /** Decodes with the streaming decoder, reading in pieces of varying size. */
+  private static byte[] streamDecode(byte[] compressed) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    byte[] buf = new byte[50000];
+    int piece = 1;
+    try (ZstdInputStream in = new ZstdInputStream(new ByteArrayInputStream(compressed))) {
+      int n;
+      while ((n = in.read(buf, 0, piece)) >= 0) {
+        out.write(buf, 0, n);
+        piece = piece * 7 % buf.length + 1;
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return out.toByteArray();
   }
 
   @Test
