@@ -170,6 +170,44 @@ public class TestBZip2HadoopCompatibility extends HadoopCodecCompatibilityTestBa
     }
   }
 
+  /**
+   * The block size comes from HBase's setting, or else Hadoop's, or else is 900 KB. A compressor
+   * rereads it when reinitialized with a configuration, and keeps it when reinitialized without
+   * one, as when a pooled compressor is reused.
+   */
+  @Test
+  public void testBlockSize() throws Exception {
+    byte[] input = zipf(250 * 1024, 2, 13L);
+    Configuration conf = conf();
+    assertBlockSize(9, newCodec(HBASE_CODEC, conf), input);
+    conf.setInt(BZip2Codec.HADOOP_BZIP2_BLOCK_SIZE_KEY, 4);
+    assertBlockSize(4, newCodec(HBASE_CODEC, conf), input);
+    conf.setInt(BZip2Codec.BZIP2_BLOCK_SIZE_KEY, 1);
+    BZip2Codec codec = (BZip2Codec) newCodec(HBASE_CODEC, conf);
+    assertBlockSize(1, codec, input);
+
+    Compressor compressor = codec.createCompressor();
+    Configuration other = conf();
+    other.setInt(BZip2Codec.BZIP2_BLOCK_SIZE_KEY, 6);
+    compressor.reinit(other);
+    assertEquals('6', compress(codec, compressor, input)[3]);
+    compressor.reinit(null);
+    assertEquals('6', compress(codec, compressor, input)[3]);
+
+    conf.setInt(BZip2Codec.BZIP2_BLOCK_SIZE_KEY, 0);
+    assertThrows(IllegalArgumentException.class, () -> codec.createCompressor());
+    conf.setInt(BZip2Codec.BZIP2_BLOCK_SIZE_KEY, 10);
+    assertThrows(IllegalArgumentException.class,
+      () -> codec.createOutputStream(OutputStream.nullOutputStream()));
+  }
+
+  private static void assertBlockSize(int blockSize, CompressionCodec codec, byte[] input)
+    throws Exception {
+    byte[] compressed = compress(codec, input, input.length);
+    assertEquals("BZh" + blockSize, new String(compressed, 0, 4, StandardCharsets.US_ASCII));
+    assertArrayEquals(input, decompress(newCodec(HADOOP_CODEC, conf()), compressed, input.length));
+  }
+
   private static byte[] compress(CompressionCodec codec, Compressor compressor, byte[] input)
     throws IOException {
     ByteArrayOutputStream baos = new ByteArrayOutputStream();

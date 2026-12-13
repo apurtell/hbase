@@ -38,11 +38,15 @@ import org.apache.yetus.audience.InterfaceAudience;
  * Hadoop bzip2 codec implemented in Java.
  * <p>
  * This is data format compatible with Hadoop's BZip2Codec, with either its native or its pure Java
- * implementation. It writes standard bzip2 streams, each starting with the "BZh" signature and
- * using the largest block size, 900 KB. Each {@link CompressionOutputStream#finish()} completes a
- * stream, and the next write starts another. It reads standard bzip2 streams, with or without the
- * leading "BZ", including streams that follow one another in the same input, as Hadoop does, and
- * streams supplied one at a time, as the WAL value compression reads them, one stream per value.
+ * implementation. It writes standard bzip2 streams, each starting with the "BZh" signature. Each
+ * {@link CompressionOutputStream#finish()} completes a stream, and the next write starts another.
+ * It reads standard bzip2 streams, with or without the leading "BZ", including streams that follow
+ * one another in the same input, as Hadoop does, and streams supplied one at a time, as the WAL
+ * value compression reads them, one stream per value.
+ * <p>
+ * The block size is set with {@value #BZIP2_BLOCK_SIZE_KEY}, from 1 to 9 in units of 100 KB. If
+ * that is not set, Hadoop's {@value #HADOOP_BZIP2_BLOCK_SIZE_KEY} applies, and otherwise the
+ * largest block size, 900 KB.
  * <p>
  * bzip2 is a stream format, so as with Hadoop's pure Java implementation the work is done by the
  * streams this codec creates. The compressor and decompressor this codec provides hold the working
@@ -54,6 +58,12 @@ import org.apache.yetus.audience.InterfaceAudience;
  */
 @InterfaceAudience.Private
 public class BZip2Codec implements Configurable, CompressionCodec {
+
+  /** The block size of the bzip2 streams this codec writes, from 1 to 9, in units of 100 KB. */
+  public static final String BZIP2_BLOCK_SIZE_KEY = "hbase.io.compress.bzip2.blocksize";
+  /** Hadoop's block size setting, used if {@value #BZIP2_BLOCK_SIZE_KEY} is not set. */
+  public static final String HADOOP_BZIP2_BLOCK_SIZE_KEY = "bzip2.compress.blocksize";
+  public static final int BZIP2_BLOCK_SIZE_DEFAULT = 9;
 
   private static final BZip2HadoopStreams STREAMS = new BZip2HadoopStreams();
 
@@ -75,7 +85,7 @@ public class BZip2Codec implements Configurable, CompressionCodec {
 
   @Override
   public Compressor createCompressor() {
-    return new BZip2Compressor();
+    return new BZip2Compressor(getBlockSize(conf));
   }
 
   @Override
@@ -103,20 +113,22 @@ public class BZip2Codec implements Configurable, CompressionCodec {
 
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out) throws IOException {
-    return new BZip2CompressionOutputStream(out, new CBZip2OutputStream());
+    return new BZip2CompressionOutputStream(out, new CBZip2OutputStream(), getBlockSize(conf));
   }
 
   /**
    * Creates a stream that writes bzip2 streams to the given output. If the given compressor is one
-   * of this codec's, the stream uses its working memory, so the compressor must not be used for
-   * another stream until this one is no longer written.
+   * of this codec's, the stream uses its working memory and its block size, so the compressor must
+   * not be used for another stream until this one is no longer written.
    */
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out, Compressor c)
     throws IOException {
-    CBZip2OutputStream encoder =
-      c instanceof BZip2Compressor ? ((BZip2Compressor) c).encoder() : new CBZip2OutputStream();
-    return new BZip2CompressionOutputStream(out, encoder);
+    if (c instanceof BZip2Compressor) {
+      BZip2Compressor compressor = (BZip2Compressor) c;
+      return new BZip2CompressionOutputStream(out, compressor.encoder(), compressor.blockSize);
+    }
+    return createOutputStream(out);
   }
 
   @Override
@@ -135,21 +147,36 @@ public class BZip2Codec implements Configurable, CompressionCodec {
   }
 
   /**
+   * Returns the block size set in the given configuration, from {@value #BZIP2_BLOCK_SIZE_KEY} or
+   * else {@value #HADOOP_BZIP2_BLOCK_SIZE_KEY}, or 9 if neither is set.
+   * @throws IllegalArgumentException if the block size is not from 1 to 9
+   */
+  static int getBlockSize(Configuration conf) {
+    int blockSize = conf.getInt(BZIP2_BLOCK_SIZE_KEY,
+      conf.getInt(HADOOP_BZIP2_BLOCK_SIZE_KEY, BZIP2_BLOCK_SIZE_DEFAULT));
+    if (blockSize < 1 || blockSize > 9) {
+      throw new IllegalArgumentException(
+        "The bzip2 block size must be from 1 to 9, not " + blockSize);
+    }
+    return blockSize;
+  }
+
+  /**
    * Writes bzip2 streams. Data written after a {@link #finish()} starts a new stream.
    */
   @InterfaceAudience.Private
   public static class BZip2CompressionOutputStream extends CompressionOutputStream {
 
     private static final byte[] EMPTY = new byte[0];
-    private static final int BLOCK_SIZE = 9;
 
     private final HadoopOutputStream output;
     // Whether data has been written to a stream that is not finished yet
     private boolean streamOpen;
 
-    BZip2CompressionOutputStream(OutputStream out, CBZip2OutputStream encoder) throws IOException {
+    BZip2CompressionOutputStream(OutputStream out, CBZip2OutputStream encoder, int blockSize)
+      throws IOException {
       super(out);
-      this.output = STREAMS.createOutputStream(out, encoder, BLOCK_SIZE);
+      this.output = STREAMS.createOutputStream(out, encoder, blockSize);
     }
 
     @Override
@@ -261,12 +288,22 @@ public class BZip2Codec implements Configurable, CompressionCodec {
 
   /**
    * Holds the working memory of the codec's output streams, so a pooled compressor lets one stream
-   * after another reuse it. The codec's streams do the compression.
+   * after another reuse it, and the block size they write. The codec's streams do the compression.
    */
   @InterfaceAudience.Private
   public static class BZip2Compressor implements Compressor {
 
+    private int blockSize;
     private CBZip2OutputStream encoder;
+
+    /** Creates a compressor for the largest block size, 900 KB. */
+    public BZip2Compressor() {
+      this(BZIP2_BLOCK_SIZE_DEFAULT);
+    }
+
+    BZip2Compressor(int blockSize) {
+      this.blockSize = blockSize;
+    }
 
     CBZip2OutputStream encoder() {
       if (encoder == null) {
@@ -327,9 +364,15 @@ public class BZip2Codec implements Configurable, CompressionCodec {
       encoder = null;
     }
 
+    /**
+     * Rereads the block size from the given configuration, for streams created afterwards. With a
+     * null configuration, as when a pooled compressor is reused, the block size is kept.
+     */
     @Override
     public void reinit(Configuration conf) {
-      // Required by the Compressor interface. There is no setting to reinitialize.
+      if (conf != null) {
+        blockSize = getBlockSize(conf);
+      }
     }
   }
 
