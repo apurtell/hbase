@@ -480,6 +480,11 @@ keep using Hadoop's codec, set in site configuration:
 bzip2 compresses well but is much slower than the other algorithms, especially when compressing.
 It is best suited to data that is written once and rarely read.
 
+HBase's Java codec is slower than Hadoop's codec with Hadoop's native library, and much slower
+when compressing many small inputs, each its own bzip2 stream, as WAL value compression and RPC
+compression do. If you use BZIP2 today with Hadoop's native library, and especially if you use it
+for WAL value compression, consider keeping Hadoop's codec as shown above.
+
 #### CompressionTest
 
 You can use the CompressionTest tool to verify that your compressor is available to HBase:
