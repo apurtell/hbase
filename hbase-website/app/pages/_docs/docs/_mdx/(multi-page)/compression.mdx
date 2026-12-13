@@ -19,11 +19,11 @@ Compressors and data block encoding can be used together on the same ColumnFamil
 
 If you change compression or encoding for a ColumnFamily, the changes take effect during compaction.
 
-Some codecs take advantage of capabilities built into Java, such as GZip compression.
-Others rely on native libraries. Native libraries may be available via codec dependencies installed into
-HBase's library directory, or, if you are utilizing Hadoop codecs, as part of Hadoop. Hadoop codecs
-typically have a native code component so follow instructions for installing Hadoop native binary
-support at [Making use of Hadoop Native Libraries in HBase](/docs/compression#making-use-of-hadoop-native-libraries-in-hbase).
+Some codecs are written in Java, such as the default Snappy and LZ4 codecs, or take advantage of
+capabilities built into Java, such as GZip compression. Others rely on native libraries. Native
+libraries may be available via codec dependencies installed into HBase's library directory, or, if
+you are utilizing Hadoop codecs, as part of Hadoop. Hadoop codecs typically have a native code
+component so follow instructions for installing Hadoop native binary support at [Making use of Hadoop Native Libraries in HBase](/docs/compression#making-use-of-hadoop-native-libraries-in-hbase).
 
 This section discusses common codecs that are used and tested with HBase.
 
@@ -76,9 +76,8 @@ To enable data block encoding for a ColumnFamily, see [data.block.encoding.enabl
 - **SNAPPY**  
   [Snappy](<https://en.wikipedia.org/wiki/Snappy_(compression)>) is based on ideas from LZ77 but is
   optimized for very high compression speed, achieving only a "reasonable" compression in trade.
-  It is as fast as LZ4 but does not compress quite as well. We offer a pure Java Snappy codec
-  that can be used instead of GZ as the universally available option for any Java runtime on any
-  hardware architecture.
+  It is as fast as LZ4 but does not compress quite as well. The default Snappy codec is written in
+  Java and needs no native libraries.
 - **ZSTD**  
   [Zstandard](https://en.wikipedia.org/wiki/Zstd) combines a dictionary-matching stage (LZ77) with
   a large search window and a fast entropy coding stage, using both Finite State Entropy and
@@ -283,34 +282,34 @@ site configuration using its short label, e.g. _snappy_ for Snappy, or _zstd_ fo
 codec implementation is dynamically loaded to support what label is configurable by way of site
 configuration.
 
-| Algorithm label | Codec implementation configuration key | Default value                                               |
-| --------------- | -------------------------------------- | ----------------------------------------------------------- |
-| BROTLI          | hbase.io.compress.brotli.codec         | org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec      |
-| BZIP2           | hbase.io.compress.bzip2.codec          | org.apache.hadoop.io.compress.BZip2Codec                    |
-| GZ              | hbase.io.compress.gz.codec             | org.apache.hadoop.hbase.io.compress.ReusableStreamGzipCodec |
-| LZ4             | hbase.io.compress.lz4.codec            | org.apache.hadoop.io.compress.Lz4Codec                      |
-| LZMA            | hbase.io.compress.lzma.codec           | org.apache.hadoop.hbase.io.compress.xz.LzmaCodec            |
-| LZO             | hbase.io.compress.lzo.codec            | com.hadoop.compression.lzo.LzoCodec                         |
-| SNAPPY          | hbase.io.compress.snappy.codec         | org.apache.hadoop.io.compress.SnappyCodec                   |
-| ZSTD            | hbase.io.compress.zstd.codec           | org.apache.hadoop.io.compress.ZStandardCodec                |
+| Algorithm label | Codec implementation configuration key | Default value                                                 |
+| --------------- | -------------------------------------- | ------------------------------------------------------------- |
+| BROTLI          | hbase.io.compress.brotli.codec         | org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec        |
+| BZIP2           | hbase.io.compress.bzip2.codec          | org.apache.hadoop.io.compress.BZip2Codec                      |
+| GZ              | hbase.io.compress.gz.codec             | org.apache.hadoop.hbase.io.compress.ReusableStreamGzipCodec   |
+| LZ4             | hbase.io.compress.lz4.codec            | org.apache.hadoop.hbase.io.compress.pure.Lz4Codec    |
+| LZMA            | hbase.io.compress.lzma.codec           | org.apache.hadoop.hbase.io.compress.xz.LzmaCodec              |
+| LZO             | hbase.io.compress.lzo.codec            | com.hadoop.compression.lzo.LzoCodec                           |
+| SNAPPY          | hbase.io.compress.snappy.codec         | org.apache.hadoop.hbase.io.compress.pure.SnappyCodec |
+| ZSTD            | hbase.io.compress.zstd.codec           | org.apache.hadoop.io.compress.ZStandardCodec                  |
 
 The available codec implementation options are:
 
 | Label  | Codec implementation class                                    | Notes                                                                                                                         |
 | ------ | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| BROTLI | org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec        | Implemented with [Brotli4j](https://github.com/hyperxpro/Brotli4j)                                                            |
+| BROTLI | org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec        | Implemented with [Brotli4j](https://github.com/hyperxpro/Brotli4j), not in the shaded artifacts                               |
 | BZIP2  | org.apache.hadoop.io.compress.BZip2Codec                      | Hadoop native codec                                                                                                           |
 | GZ     | org.apache.hadoop.hbase.io.compress.ReusableStreamGzipCodec   | Requires the Hadoop native GZ codec                                                                                           |
-| LZ4    | org.apache.hadoop.io.compress.Lz4Codec                        | Hadoop native codec                                                                                                           |
-| LZ4    | org.apache.hadoop.hbase.io.compress.aircompressor.Lz4Codec    | Pure Java implementation                                                                                                      |
-| LZ4    | org.apache.hadoop.hbase.io.compress.lz4.Lz4Codec              | Implemented with [lz4-java](https://github.com/lz4/lz4-java)                                                                  |
+| LZ4    | org.apache.hadoop.io.compress.Lz4Codec                        | Hadoop codec, implemented with lz4-java, data compatible with the default                                                     |
+| LZ4    | org.apache.hadoop.hbase.io.compress.pure.Lz4Codec    | Pure Java implementation, the default                                                                                         |
+| LZ4    | org.apache.hadoop.hbase.io.compress.lz4.Lz4Codec              | Implemented with [lz4-java](https://github.com/lz4/lz4-java), not in the shaded artifacts                                     |
 | LZMA   | org.apache.hadoop.hbase.io.compress.xz.LzmaCodec              | Implemented with [XZ For Java](https://tukaani.org/xz/java.html)                                                              |
 | LZO    | com.hadoop.compression.lzo.LzoCodec                           | Hadoop native codec, requires GPL licensed native dependencies                                                                |
 | LZO    | org.apache.hadoop.io.compress.LzoCodec                        | Hadoop native codec, requires GPL licensed native dependencies                                                                |
 | LZO    | org.apache.hadoop.hbase.io.compress.aircompressor.LzoCodec    | Pure Java implementation                                                                                                      |
-| SNAPPY | org.apache.hadoop.io.compress.SnappyCodec                     | Hadoop native codec                                                                                                           |
-| SNAPPY | org.apache.hadoop.hbase.io.compress.aircompressor.SnappyCodec | Pure Java implementation                                                                                                      |
-| SNAPPY | org.apache.hadoop.hbase.io.compress.xerial.SnappyCodec        | Implemented with [snappy-java](https://github.com/xerial/snappy-java)                                                         |
+| SNAPPY | org.apache.hadoop.io.compress.SnappyCodec                     | Hadoop codec, implemented with snappy-java, data compatible with the default                                                  |
+| SNAPPY | org.apache.hadoop.hbase.io.compress.pure.SnappyCodec | Pure Java implementation, the default                                                                                         |
+| SNAPPY | org.apache.hadoop.hbase.io.compress.xerial.SnappyCodec        | Implemented with [snappy-java](https://github.com/xerial/snappy-java), not in the shaded artifacts                            |
 | ZSTD   | org.apache.hadoop.io.compress.ZStandardCodec                  | Hadoop native codec                                                                                                           |
 | ZSTD   | org.apache.hadoop.hbase.io.compress.aircompressor.ZstdCodec   | Pure Java implementation, limited to a fixed compression level, not data compatible with the Hadoop zstd codec                |
 | ZSTD   | org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec            | Implemented with [zstd-jni](https://github.com/luben/zstd-jni), supports all compression levels, supports custom dictionaries |
@@ -326,6 +325,11 @@ in site configuration, like so:
 </property>
 ...
 ```
+
+The codecs implemented with snappy-java, lz4-java, zstd-jni and Brotli4j load native code that is
+bound to their libraries' original Java class names, so these libraries cannot be relocated. For
+that reason they are not part of the shaded artifacts, such as hbase-shaded-client and
+hbase-shaded-mapreduce. They remain available in the _lib_ directory of the binary distribution.
 
 #### Compressor Microbenchmarks
 
@@ -394,58 +398,33 @@ AirCompressor LZO codec option instead of the Hadoop native default, or configur
 RegionServers to fail to start if native LZO support is not available.
 See [hbase.regionserver.codecs](/docs/compression#enforce-compression-settings-on-a-regionserver).
 
-#### Configure Hadoop Native LZ4 Support
+#### SNAPPY and LZ4
 
-LZ4 support is bundled with Hadoop and is the default LZ4 codec implementation.
-It is not required that you make use of the Hadoop LZ4 codec. Our LZ4 codec implemented
-with lz4-java offers superior performance, and the AirCompressor LZ4 codec offers a
-pure Java option for use where native support is not available.
+The default codecs for SNAPPY and LZ4 are HBase's Java codecs,
+`org.apache.hadoop.hbase.io.compress.pure.SnappyCodec` and
+`org.apache.hadoop.hbase.io.compress.pure.Lz4Codec`. They are in the
+hbase-compression-java module, which hbase-server depends on, so they are present wherever
+HBase's server classes are, including MapReduce jobs and the shaded artifacts, and they need no
+native libraries.
 
-That said, if you prefer the Hadoop option, make sure the hadoop shared library
-(libhadoop.so) is accessible when you start HBase.
-After configuring your platform (see [hadoop.native.lib](/docs/compression#making-use-of-hadoop-native-libraries-in-hbase)), you can
-make a symbolic link from HBase to the native Hadoop libraries. This assumes the two
-software installs are colocated. For example, if my 'platform' is Linux-amd64-64:
+They read and write the same format as Hadoop's `SnappyCodec` and `Lz4Codec`, which were the
+defaults before. Data written with either codec can be read with the other, so the codec can be
+changed without rewriting existing data. Hadoop's codecs are optional for these algorithms. To keep
+using them, set in site configuration:
 
-```bash
-$ cd $HBASE_HOME
-$ mkdir lib/native
-$ ln -s $HADOOP_HOME/lib/native lib/native/Linux-amd64-64
+```xml
+<property>
+  <name>hbase.io.compress.snappy.codec</name>
+  <value>org.apache.hadoop.io.compress.SnappyCodec</value>
+</property>
+<property>
+  <name>hbase.io.compress.lz4.codec</name>
+  <value>org.apache.hadoop.io.compress.Lz4Codec</value>
+</property>
 ```
 
-Use the compression tool to check that LZ4 is installed on all nodes.
-Start up (or restart) HBase.
-Afterward, you can create and alter tables to enable LZ4 as a compression codec.:
-
-```ruby
-hbase(main):003:0> alter 'TestTable', {NAME => 'info', COMPRESSION => 'LZ4'}
-```
-
-#### Install Hadoop native Snappy Support
-
-Snappy support is bundled with Hadoop and is the default Snappy codec implementation.
-It is not required that you make use of the Hadoop Snappy codec. Our Snappy codec
-implemented with Xerial Snappy offers superior performance, and the AirCompressor
-Snappy codec offers a pure Java option for use where native support is not available.
-
-That said, if you prefer the Hadoop codec option, you can install Snappy binaries (for
-instance, by using +yum install snappy+ on CentOS) or build Snappy from source.
-After installing Snappy, search for the shared library, which will be called _libsnappy.so.X_ where X is a number.
-If you built from source, copy the shared library to a known location on your system, such as _/opt/snappy/lib/_.
-
-In addition to the Snappy library, HBase also needs access to the Hadoop shared library, which will be called something like _libhadoop.so.X.Y_, where X and Y are both numbers.
-Make note of the location of the Hadoop library, or copy it to the same location as the Snappy library.
-
-<Callout type="info">
-The Snappy and Hadoop libraries need to be available on each node of your cluster.
-See [compression.test](/docs/compression#compressiontest) to find out how to test that this is the case.
-
-See [hbase.regionserver.codecs](/docs/compression#enforce-compression-settings-on-a-regionserver) to configure your RegionServers to fail to start if a given compressor is not available.
-
-</Callout>
-
-Each of these library locations needs to be added to the environment variable `HBASE_LIBRARY_PATH` for the operating system user that runs HBase.
-You need to restart the RegionServer for the changes to take effect.
+The Java codecs currently require a little-endian platform. On a big-endian platform such as
+s390x, configure one of the other codecs for these algorithms.
 
 #### CompressionTest
 
