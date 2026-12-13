@@ -21,8 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.apache.hadoop.hbase.HBaseTestingUtil;
 import org.apache.hadoop.hbase.TableName;
+import org.apache.hadoop.hbase.client.ColumnFamilyDescriptorBuilder;
 import org.apache.hadoop.hbase.client.Put;
 import org.apache.hadoop.hbase.client.Table;
+import org.apache.hadoop.hbase.client.TableDescriptorBuilder;
+import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.testclassification.ClientTests;
 import org.apache.hadoop.hbase.testclassification.MediumTests;
 import org.apache.hadoop.hbase.util.Bytes;
@@ -63,5 +66,37 @@ public class TestShadedHBaseTestingUtility {
 
     int rows = TEST_UTIL.countRows(tableName);
     assertEquals(2, rows);
+  }
+
+  @Test
+  public void testSnappyCompressedTable() throws Exception {
+    compressedTableTest(Compression.Algorithm.SNAPPY);
+  }
+
+  @Test
+  public void testLz4CompressedTable() throws Exception {
+    compressedTableTest(Compression.Algorithm.LZ4);
+  }
+
+  /**
+   * A table compressed with the default codec for the algorithm can be written, flushed to an
+   * HFile, and read back.
+   */
+  private void compressedTableTest(Compression.Algorithm algo) throws Exception {
+    TableName tableName = TableName.valueOf("test_" + algo.getName());
+    byte[] family = Bytes.toBytes("cf");
+    TEST_UTIL.getAdmin()
+      .createTable(TableDescriptorBuilder.newBuilder(tableName)
+        .setColumnFamily(
+          ColumnFamilyDescriptorBuilder.newBuilder(family).setCompressionType(algo).build())
+        .build());
+    try (Table table = TEST_UTIL.getConnection().getTable(tableName)) {
+      for (int i = 0; i < 100; i++) {
+        table.put(new Put(Bytes.toBytes("r" + i)).addColumn(family, Bytes.toBytes("c"),
+          Bytes.toBytes("value " + i)));
+      }
+    }
+    TEST_UTIL.flush(tableName);
+    assertEquals(100, TEST_UTIL.countRows(tableName));
   }
 }

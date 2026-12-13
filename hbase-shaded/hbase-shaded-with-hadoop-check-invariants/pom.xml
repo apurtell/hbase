@@ -166,6 +166,32 @@
               <outputProperty>hbase-client-artifacts</outputProperty>
             </configuration>
           </execution>
+          <execution>
+            <id>put-shaded-client-in-a-property</id>
+            <goals>
+              <goal>build-classpath</goal>
+            </goals>
+            <phase>pre-integration-test</phase>
+            <configuration>
+              <includeArtifactIds>hbase-shaded-client</includeArtifactIds>
+              <excludeTransitive>true</excludeTransitive>
+              <outputProperty>hbase-shaded-client-artifact</outputProperty>
+            </configuration>
+          </execution>
+          <execution>
+            <!-- The third party jars the shaded client expects beside it, for the compression
+                 codec check below -->
+            <id>put-codec-check-classpath-in-a-property</id>
+            <goals>
+              <goal>build-classpath</goal>
+            </goals>
+            <phase>pre-integration-test</phase>
+            <configuration>
+              <excludeGroupIds>org.apache.hbase</excludeGroupIds>
+              <excludeArtifactIds>snappy-java,lz4-java</excludeArtifactIds>
+              <outputProperty>codec-check-classpath</outputProperty>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
       <plugin>
@@ -213,6 +239,29 @@
                 <argument>ensure-jars-have-correct-contents.sh</argument>
                 <argument>--allow-hadoop</argument>
                 <argument>${hbase-client-artifacts}</argument>
+              </arguments>
+            </configuration>
+          </execution>
+          <!--
+            Check that the default compression codecs work from the shaded client, in a fresh JVM
+            with no other HBase jar on the classpath, and that no library-backed codec or native
+            codec library is bundled. The check is shared with hbase-shaded-check-invariants.
+            -->
+          <execution>
+            <id>check-compression-codecs-shaded-client</id>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <phase>integration-test</phase>
+            <configuration>
+              <executable>${java.home}/bin/java</executable>
+              <workingDirectory>${project.build.testOutputDirectory}</workingDirectory>
+              <requiresOnline>false</requiresOnline>
+              <arguments>
+                <argument>-cp</argument>
+                <argument>${hbase-shaded-client-artifact}${path.separator}${codec-check-classpath}</argument>
+                <argument>${project.basedir}/../hbase-shaded-check-invariants/src/test/resources/CheckCompressionCodecs.java</argument>
+                <argument>${hbase-shaded-client-artifact}</argument>
               </arguments>
             </configuration>
           </execution>

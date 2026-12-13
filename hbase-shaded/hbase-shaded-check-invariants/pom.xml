@@ -175,6 +175,45 @@
               <outputProperty>hbase-client-artifacts</outputProperty>
             </configuration>
           </execution>
+          <execution>
+            <id>put-shaded-mapreduce-in-a-property</id>
+            <goals>
+              <goal>build-classpath</goal>
+            </goals>
+            <phase>pre-integration-test</phase>
+            <configuration>
+              <includeArtifactIds>hbase-shaded-mapreduce</includeArtifactIds>
+              <excludeTransitive>true</excludeTransitive>
+              <outputProperty>hbase-shaded-mapreduce-artifact</outputProperty>
+            </configuration>
+          </execution>
+          <execution>
+            <id>put-shaded-client-byo-hadoop-in-a-property</id>
+            <goals>
+              <goal>build-classpath</goal>
+            </goals>
+            <phase>pre-integration-test</phase>
+            <configuration>
+              <includeArtifactIds>hbase-shaded-client-byo-hadoop</includeArtifactIds>
+              <excludeTransitive>true</excludeTransitive>
+              <outputProperty>hbase-shaded-client-byo-hadoop-artifact</outputProperty>
+            </configuration>
+          </execution>
+          <execution>
+            <!-- Hadoop and the third party jars the shaded artifacts expect beside them, for the
+                 compression codec check below. Leaves out the native codec libraries Hadoop's
+                 codecs use, so the check shows the default codecs do not need them. -->
+            <id>put-codec-check-classpath-in-a-property</id>
+            <goals>
+              <goal>build-classpath</goal>
+            </goals>
+            <phase>pre-integration-test</phase>
+            <configuration>
+              <excludeGroupIds>org.apache.hbase</excludeGroupIds>
+              <excludeArtifactIds>snappy-java,lz4-java</excludeArtifactIds>
+              <outputProperty>codec-check-classpath</outputProperty>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
       <plugin>
@@ -227,9 +266,70 @@
               </arguments>
             </configuration>
           </execution>
+          <!--
+            Check that the default compression codecs work from each shaded artifact, in a fresh
+            JVM with no other HBase jar on the classpath, and that no library-backed codec or
+            native codec library is bundled. See CheckCompressionCodecs.java.
+            -->
+          <execution>
+            <id>check-compression-codecs-shaded-mapreduce</id>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <phase>integration-test</phase>
+            <configuration>
+              <executable>${java.home}/bin/java</executable>
+              <workingDirectory>${project.build.testOutputDirectory}</workingDirectory>
+              <requiresOnline>false</requiresOnline>
+              <arguments>
+                <argument>-cp</argument>
+                <argument>${hbase-shaded-mapreduce-artifact}${path.separator}${codec-check-classpath}</argument>
+                <argument>CheckCompressionCodecs.java</argument>
+                <argument>${hbase-shaded-mapreduce-artifact}</argument>
+              </arguments>
+            </configuration>
+          </execution>
+          <execution>
+            <id>check-compression-codecs-shaded-client-byo-hadoop</id>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <phase>integration-test</phase>
+            <configuration>
+              <executable>${java.home}/bin/java</executable>
+              <workingDirectory>${project.build.testOutputDirectory}</workingDirectory>
+              <requiresOnline>false</requiresOnline>
+              <arguments>
+                <argument>-cp</argument>
+                <argument>${hbase-shaded-client-byo-hadoop-artifact}${path.separator}${codec-check-classpath}</argument>
+                <argument>CheckCompressionCodecs.java</argument>
+                <argument>${hbase-shaded-client-byo-hadoop-artifact}</argument>
+              </arguments>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <!-- Profile for building against Hadoop 3.0.0. Activate by default -->
+    <profile>
+      <id>hadoop-3.0</id>
+      <activation>
+        <property>
+          <name>!hadoop.profile</name>
+        </property>
+      </activation>
+      <dependencies>
+        <!-- Hadoop, which the shaded artifacts checked here expect at runtime, for the
+             compression codec check -->
+        <dependency>
+          <groupId>org.apache.hadoop</groupId>
+          <artifactId>hadoop-common</artifactId>
+          <scope>provided</scope>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
 
 </project>

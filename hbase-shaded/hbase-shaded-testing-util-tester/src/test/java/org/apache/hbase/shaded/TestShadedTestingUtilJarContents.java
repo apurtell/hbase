@@ -53,4 +53,26 @@ public class TestShadedTestingUtilJarContents {
       assertNotNull(jar.getEntry("META-INF/services/org.junit.jupiter.api.extension.Extension"));
     }
   }
+
+  /**
+   * The Java compression codecs are bundled. The library-backed codecs and the libraries they wrap
+   * are not, because those libraries bind native code by their original class names.
+   */
+  @Test
+  public void testCompressionCodecs() throws Exception {
+    File path =
+      new File(HBaseTestingUtil.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    assumeFalse(path.isDirectory(), "Shaded JAR contents can only be checked after packaging");
+    try (JarFile jar = new JarFile(path)) {
+      assertNotNull(jar.getEntry("org/apache/hadoop/hbase/io/compress/pure/SnappyCodec.class"));
+      assertNotNull(jar.getEntry("org/apache/hadoop/hbase/io/compress/pure/Lz4Codec.class"));
+      JarEntry unexpectedEntry = jar.stream()
+        .filter(entry -> entry.getName()
+          .matches("org/apache/hadoop/hbase/io/compress/(xerial|lz4|zstd|brotli)/.*"
+            + "|(.*/)?(org/xerial/snappy|net/jpountz|com/github/luben/zstd"
+            + "|com/aayushatharva/brotli4j)/.*"))
+        .findFirst().orElse(null);
+      assertNull(unexpectedEntry, () -> "Unexpected bundled entry: " + unexpectedEntry);
+    }
+  }
 }

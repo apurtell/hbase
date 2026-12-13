@@ -1,0 +1,182 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+import java.util.jar.JarFile;
+import java.util.regex.Pattern;
+import org.apache.hadoop.hbase.io.compress.Compression;
+import org.apache.hadoop.io.IOUtils;
+import org.apache.hadoop.io.compress.CompressionOutputStream;
+import org.apache.hadoop.io.compress.Compressor;
+import org.apache.hadoop.io.compress.Decompressor;
+
+/**
+ * Checks that the default SNAPPY and LZ4 codecs, HBase's Java codecs, work when loaded from a
+ * shaded artifact, with no other HBase jar and no snappy-java or lz4-java on the classpath, and
+ * that the artifact carries no library-backed codec or native codec library. Run with the
+ * single-file source launcher in a fresh JVM:
+ * {@code java -cp <shaded jar>:<other jars> CheckCompressionCodecs.java <shaded jar>}
+ */
+public class CheckCompressionCodecs {
+
+  private static final String JAVA_CODEC_PACKAGE = "org.apache.hadoop.hbase.io.compress.pure";
+
+  /** Entries the shaded artifact must contain, at their original names. */
+  private static final List<String> REQUIRED_ENTRIES =
+    Arrays.asList("org/apache/hadoop/hbase/io/compress/pure/SnappyCodec.class",
+      "org/apache/hadoop/hbase/io/compress/pure/Lz4Codec.class",
+      "org/apache/hadoop/hbase/io/compress/pure/lib/snappy/SnappyRawCompressor.class",
+      "org/apache/hadoop/hbase/io/compress/pure/lib/lz4/Lz4RawCompressor.class");
+
+  /**
+   * Entries the shaded artifact must not contain: the library-backed codec modules, the libraries
+   * they wrap, under any relocation prefix, and those libraries' native code. Their native code
+   * binds to fixed JNI names, so they cannot be relocated and are not bundled.
+   */
+  private static final Pattern FORBIDDEN_ENTRIES =
+    Pattern.compile("^org/apache/hadoop/hbase/io/compress/(xerial|lz4|zstd|brotli)/"
+      + "|(^|/)org/xerial/snappy/" + "|(^|/)net/jpountz/" + "|(^|/)com/github/luben/zstd/"
+      + "|(^|/)com/aayushatharva/brotli4j/"
+      + "|(^|/)[^/]*(snappyjava|lz4-java|zstd-jni|brotli)[^/]*\\.(so|dylib|dll|jnilib)$");
+
+  public static void main(String[] args) {
+    if (args.length != 1) {
+      throw new IllegalArgumentException("Usage: CheckCompressionCodecs <shaded jar>");
+    }
+    try {
+      run(args[0]);
+    } catch (Throwable t) {
+      // Report on standard output, which the build log always shows
+      System.out.println("Compression codec check failed for " + args[0]);
+      t.printStackTrace(System.out);
+      System.exit(1);
+    }
+  }
+
+  private static void run(String shadedJar) throws Exception {
+    checkContents(shadedJar);
+    checkSource(Compression.class, shadedJar);
+    check(Compression.Algorithm.SNAPPY, Compression.SNAPPY_CODEC_CLASS_DEFAULT,
+      JAVA_CODEC_PACKAGE + ".SnappyCodec", shadedJar);
+    check(Compression.Algorithm.LZ4, Compression.LZ4_CODEC_CLASS_DEFAULT,
+      JAVA_CODEC_PACKAGE + ".Lz4Codec", shadedJar);
+    System.out.println("Default compression codecs in " + new File(shadedJar).getName() + " are good");
+  }
+
+  private static void checkContents(String shadedJar) throws Exception {
+    List<String> missing = new ArrayList<>(REQUIRED_ENTRIES);
+    List<String> forbidden = new ArrayList<>();
+    try (JarFile jar = new JarFile(shadedJar)) {
+      for (String name : Collections.list(jar.entries()).stream().map(e -> e.getName())
+        .toArray(String[]::new)) {
+        missing.remove(name);
+        if (FORBIDDEN_ENTRIES.matcher(name).find()) {
+          forbidden.add(name);
+        }
+      }
+    }
+    if (!missing.isEmpty()) {
+      throw new AssertionError(shadedJar + " does not contain " + missing);
+    }
+    if (!forbidden.isEmpty()) {
+      throw new AssertionError(shadedJar + " contains library-backed codec classes or native"
+        + " libraries, " + forbidden.size() + " entries, for example "
+        + forbidden.subList(0, Math.min(10, forbidden.size())));
+    }
+  }
+
+  private static void checkSource(Class<?> clazz, String shadedJar) {
+    String location = clazz.getProtectionDomain().getCodeSource().getLocation().getPath();
+    if (!new File(location).getName().equals(new File(shadedJar).getName())) {
+      throw new AssertionError(
+        clazz.getName() + " was loaded from " + location + ", not from " + shadedJar);
+    }
+  }
+
+  private static void check(Compression.Algorithm algo, String configuredDefault,
+    String expectedCodec, String shadedJar) throws Exception {
+    if (!expectedCodec.equals(configuredDefault)) {
+      throw new AssertionError(
+        algo + " default is " + configuredDefault + ", expected " + expectedCodec);
+    }
+
+    byte[] data = new byte[1024 * 1024];
+    Random rand = new Random(algo.ordinal());
+    for (int i = 0; i < data.length; i++) {
+      // Compressible but not trivial
+      data[i] = (byte) ('a' + rand.nextInt(8));
+    }
+
+    // The codec in use is the default, loaded from the shaded jar, without a reload
+    Compressor compressor = algo.getCompressor();
+    Decompressor decompressor = algo.getDecompressor();
+    try {
+      for (Object o : new Object[] { compressor, decompressor }) {
+        if (!o.getClass().getName().startsWith(expectedCodec + "$")) {
+          throw new AssertionError(algo + " uses " + o.getClass().getName() + ", expected an "
+            + expectedCodec + " compressor and decompressor");
+        }
+        checkSource(o.getClass(), shadedJar);
+      }
+
+      // The WAL value pattern: one buffered stream, finished on flush
+      ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+      try (OutputStream os = algo.createCompressionStream(compressed, compressor, 0)) {
+        os.write(data);
+      }
+      roundTrip(algo, decompressor, compressed.toByteArray(), data, "stream");
+
+      // The HFile block pattern: one plain stream per block
+      compressor.reset();
+      decompressor.reset();
+      compressed.reset();
+      CompressionOutputStream cos = algo.createPlainCompressionStream(compressed, compressor);
+      cos.write(data, 0, 64 * 1024);
+      cos.flush();
+      cos.finish();
+      roundTrip(algo, decompressor, compressed.toByteArray(), Arrays.copyOf(data, 64 * 1024),
+        "block");
+    } finally {
+      algo.returnCompressor(compressor);
+      algo.returnDecompressor(decompressor);
+    }
+    System.out.println(algo + " with " + expectedCodec + " from " + new File(shadedJar).getName()
+      + " compressed and decompressed");
+  }
+
+  private static void roundTrip(Compression.Algorithm algo, Decompressor decompressor,
+    byte[] compressed, byte[] expected, String what) throws Exception {
+    byte[] result = new byte[expected.length];
+    try (InputStream is =
+      algo.createDecompressionStream(new ByteArrayInputStream(compressed), decompressor, 0)) {
+      IOUtils.readFully(is, result, 0, result.length);
+    }
+    if (!Arrays.equals(expected, result)) {
+      throw new AssertionError(algo + " " + what + " did not round trip");
+    }
+  }
+}
