@@ -36,6 +36,7 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.util.ReflectionUtils;
 import org.apache.yetus.audience.InterfaceAudience;
@@ -128,10 +129,11 @@ public abstract class KernelCodec {
       case LZO:
         return new JavaKernel(new LzoCompressor(), new LzoDecompressor(), true);
       case ZSTD:
-        // The Java Zstandard compressor implements only the double-fast strategy and offers
-        // only the default level. It decompresses frames written at any level.
-        return new JavaKernel(new ZstdCompressor(), new ZstdDecompressor(),
-          algo.getLevel() == Algo.ZSTD_DEFAULT_LEVEL);
+        // As HBase's Java Zstandard codec does, the original compressor at the default level
+        // and the full level compressor at any other level
+        return new JavaKernel(algo.getLevel() == Algo.ZSTD_DEFAULT_LEVEL
+          ? new ZstdCompressor()
+          : new ZstdLevelCompressor(algo.getLevel()), new ZstdDecompressor(), true);
       default:
         return null;
     }
@@ -171,7 +173,11 @@ public abstract class KernelCodec {
 
     @Override
     public String describe() {
-      return compressor.getClass().getSimpleName() + "/" + decompressor.getClass().getSimpleName()
+      String name = compressor.getClass().getSimpleName();
+      if (compressor instanceof ZstdLevelCompressor) {
+        name += " level " + ((ZstdLevelCompressor) compressor).getLevel();
+      }
+      return name + "/" + decompressor.getClass().getSimpleName()
         + (canCompress ? "" : " (decompression only at this level)");
     }
   }

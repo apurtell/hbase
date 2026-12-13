@@ -22,13 +22,14 @@ import org.apache.yetus.audience.InterfaceAudience;
 
 /**
  * The algorithm and level combinations the benchmarks measure. Zstandard is measured at its default
- * level, one fast level and one high level.
+ * level, one negative level, one fast level and one high level.
  */
 @InterfaceAudience.Private
 public enum Algo {
   SNAPPY(Compression.Algorithm.SNAPPY, 0),
   LZ4(Compression.Algorithm.LZ4, 0),
   LZO(Compression.Algorithm.LZO, 0),
+  ZSTD_NEG5(Compression.Algorithm.ZSTD, -5),
   ZSTD_1(Compression.Algorithm.ZSTD, 1),
   ZSTD_3(Compression.Algorithm.ZSTD, 3),
   ZSTD_9(Compression.Algorithm.ZSTD, 9);

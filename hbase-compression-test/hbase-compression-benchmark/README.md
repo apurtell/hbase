@@ -62,7 +62,7 @@ Options are passed as `--name=value`, lists separated by commas:
 | Option | Default | Meaning |
 |---|---|---|
 | `--suites` | `KERNEL,HBASE` | which benchmark classes to run |
-| `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_1,ZSTD_3,ZSTD_9` |
+| `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_NEG5,ZSTD_1,ZSTD_3,ZSTD_9` |
 | `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM` |
 | `--inputs` | all | input classes, see below |
 | `--directions` | both | `COMPRESS,DECOMPRESS` |
@@ -81,7 +81,7 @@ about 300 benchmarks, so a full run takes one to two hours. Restrict
 
 ## What is measured
 
-Algorithms: SNAPPY, LZ4, LZO, and ZSTD at levels 1, 3 (the default) and 9.
+Algorithms: SNAPPY, LZ4, LZO, and ZSTD at levels -5, 1, 3 (the default) and 9.
 
 Implementations:
 
@@ -151,8 +151,9 @@ inputs the columns are spread over three families.
 
 - Results depend on the CPU, the JDK and the operating system. Numbers from a
   virtual machine are useful only relative to each other.
-- HBase's Java Zstandard compressor offers only the default level, so at levels
-  1 and 9 JAVA is measured for decompression only.
+- At the default Zstandard level, 3, JAVA measures the original aircompressor
+  compressor, as HBase's Java Zstandard codec uses it there. At every other
+  level, -5, 1 and 9 here, it measures the full level compressor.
 - Hadoop's Snappy and LZ4 codecs are built on snappy-java and lz4-java, not on
   libhadoop. Hadoop's Zstandard codec needs a libhadoop built with zstd
   support, and LZO is not part of Hadoop at all; when these do not load, the

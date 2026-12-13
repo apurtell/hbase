@@ -123,8 +123,8 @@ public abstract class HBasePath {
 
   /** Whether the implementation's codec compresses at the algorithm's level. */
   static boolean canCompress(Algo algo, Impl impl) {
-    // HBase's Java Zstandard codec has no level setting and always compresses at the default
-    return !(impl.isJava() && algo.isZstd() && algo.getLevel() != Algo.ZSTD_DEFAULT_LEVEL);
+    // Every implementation compresses at every level the benchmarks use
+    return true;
   }
 
   /**
