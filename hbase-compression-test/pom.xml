@@ -42,6 +42,7 @@
   <modules>
     <module>hbase-compression-test-java</module>
     <module>hbase-compression-test-brotli</module>
+    <module>hbase-compression-test-conformance</module>
     <module>hbase-compression-test-lz4</module>
     <module>hbase-compression-test-snappy</module>
     <module>hbase-compression-test-zstd</module>
