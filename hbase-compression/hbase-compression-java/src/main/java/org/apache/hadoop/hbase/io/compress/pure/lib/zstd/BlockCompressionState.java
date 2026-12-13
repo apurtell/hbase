@@ -18,10 +18,19 @@ import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 class BlockCompressionState {
-  final int[] hashTable;
-  final int[] chainTable;
+  /**
+   * Frames compressed by a reused state start at an index below this; above it the tables are
+   * cleared and indexes start again from zero.
+   */
+  private static final int INDEX_RESTART_LIMIT = 1 << 30;
 
-  private final long baseAddress;
+  int[] hashTable;
+  int[] chainTable;
+
+  private long baseAddress;
+
+  /** first index of the next frame of a reused state, above every index in the tables */
+  private int nextFrameIndex;
 
   // starting point of the window with respect to baseAddress
   private int windowBaseOffset;
@@ -51,6 +60,32 @@ class BlockCompressionState {
   public void reset() {
     Arrays.fill(hashTable, 0);
     Arrays.fill(chainTable, 0);
+  }
+
+  /**
+   * Prepares the state, used before for other frames, for a frame of inputSize bytes at
+   * inputAddress, so that it compresses the frame as a new state would. The tables are grown if the
+   * parameters need larger ones, and are not cleared: the frame starts at an index above every
+   * index they hold, and the window starts at that index, so the block compressors ignore every
+   * older entry, as they ignore the zero entries of new tables.
+   */
+  public void resetForFrame(CompressionParameters parameters, long inputAddress, int inputSize) {
+    int hashSize = 1 << parameters.getHashLog();
+    int chainSize = 1 << parameters.getChainLog();
+    int start = nextFrameIndex;
+    if (start > INDEX_RESTART_LIMIT - inputSize) {
+      reset();
+      start = 0;
+    }
+    if (hashTable.length < hashSize) {
+      hashTable = new int[hashSize];
+    }
+    if (chainTable.length < chainSize) {
+      chainTable = new int[chainSize];
+    }
+    baseAddress = inputAddress - start;
+    windowBaseOffset = start;
+    nextFrameIndex = start + inputSize + 1;
   }
 
   public void enforceMaxDistance(long inputLimit, int maxDistance) {

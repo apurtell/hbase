@@ -20,10 +20,10 @@ import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 class CompressionContext {
-  final CompressionParameters parameters;
+  CompressionParameters parameters;
   final RepeatedOffsets offsets = new RepeatedOffsets();
   final BlockCompressionState blockCompressionState;
-  final SequenceStore sequenceStore;
+  SequenceStore sequenceStore;
 
   final SequenceEncodingContext sequenceEncodingContext = new SequenceEncodingContext();
 
@@ -32,15 +32,40 @@ class CompressionContext {
   public CompressionContext(CompressionParameters parameters, long baseAddress, int inputSize) {
     this.parameters = parameters;
 
-    int windowSize = Math.max(1, Math.min(parameters.getWindowSize(), inputSize));
-    int blockSize = Math.min(MAX_BLOCK_SIZE, windowSize);
-    int divider = (parameters.getSearchLength() == 3) ? 3 : 4;
-
-    int maxSequences = blockSize / divider;
-
-    sequenceStore = new SequenceStore(blockSize, maxSequences);
+    int blockSize = blockSize(parameters, inputSize);
+    sequenceStore = new SequenceStore(blockSize, maxSequences(parameters, blockSize));
 
     blockCompressionState = new BlockCompressionState(parameters, baseAddress);
+  }
+
+  private static int blockSize(CompressionParameters parameters, int inputSize) {
+    int windowSize = Math.max(1, Math.min(parameters.getWindowSize(), inputSize));
+    return Math.min(MAX_BLOCK_SIZE, windowSize);
+  }
+
+  private static int maxSequences(CompressionParameters parameters, int blockSize) {
+    int divider = (parameters.getSearchLength() == 3) ? 3 : 4;
+    return blockSize / divider;
+  }
+
+  /**
+   * Prepares this context, used before for other frames, to compress a frame of inputSize bytes at
+   * inputAddress with the given parameters, with the same result as a new context. Tables and
+   * buffers are kept, and grown when the parameters or the input need larger ones.
+   */
+  public void resetForFrame(CompressionParameters parameters, long inputAddress, int inputSize) {
+    this.parameters = parameters;
+    offsets.reset();
+    huffmanContext.reset();
+    int blockSize = blockSize(parameters, inputSize);
+    int maxSequences = maxSequences(parameters, blockSize);
+    if (
+      sequenceStore.literalsBuffer.length < blockSize || sequenceStore.offsets.length < maxSequences
+    ) {
+      sequenceStore = new SequenceStore(Math.max(blockSize, sequenceStore.literalsBuffer.length),
+        Math.max(maxSequences, sequenceStore.offsets.length));
+    }
+    blockCompressionState.resetForFrame(parameters, inputAddress, inputSize);
   }
 
   public void slideWindow(int slideWindowSize) {

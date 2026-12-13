@@ -26,7 +26,6 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_O
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_SHORT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.TREELESS_LITERALS_BLOCK;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Huffman.MAX_SYMBOL;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Huffman.MAX_SYMBOL_COUNT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgument;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.put24BitLittleEndian;
 
@@ -137,6 +136,16 @@ final class ZstdFrameCompressor {
 
   public static int compress(Object inputBase, long inputAddress, long inputLimit,
     Object outputBase, long outputAddress, long outputLimit, int compressionLevel) {
+    return compress(inputBase, inputAddress, inputLimit, outputBase, outputAddress, outputLimit,
+      compressionLevel, null);
+  }
+
+  /**
+   * Compresses one frame. If context is not null, it is reset and used instead of a new context, so
+   * a caller compressing many inputs can keep its tables and buffers; the output is the same.
+   */
+  static int compress(Object inputBase, long inputAddress, long inputLimit, Object outputBase,
+    long outputAddress, long outputLimit, int compressionLevel, CompressionContext context) {
     int inputSize = (int) (inputLimit - inputAddress);
 
     CompressionParameters parameters = CompressionParameters.compute(compressionLevel, inputSize);
@@ -147,14 +156,15 @@ final class ZstdFrameCompressor {
     output +=
       writeFrameHeader(outputBase, output, outputLimit, inputSize, parameters.getWindowSize());
     output += compressFrame(inputBase, inputAddress, inputLimit, outputBase, output, outputLimit,
-      parameters);
+      parameters, context);
     output += writeChecksum(outputBase, output, outputLimit, inputBase, inputAddress, inputLimit);
 
     return (int) (output - outputAddress);
   }
 
   private static int compressFrame(Object inputBase, long inputAddress, long inputLimit,
-    Object outputBase, long outputAddress, long outputLimit, CompressionParameters parameters) {
+    Object outputBase, long outputAddress, long outputLimit, CompressionParameters parameters,
+    CompressionContext reusedContext) {
     int blockSize = parameters.getBlockSize();
 
     int outputSize = (int) (outputLimit - outputAddress);
@@ -163,7 +173,13 @@ final class ZstdFrameCompressor {
     long output = outputAddress;
     long input = inputAddress;
 
-    CompressionContext context = new CompressionContext(parameters, inputAddress, remaining);
+    CompressionContext context;
+    if (reusedContext != null) {
+      context = reusedContext;
+      context.resetForFrame(parameters, inputAddress, remaining);
+    } else {
+      context = new CompressionContext(parameters, inputAddress, remaining);
+    }
     do {
       checkArgument(outputSize >= SIZE_OF_BLOCK_HEADER + MIN_BLOCK_SIZE, "Output buffer too small");
 
@@ -276,7 +292,7 @@ final class ZstdFrameCompressor {
 
     checkArgument(headerSize + 1 <= outputSize, "Output buffer too small");
 
-    int[] counts = new int[MAX_SYMBOL_COUNT]; // TODO: preallocate
+    int[] counts = context.counts;
     Histogram.count(literals, literalsSize, counts);
     int maxSymbol = Histogram.findMaxSymbol(counts, MAX_SYMBOL);
     int largestCount = Histogram.findLargestCount(counts, maxSymbol);

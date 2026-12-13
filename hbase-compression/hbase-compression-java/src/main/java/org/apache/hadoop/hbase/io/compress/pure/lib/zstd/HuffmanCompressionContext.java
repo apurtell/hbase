@@ -30,6 +30,17 @@ class HuffmanCompressionContext {
   private HuffmanCompressionTable previousCandidate = previousTable;
   private HuffmanCompressionTable temporaryCandidate = temporaryTable;
 
+  /** literal histogram of a block */
+  final int[] counts = new int[Huffman.MAX_SYMBOL_COUNT];
+
+  /** Forgets the tables of earlier blocks, as at the start of a frame. */
+  public void reset() {
+    previousTable.clear();
+    temporaryTable.clear();
+    previousCandidate = previousTable;
+    temporaryCandidate = temporaryTable;
+  }
+
   public HuffmanCompressionTable getPreviousTable() {
     return previousTable;
   }

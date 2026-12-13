@@ -25,10 +25,15 @@ class FseCompressionTable {
 
   private int log2Size;
 
+  // scratch space of initialize()
+  private final byte[] spreadTable;
+  private final int[] cumulative = new int[MAX_SYMBOL + 2];
+
   public FseCompressionTable(int maxTableLog, int maxSymbol) {
     nextState = new short[1 << maxTableLog];
     deltaNumberOfBits = new int[maxSymbol + 1];
     deltaFindState = new int[maxSymbol + 1];
+    spreadTable = new byte[1 << maxTableLog];
   }
 
   public static FseCompressionTable newInstance(short[] normalizedCounts, int maxSymbol,
@@ -52,7 +57,7 @@ class FseCompressionTable {
   public void initialize(short[] normalizedCounts, int maxSymbol, int tableLog) {
     int tableSize = 1 << tableLog;
 
-    byte[] table = new byte[tableSize]; // TODO: allocate in workspace
+    byte[] table = spreadTable;
     int highThreshold = tableSize - 1;
 
     // TODO: make sure FseCompressionTable has enough size
@@ -62,7 +67,7 @@ class FseCompressionTable {
     // http://fastcompression.blogspot.fr/2014/02/fse-distributing-symbol-values.html
 
     // symbol start positions
-    int[] cumulative = new int[MAX_SYMBOL + 2]; // TODO: allocate in workspace
+    int[] cumulative = this.cumulative;
     cumulative[0] = 0;
     for (int i = 1; i <= maxSymbol + 1; i++) {
       if (normalizedCounts[i - 1] == -1) { // Low probability symbol

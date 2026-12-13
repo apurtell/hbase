@@ -39,6 +39,14 @@ class RepeatedOffsets {
     tempOffset1 = offset;
   }
 
+  /** Restores the initial repeated offsets of a frame. */
+  public void reset() {
+    offset0 = 1;
+    offset1 = 4;
+    tempOffset0 = 0;
+    tempOffset1 = 0;
+  }
+
   public void commit() {
     offset0 = tempOffset0;
     offset1 = tempOffset1;

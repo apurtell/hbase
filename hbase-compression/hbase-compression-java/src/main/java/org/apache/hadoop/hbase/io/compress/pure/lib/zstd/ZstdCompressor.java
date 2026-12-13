@@ -22,8 +22,17 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.yetus.audience.InterfaceAudience;
 
+/**
+ * The Zstandard compressor for the default level 3. An instance keeps its tables and buffers from
+ * call to call, so that a compressor that is reused, as codec pools do, allocates nothing at steady
+ * state; the output for an input does not depend on what the instance compressed before. An
+ * instance is not thread safe.
+ */
 @InterfaceAudience.Private
 public class ZstdCompressor implements Compressor {
+  private final CompressionContext context = new CompressionContext(
+    CompressionParameters.compute(CompressionParameters.DEFAULT_COMPRESSION_LEVEL, 1), 0, 1);
+
   @Override
   public int maxCompressedLength(int uncompressedSize) {
     int result = uncompressedSize + (uncompressedSize >>> 8);
@@ -46,7 +55,7 @@ public class ZstdCompressor implements Compressor {
 
     return ZstdFrameCompressor.compress(input, inputAddress, inputAddress + inputLength, output,
       outputAddress, outputAddress + maxOutputLength,
-      CompressionParameters.DEFAULT_COMPRESSION_LEVEL);
+      CompressionParameters.DEFAULT_COMPRESSION_LEVEL, context);
   }
 
   @Override
@@ -59,7 +68,7 @@ public class ZstdCompressor implements Compressor {
     long outputLimit = ByteAccess.baseOffset(outputBuffer) + outputBuffer.limit();
 
     int written = ZstdFrameCompressor.compress(inputBase, inputAddress, inputLimit, outputBase,
-      outputAddress, outputLimit, CompressionParameters.DEFAULT_COMPRESSION_LEVEL);
+      outputAddress, outputLimit, CompressionParameters.DEFAULT_COMPRESSION_LEVEL, context);
     outputBuffer.position(outputBuffer.position() + written);
   }
 

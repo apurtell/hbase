@@ -38,6 +38,14 @@ final class HuffmanCompressionTable {
     this.numberOfBits = new byte[capacity];
   }
 
+  /** Makes the table empty, as when it was created: it then encodes no symbol. */
+  public void clear() {
+    Arrays.fill(values, (short) 0);
+    Arrays.fill(numberOfBits, (byte) 0);
+    maxSymbol = 0;
+    maxNumberOfBits = 0;
+  }
+
   public static int optimalNumberOfBits(int maxNumberOfBits, int inputSize, int maxSymbol) {
     if (inputSize <= 1) {
       throw new IllegalArgumentException(); // not supported. Use RLE instead
