@@ -220,6 +220,21 @@
               </arguments>
             </configuration>
           </execution>
+          <execution>
+            <id>make-sure-codec-check-files-are-in-sync</id>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <phase>validate</phase>
+            <configuration>
+              <executable>diff</executable>
+              <requiresOnline>false</requiresOnline>
+              <arguments>
+                <argument>../hbase-shaded-with-hadoop-check-invariants/src/test/resources/CheckCompressionCodecs.java</argument>
+                <argument>../hbase-shaded-check-invariants/src/test/resources/CheckCompressionCodecs.java</argument>
+              </arguments>
+            </configuration>
+          </execution>
           <!--
             Check that we actually relocated everything we included.
             It's critical that we don't ship third party dependencies that haven't
@@ -247,7 +262,7 @@
           <!--
             Check that the default compression codecs work from the shaded client, in a fresh JVM
             with no other HBase jar on the classpath, and that no library-backed codec or native
-            codec library is bundled. The check is shared with hbase-shaded-check-invariants.
+            codec library is bundled. See CheckCompressionCodecs.java.
             -->
           <execution>
             <id>check-compression-codecs-shaded-client</id>
@@ -263,7 +278,7 @@
               <arguments>
                 <argument>-cp</argument>
                 <argument>${hbase-shaded-client-artifact}${path.separator}${codec-check-classpath}</argument>
-                <argument>${project.basedir}/../hbase-shaded-check-invariants/src/test/resources/CheckCompressionCodecs.java</argument>
+                <argument>CheckCompressionCodecs.java</argument>
                 <argument>${hbase-shaded-client-artifact}</argument>
               </arguments>
             </configuration>

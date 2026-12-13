@@ -43,7 +43,8 @@ import org.apache.hadoop.io.compress.Decompressor;
  */
 public class CheckCompressionCodecs {
 
-  private static final String JAVA_CODEC_PACKAGE = "org.apache.hadoop.hbase.io.compress.pure";
+  private static final String JAVA_CODEC_PACKAGE =
+    "org.apache.hadoop.hbase.io.compress.pure";
 
   /** Entries the shaded artifact must contain, at their original names. */
   private static final List<String> REQUIRED_ENTRIES =
@@ -84,7 +85,8 @@ public class CheckCompressionCodecs {
       JAVA_CODEC_PACKAGE + ".SnappyCodec", shadedJar);
     check(Compression.Algorithm.LZ4, Compression.LZ4_CODEC_CLASS_DEFAULT,
       JAVA_CODEC_PACKAGE + ".Lz4Codec", shadedJar);
-    System.out.println("Default compression codecs in " + new File(shadedJar).getName() + " are good");
+    System.out.println(
+      "Default compression codecs in " + new File(shadedJar).getName() + " are good");
   }
 
   private static void checkContents(String shadedJar) throws Exception {

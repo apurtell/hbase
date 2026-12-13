@@ -242,6 +242,21 @@
               </arguments>
             </configuration>
           </execution>
+          <execution>
+            <id>make-sure-codec-check-files-are-in-sync</id>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <phase>validate</phase>
+            <configuration>
+              <executable>diff</executable>
+              <requiresOnline>false</requiresOnline>
+              <arguments>
+                <argument>../hbase-shaded-check-invariants/src/test/resources/CheckCompressionCodecs.java</argument>
+                <argument>../hbase-shaded-with-hadoop-check-invariants/src/test/resources/CheckCompressionCodecs.java</argument>
+              </arguments>
+            </configuration>
+          </execution>
           <!--
             Check that we actually relocated everything we included.
             It's critical that we don't ship third party dependencies that haven't
