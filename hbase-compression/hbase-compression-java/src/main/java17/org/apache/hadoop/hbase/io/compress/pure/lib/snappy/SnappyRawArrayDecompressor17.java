@@ -20,6 +20,7 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.snappy;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -63,6 +64,12 @@ class SnappyRawArrayDecompressor17 implements SnappyRawArrayDecompressor {
    */
   @Override
   public int decompress(byte[] input, int inputOffset, int inputLimit, byte[] output,
+    int outputOffset, int outputLimit) {
+    return decompress0(input, inputOffset, inputLimit, output, outputOffset, outputLimit);
+  }
+
+  /** The body of {@link #decompress}; see {@link Tier} for why it is static. */
+  private static int decompress0(byte[] input, int inputOffset, int inputLimit, byte[] output,
     int outputOffset, int outputLimit) {
     // The uncompressed length, a little-endian base 128 varint of at most five bytes
     int ip = inputOffset;

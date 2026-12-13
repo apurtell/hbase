@@ -23,6 +23,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyConstant
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -50,6 +51,12 @@ final class SnappyRawArrayCompressor8 implements SnappyRawArrayCompressor {
    */
   @Override
   public int compress(byte[] input, int inputOffset, int inputLimit, byte[] output,
+    int outputOffset, int outputLimit, short[] table) {
+    return compress0(input, inputOffset, inputLimit, output, outputOffset, outputLimit, table);
+  }
+
+  /** The body of {@link #compress}; see {@link Tier} for why it is static. */
+  private static int compress0(byte[] input, int inputOffset, int inputLimit, byte[] output,
     int outputOffset, int outputLimit, short[] table) {
     // The encoder writes without checking against the end of the output, relying on this
     int maxCompressedLength = SnappyRawCompressor.maxCompressedLength(inputLimit - inputOffset);

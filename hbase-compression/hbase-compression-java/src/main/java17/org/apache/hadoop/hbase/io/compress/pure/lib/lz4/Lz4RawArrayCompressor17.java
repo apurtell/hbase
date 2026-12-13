@@ -23,6 +23,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.MIN_
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -57,6 +58,12 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
    */
   @Override
   public int compress(final byte[] input, final int inputOffset, final int inputLength,
+    final byte[] output, final int outputOffset, final int maxOutputLength, final int[] table) {
+    return compress0(input, inputOffset, inputLength, output, outputOffset, maxOutputLength, table);
+  }
+
+  /** The body of {@link #compress}; see {@link Tier} for why it is static. */
+  private static int compress0(final byte[] input, final int inputOffset, final int inputLength,
     final byte[] output, final int outputOffset, final int maxOutputLength, final int[] table) {
     int tableSize = Lz4RawCompressor.computeTableSize(inputLength);
     Arrays.fill(table, 0, tableSize, 0);

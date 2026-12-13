@@ -23,6 +23,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.MIN_
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -70,9 +71,15 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
    * is empty and the input is not the encoding of empty data. The caller has checked that both
    * ranges lie within their arrays.
    */
-  @SuppressWarnings("checkstyle:MethodLength")
   @Override
   public int decompress(byte[] input, int inputOffset, int inputLimit, byte[] output,
+    int outputOffset, int outputLimit) {
+    return decompress0(input, inputOffset, inputLimit, output, outputOffset, outputLimit);
+  }
+
+  /** The body of {@link #decompress}; see {@link Tier} for why it is static. */
+  @SuppressWarnings("checkstyle:MethodLength")
+  private static int decompress0(byte[] input, int inputOffset, int inputLimit, byte[] output,
     int outputOffset, int outputLimit) {
     if (inputOffset == inputLimit) {
       throw new MalformedInputException(0, "input is empty");

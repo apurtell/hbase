@@ -24,6 +24,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoConstants.SIZE
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -60,9 +61,15 @@ final class LzoRawArrayDecompressor8 implements LzoRawArrayDecompressor {
    * {@code output[outputOffset, outputLimit)} and returns the decoded length. The caller has
    * checked that both ranges lie within their arrays.
    */
-  @SuppressWarnings({ "InnerAssignment", "checkstyle:MethodLength" })
   @Override
   public int decompress(byte[] input, int inputOffset, int inputLimit, byte[] output,
+    int outputOffset, int outputLimit) {
+    return decompress0(input, inputOffset, inputLimit, output, outputOffset, outputLimit);
+  }
+
+  /** The body of {@link #decompress}; see {@link Tier} for why it is static. */
+  @SuppressWarnings({ "InnerAssignment", "checkstyle:MethodLength" })
+  private static int decompress0(byte[] input, int inputOffset, int inputLimit, byte[] output,
     int outputOffset, int outputLimit) {
     // nothing compresses to nothing
     if (inputOffset == inputLimit) {

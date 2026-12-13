@@ -25,6 +25,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -73,6 +74,12 @@ class ZstdArraySequenceDecoder17 implements ZstdArraySequenceDecoder {
   @Override
   public void buildDecodeTable(FiniteStateEntropy.Table table, int[] base, int[] extraBits,
     long[] decode) {
+    buildDecodeTable0(table, base, extraBits, decode);
+  }
+
+  /** The body of {@link #buildDecodeTable}; see {@link Tier} for why it is static. */
+  private static void buildDecodeTable0(FiniteStateEntropy.Table table, int[] base, int[] extraBits,
+    long[] decode) {
     int size = 1 << table.log2Size;
     byte[] symbol = table.symbol;
     byte[] numberOfBits = table.numberOfBits;
@@ -111,10 +118,22 @@ class ZstdArraySequenceDecoder17 implements ZstdArraySequenceDecoder {
    * literals left over. Returns the number of bytes written. Matches may refer back to
    * {@code outputStart}, the start of the frame's output.
    */
-  @SuppressWarnings("checkstyle:MethodLength")
   @Override
   public int decode(byte[] input, final int inputOffset, final int inputLimit, int sequenceCount,
     long[] literalsLengthDecode, int literalsLengthLog, long[] offsetCodesDecode,
+    int offsetCodesLog, long[] matchLengthDecode, int matchLengthLog, int[] previousOffsets,
+    byte[] output, final int outputOffset, final int outputLimit, final int outputStart,
+    byte[] literals, final int literalsOffset, final int literalsLimit) {
+    return decode0(input, inputOffset, inputLimit, sequenceCount, literalsLengthDecode,
+      literalsLengthLog, offsetCodesDecode, offsetCodesLog, matchLengthDecode, matchLengthLog,
+      previousOffsets, output, outputOffset, outputLimit, outputStart, literals, literalsOffset,
+      literalsLimit);
+  }
+
+  /** The body of {@link #decode}; see {@link Tier} for why it is static. */
+  @SuppressWarnings("checkstyle:MethodLength")
+  private static int decode0(byte[] input, final int inputOffset, final int inputLimit,
+    int sequenceCount, long[] literalsLengthDecode, int literalsLengthLog, long[] offsetCodesDecode,
     int offsetCodesLog, long[] matchLengthDecode, int matchLengthLog, int[] previousOffsets,
     byte[] output, final int outputOffset, final int outputLimit, final int outputStart,
     byte[] literals, final int literalsOffset, final int literalsLimit) {

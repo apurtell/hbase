@@ -23,6 +23,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -49,6 +50,13 @@ final class HuffmanArrayDecoder8 implements HuffmanArrayDecoder {
   @Override
   public void decodeSingleStream(short[] table, int tableLog, byte[] input, int inputOffset,
     int inputLimit, byte[] output, int outputOffset, int outputLimit) {
+    decodeSingleStream0(table, tableLog, input, inputOffset, inputLimit, output, outputOffset,
+      outputLimit);
+  }
+
+  /** The body of {@link #decodeSingleStream}; see {@link Tier} for why it is static. */
+  private static void decodeSingleStream0(short[] table, int tableLog, byte[] input,
+    int inputOffset, int inputLimit, byte[] output, int outputOffset, int outputLimit) {
     final int start = inputOffset;
     verify(inputLimit - start >= 1, start, "Bitstream is empty");
     int lastByte = input[inputLimit - 1] & 0xFF;
@@ -111,9 +119,16 @@ final class HuffmanArrayDecoder8 implements HuffmanArrayDecoder {
    * Decodes {@code input[inputOffset, inputLimit)}, a jump table and four streams, into the whole
    * output range, each stream into its quarter.
    */
-  @SuppressWarnings("checkstyle:MethodLength")
   @Override
   public void decode4Streams(short[] table, int tableLog, byte[] input, int inputOffset,
+    int inputLimit, byte[] output, int outputOffset, int outputLimit) {
+    decode4Streams0(table, tableLog, input, inputOffset, inputLimit, output, outputOffset,
+      outputLimit);
+  }
+
+  /** The body of {@link #decode4Streams}; see {@link Tier} for why it is static. */
+  @SuppressWarnings("checkstyle:MethodLength")
+  private static void decode4Streams0(short[] table, int tableLog, byte[] input, int inputOffset,
     int inputLimit, byte[] output, int outputOffset, int outputLimit) {
     // jump table + 1 byte per stream
     verify(inputLimit - inputOffset >= 10, inputOffset, "Input is corrupted");

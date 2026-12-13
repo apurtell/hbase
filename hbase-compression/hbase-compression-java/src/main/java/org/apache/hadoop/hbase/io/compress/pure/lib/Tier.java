@@ -48,6 +48,12 @@ import org.slf4j.LoggerFactory;
  * classes were not loaded from their multi-release jar (for example from a build output directory,
  * or from a jar repackaged without its multi-release entries), the highest tier below it whose
  * classes load is selected instead.
+ * <p>
+ * A kernel implementation keeps its instance entry points as thin delegates to private static
+ * methods holding the actual code. The JIT compiler then compiles the hot loop as a static method
+ * with no receiver, as it did before the code was tiered; with the loop in the instance method,
+ * some runs compiled a markedly slower version of it. A variant overrides the instance entry point
+ * and gives itself a static body the same way.
  */
 @InterfaceAudience.Private
 public final class Tier {

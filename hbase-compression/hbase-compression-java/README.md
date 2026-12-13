@@ -87,9 +87,12 @@ To try a faster implementation of a concern for one tier:
 1. Override the methods in that tier's class, for example `Lz4RawArrayDecompressor21`, or edit
    the tier's own class. Keep classes in `META-INF/versions` package-private and named after their
    tier, so that they never replace a class in the base of the jar.
-2. Use only the APIs the tier allows; the compiler's `--release` setting enforces this.
-3. Keep the output byte for byte the same as the other tiers'; the cross-tier tests check it.
-4. Measure it against the tier below, forcing each tier with the system property. Keep it only
+2. Keep the code in a private static method behind the instance method, as the existing kernels
+   do: the JIT compiler then compiles the hot loop as a static method with no receiver. With the
+   loop in the instance method, some JVM runs compiled a markedly slower version of it.
+3. Use only the APIs the tier allows; the compiler's `--release` setting enforces this.
+4. Keep the output byte for byte the same as the other tiers'; the cross-tier tests check it.
+5. Measure it against the tier below, forcing each tier with the system property. Keep it only
    if it is no slower.
 
 A new concern needs an internal type with a static final `INSTANCE` field initialized by
