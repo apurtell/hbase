@@ -1,0 +1,694 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * All rights reserved.
+ *
+ * This file is a Java port, made for Apache HBase, of part of the Zstandard
+ * reference implementation, version 1.5.7 (lib/compress/zstd_compress_literals.c,
+ * zstd_compress_sequences.c and the entropy stage of zstd_compress.c).
+ * The reference implementation is dual licensed under the BSD license and the
+ * GPLv2; this port is derived from it under the terms of the BSD license:
+ *
+ * Redistribution and use in source and binary forms, with or without modification,
+ * are permitted provided that the following conditions are met:
+ *
+ *  * Redistributions of source code must retain the above copyright notice, this
+ *    list of conditions and the following disclaimer.
+ *
+ *  * Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ *  * Neither the name Facebook, nor Meta, nor the names of its contributors may
+ *    be used to endorse or promote products derived from this software without
+ *    specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+ * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
+
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.DEFAULT_MAX_OFF;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.FSE_REPEAT_CHECK;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.FSE_REPEAT_NONE;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.FSE_REPEAT_VALID;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.HUF_REPEAT_CHECK;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.HUF_REPEAT_NONE;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.HUF_REPEAT_VALID;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.LIT_HUF_LOG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.LL_BITS;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.LL_DEFAULT_NORM;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.LL_DEFAULT_NORM_LOG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.LL_FSE_LOG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.LONGNBSEQ;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.MAX_LL;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.MAX_ML;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.MAX_OFF;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.MAX_SEQ;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.ML_BITS;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.ML_DEFAULT_NORM;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.ML_DEFAULT_NORM_LOG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.ML_FSE_LOG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.OFF_FSE_LOG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.OF_DEFAULT_NORM;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.OF_DEFAULT_NORM_LOG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.REP_START_VALUE;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.SET_BASIC;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.SET_COMPRESSED;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.SET_REPEAT;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.SET_RLE;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.ZSTD_REP_NUM;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.count;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.llCode;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.minGain;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.mlCode;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE16;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE24;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE32;
+
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFseHuf.BitWriter;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFseHuf.FseCState;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFseHuf.FseCTable;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFseHuf.HufCTable;
+import org.apache.yetus.audience.InterfaceAudience;
+
+/**
+ * The entropy stage of block compression: literals section (raw, RLE, Huffman with one or four
+ * streams, or a repeated Huffman table), sequences section header with the choice of predefined,
+ * RLE, compressed or repeated FSE tables, and the sequences bit stream.
+ */
+@InterfaceAudience.Private
+final class ZstdEntropyStage {
+
+  private ZstdEntropyStage() {
+  }
+
+  /**
+   * Entropy tables and repeat offsets carried from block to block (ZSTD_compressedBlockState_t).
+   */
+  static final class BlockState {
+    final HufCTable huf = new HufCTable();
+    int hufRepeatMode = HUF_REPEAT_NONE;
+    final FseCTable offcodeCTable = new FseCTable();
+    final FseCTable matchlengthCTable = new FseCTable();
+    final FseCTable litlengthCTable = new FseCTable();
+    int offcodeRepeatMode = FSE_REPEAT_NONE;
+    int matchlengthRepeatMode = FSE_REPEAT_NONE;
+    int litlengthRepeatMode = FSE_REPEAT_NONE;
+    final int[] rep = new int[ZSTD_REP_NUM];
+
+    /** ZSTD_reset_compressedBlockState */
+    void reset() {
+      System.arraycopy(REP_START_VALUE, 0, rep, 0, ZSTD_REP_NUM);
+      hufRepeatMode = HUF_REPEAT_NONE;
+      offcodeRepeatMode = FSE_REPEAT_NONE;
+      matchlengthRepeatMode = FSE_REPEAT_NONE;
+      litlengthRepeatMode = FSE_REPEAT_NONE;
+    }
+
+    void copyHufFrom(BlockState o) {
+      huf.copyFrom(o.huf);
+      hufRepeatMode = o.hufRepeatMode;
+    }
+
+    void copyFseFrom(BlockState o) {
+      offcodeCTable.copyFrom(o.offcodeCTable);
+      matchlengthCTable.copyFrom(o.matchlengthCTable);
+      litlengthCTable.copyFrom(o.litlengthCTable);
+      offcodeRepeatMode = o.offcodeRepeatMode;
+      matchlengthRepeatMode = o.matchlengthRepeatMode;
+      litlengthRepeatMode = o.litlengthRepeatMode;
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Literals (zstd_compress_literals.c)
+  // ------------------------------------------------------------------------------------------
+
+  /** ZSTD_noCompressLiterals; returns -1 if dst is too small */
+  static int noCompressLiterals(byte[] dst, int op, int capacity, byte[] src, int srcOff,
+    int srcSize) {
+    int flSize = 1 + (srcSize > 31 ? 1 : 0) + (srcSize > 4095 ? 1 : 0);
+    if (srcSize + flSize > capacity) {
+      return -1;
+    }
+    switch (flSize) {
+      case 1:
+        dst[op] = (byte) (SET_BASIC + (srcSize << 3));
+        break;
+      case 2:
+        writeLE16(dst, op, SET_BASIC + (1 << 2) + (srcSize << 4));
+        break;
+      default:
+        writeLE24(dst, op, SET_BASIC + (3 << 2) + (srcSize << 4));
+        break;
+    }
+    System.arraycopy(src, srcOff, dst, op + flSize, srcSize);
+    return srcSize + flSize;
+  }
+
+  /** ZSTD_compressRleLiteralsBlock */
+  static int compressRleLiteralsBlock(byte[] dst, int op, byte[] src, int srcOff, int srcSize) {
+    int flSize = 1 + (srcSize > 31 ? 1 : 0) + (srcSize > 4095 ? 1 : 0);
+    switch (flSize) {
+      case 1:
+        dst[op] = (byte) (SET_RLE + (srcSize << 3));
+        break;
+      case 2:
+        writeLE16(dst, op, SET_RLE + (1 << 2) + (srcSize << 4));
+        break;
+      default:
+        writeLE24(dst, op, SET_RLE + (3 << 2) + (srcSize << 4));
+        break;
+    }
+    dst[op + flSize] = src[srcOff];
+    return flSize + 1;
+  }
+
+  private static boolean allBytesIdentical(byte[] src, int off, int len) {
+    for (int p = 1; p < len; p++) {
+      if (src[off + p] != src[off]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** ZSTD_minLiteralsToCompress */
+  private static int minLiteralsToCompress(int strategy, int hufRepeat) {
+    int shift = Math.min(9 - strategy, 3);
+    return (hufRepeat == HUF_REPEAT_VALID) ? 6 : 8 << shift;
+  }
+
+  private static final int SUSPECT_INCOMPRESSIBLE_SAMPLE_SIZE = 4096;
+  private static final int SUSPECT_INCOMPRESSIBLE_SAMPLE_RATIO = 10;
+
+  /**
+   * HUF_compress_internal for literals. Returns the compressed size (table description included
+   * when a new table is used), 1 for a single repeated symbol, 0 if the literals should be stored
+   * raw. hufRepeat[0] is the repeat mode in and out: it is set to none when a new table is written
+   * into nextHuf.
+   */
+  private static int hufCompress(byte[] dst, int ostart, int dstSize, byte[] src, int srcOff,
+    int srcSize, boolean singleStream, HufCTable oldHufTable, int[] repeat, boolean preferRepeat,
+    boolean optimalDepth, boolean suspectUncompressible) {
+    int maxSymbolValue = HUF_SYMBOLVALUE_MAX_LIT;
+    int huffLog = LIT_HUF_LOG;
+    if (srcSize == 0 || dstSize == 0) {
+      return 0;
+    }
+    if (preferRepeat && repeat[0] == HUF_REPEAT_VALID) {
+      return compressCTable(dst, ostart, ostart, ostart + dstSize, src, srcOff, srcSize,
+        singleStream, oldHufTable);
+    }
+    int[] count = new int[256];
+    if (
+      suspectUncompressible
+        && srcSize >= (SUSPECT_INCOMPRESSIBLE_SAMPLE_SIZE * SUSPECT_INCOMPRESSIBLE_SAMPLE_RATIO)
+    ) {
+      int largestTotal = 0;
+      int[] mb = { maxSymbolValue };
+      largestTotal +=
+        ZstdFseHuf.histCount(count, mb, src, srcOff, SUSPECT_INCOMPRESSIBLE_SAMPLE_SIZE);
+      int[] me = { maxSymbolValue };
+      largestTotal += ZstdFseHuf.histCount(count, me, src,
+        srcOff + srcSize - SUSPECT_INCOMPRESSIBLE_SAMPLE_SIZE, SUSPECT_INCOMPRESSIBLE_SAMPLE_SIZE);
+      if (largestTotal <= ((2 * SUSPECT_INCOMPRESSIBLE_SAMPLE_SIZE) >>> 7) + 4) {
+        return 0;
+      }
+    }
+    int[] msv = { maxSymbolValue };
+    int largest = ZstdFseHuf.histCount(count, msv, src, srcOff, srcSize);
+    maxSymbolValue = msv[0];
+    if (largest == srcSize) {
+      dst[ostart] = src[srcOff];
+      return 1;
+    }
+    if (largest <= (srcSize >>> 7) + 4) {
+      return 0;
+    }
+    if (
+      repeat[0] == HUF_REPEAT_CHECK
+        && !ZstdFseHuf.hufValidateCTable(oldHufTable, count, maxSymbolValue)
+    ) {
+      repeat[0] = HUF_REPEAT_NONE;
+    }
+    if (preferRepeat && repeat[0] != HUF_REPEAT_NONE) {
+      return compressCTable(dst, ostart, ostart, ostart + dstSize, src, srcOff, srcSize,
+        singleStream, oldHufTable);
+    }
+    huffLog = ZstdFseHuf.hufOptimalTableLog(huffLog, srcSize, maxSymbolValue, count, optimalDepth);
+    HufCTable newTable = new HufCTable();
+    huffLog = ZstdFseHuf.hufBuildCTable(newTable, count, maxSymbolValue, huffLog);
+    int hSize = ZstdFseHuf.hufWriteCTable(dst, ostart, dstSize, newTable, maxSymbolValue, huffLog);
+    if (hSize < 0) {
+      return 0;
+    }
+    if (repeat[0] != HUF_REPEAT_NONE) {
+      int oldSize = ZstdFseHuf.hufEstimateCompressedSize(oldHufTable, count, maxSymbolValue);
+      int newSize = ZstdFseHuf.hufEstimateCompressedSize(newTable, count, maxSymbolValue);
+      if (oldSize <= hSize + newSize || hSize + 12 >= srcSize) {
+        return compressCTable(dst, ostart, ostart, ostart + dstSize, src, srcOff, srcSize,
+          singleStream, oldHufTable);
+      }
+    }
+    if (hSize + 12 >= srcSize) {
+      return 0;
+    }
+    repeat[0] = HUF_REPEAT_NONE;
+    oldHufTable.copyFrom(newTable);
+    return compressCTable(dst, ostart, ostart + hSize, ostart + dstSize, src, srcOff, srcSize,
+      singleStream, newTable);
+  }
+
+  private static final int HUF_SYMBOLVALUE_MAX_LIT = 255;
+
+  /** HUF_compressCTable_internal */
+  private static int compressCTable(byte[] dst, int ostart, int op, int oend, byte[] src,
+    int srcOff, int srcSize, boolean singleStream, HufCTable ct) {
+    int cSize = singleStream
+      ? ZstdFseHuf.hufCompress1X(dst, op, oend - op, src, srcOff, srcSize, ct)
+      : ZstdFseHuf.hufCompress4X(dst, op, oend - op, src, srcOff, srcSize, ct);
+    if (cSize == 0) {
+      return 0;
+    }
+    op += cSize;
+    if (op - ostart >= srcSize - 1) {
+      return 0;
+    }
+    return op - ostart;
+  }
+
+  /** ZSTD_compressLiterals; returns -1 if dst is too small. */
+  static int compressLiterals(byte[] dst, int ostart, int dstCapacity, byte[] src, int srcOff,
+    int srcSize, BlockState prev, BlockState next, int strategy, boolean disableLiteralCompression,
+    boolean suspectUncompressible) {
+    int lhSize = 3 + (srcSize >= 1024 ? 1 : 0) + (srcSize >= 16 * 1024 ? 1 : 0);
+    boolean singleStream = srcSize < 256;
+    int hType = SET_COMPRESSED;
+
+    next.copyHufFrom(prev);
+    if (disableLiteralCompression) {
+      return noCompressLiterals(dst, ostart, dstCapacity, src, srcOff, srcSize);
+    }
+    if (srcSize < minLiteralsToCompress(strategy, prev.hufRepeatMode)) {
+      return noCompressLiterals(dst, ostart, dstCapacity, src, srcOff, srcSize);
+    }
+    if (dstCapacity < lhSize + 1) {
+      return -1;
+    }
+    int[] repeat = { prev.hufRepeatMode };
+    boolean preferRepeat = strategy < ZstdCParams.ZSTD_LAZY && srcSize <= 1024;
+    boolean optimalDepth = strategy >= ZstdCParams.ZSTD_BTULTRA;
+    if (repeat[0] == HUF_REPEAT_VALID && lhSize == 3) {
+      singleStream = true;
+    }
+    int cLitSize = hufCompress(dst, ostart + lhSize, dstCapacity - lhSize, src, srcOff, srcSize,
+      singleStream, next.huf, repeat, preferRepeat, optimalDepth, suspectUncompressible);
+    if (repeat[0] != HUF_REPEAT_NONE) {
+      hType = SET_REPEAT;
+    }
+    int minGain = minGain(srcSize, strategy);
+    if (cLitSize == 0 || cLitSize >= srcSize - minGain) {
+      next.copyHufFrom(prev);
+      return noCompressLiterals(dst, ostart, dstCapacity, src, srcOff, srcSize);
+    }
+    if (cLitSize == 1) {
+      if (srcSize >= 8 || allBytesIdentical(src, srcOff, srcSize)) {
+        next.copyHufFrom(prev);
+        return compressRleLiteralsBlock(dst, ostart, src, srcOff, srcSize);
+      }
+    }
+    if (hType == SET_COMPRESSED) {
+      next.hufRepeatMode = HUF_REPEAT_CHECK;
+    }
+    int ss = singleStream ? 0 : 1;
+    switch (lhSize) {
+      case 3:
+        writeLE24(dst, ostart, hType + (ss << 2) + (srcSize << 4) + (cLitSize << 14));
+        break;
+      case 4:
+        writeLE32(dst, ostart, hType + (2 << 2) + (srcSize << 4) + (cLitSize << 18));
+        break;
+      default:
+        writeLE32(dst, ostart, hType + (3 << 2) + (srcSize << 4) + (cLitSize << 22));
+        dst[ostart + 4] = (byte) (cLitSize >>> 10);
+        break;
+    }
+    return lhSize + cLitSize;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Sequences (zstd_compress_sequences.c)
+  // ------------------------------------------------------------------------------------------
+
+  /** -log2(x / 256) * 256 for x in [0, 256), and 0 for x == 0 */
+  private static final int[] K_INVERSE_PROBABILITY_LOG256 = new int[256];
+  static {
+    for (int x = 1; x < 256; x++) {
+      K_INVERSE_PROBABILITY_LOG256[x] = (int) Math.floor(-Math.log(x / 256.0) / Math.log(2) * 256);
+    }
+  }
+
+  private static boolean useLowProbCount(int nbSeq) {
+    return nbSeq >= 2048;
+  }
+
+  /** ZSTD_NCountCost, in bytes */
+  private static int nCountCost(int[] count, int max, int nbSeq, int fseLog) {
+    byte[] wksp = new byte[ZstdFseHuf.FSE_NCOUNTBOUND];
+    short[] norm = new short[MAX_SEQ + 1];
+    int tableLog = ZstdFseHuf.fseOptimalTableLog(fseLog, nbSeq, max);
+    ZstdFseHuf.fseNormalizeCount(norm, tableLog, count, nbSeq, max, useLowProbCount(nbSeq));
+    return ZstdFseHuf.fseWriteNCount(wksp, 0, wksp.length, norm, max, tableLog);
+  }
+
+  /** ZSTD_entropyCost, in bits */
+  private static long entropyCost(int[] count, int max, int total) {
+    long cost = 0;
+    for (int s = 0; s <= max; s++) {
+      int norm = (int) ((256L * count[s]) / total);
+      if (count[s] != 0 && norm == 0) {
+        norm = 1;
+      }
+      cost += (long) count[s] * K_INVERSE_PROBABILITY_LOG256[norm];
+    }
+    return cost >>> 8;
+  }
+
+  /** ZSTD_fseBitCost, in bits; Long.MAX_VALUE if the table cannot encode count. */
+  private static long fseBitCost(FseCTable ctable, int[] count, int max) {
+    final int kAccuracyLog = 8;
+    if (ctable.rle) {
+      // an RLE table encodes only its symbol
+      for (int s = 0; s <= max; s++) {
+        if (count[s] != 0 && s != ctable.maxSymbolValue) {
+          return Long.MAX_VALUE;
+        }
+      }
+      return 0;
+    }
+    if (ctable.maxSymbolValue < max) {
+      return Long.MAX_VALUE;
+    }
+    int tableLog = ctable.tableLog;
+    int tableSize = 1 << tableLog;
+    long cost = 0;
+    for (int s = 0; s <= max; s++) {
+      if (count[s] == 0) {
+        continue;
+      }
+      int badCost = (tableLog + 1) << kAccuracyLog;
+      int minNbBits = ctable.deltaNbBits[s] >>> 16;
+      int threshold = (minNbBits + 1) << 16;
+      int deltaFromThreshold = threshold - (ctable.deltaNbBits[s] + tableSize);
+      int normalizedDeltaFromThreshold = (deltaFromThreshold << kAccuracyLog) >>> tableLog;
+      int bitCost = (minNbBits + 1) * (1 << kAccuracyLog) - normalizedDeltaFromThreshold;
+      if (bitCost >= badCost) {
+        return Long.MAX_VALUE;
+      }
+      cost += (long) count[s] * bitCost;
+    }
+    return cost >>> kAccuracyLog;
+  }
+
+  /** ZSTD_crossEntropyCost, in bits */
+  private static long crossEntropyCost(short[] norm, int accuracyLog, int[] count, int max) {
+    int shift = 8 - accuracyLog;
+    long cost = 0;
+    for (int s = 0; s <= max; s++) {
+      int normAcc = (norm[s] != -1) ? norm[s] : 1;
+      int norm256 = normAcc << shift;
+      cost += (long) count[s] * K_INVERSE_PROBABILITY_LOG256[norm256];
+    }
+    return cost >>> 8;
+  }
+
+  /** ZSTD_selectEncodingType; repeatMode[0] in/out */
+  private static int selectEncodingType(int[] repeatMode, int[] count, int max, int mostFrequent,
+    int nbSeq, int fseLog, FseCTable prevCTable, short[] defaultNorm, int defaultNormLog,
+    boolean isDefaultAllowed, int strategy) {
+    if (mostFrequent == nbSeq) {
+      repeatMode[0] = FSE_REPEAT_NONE;
+      if (isDefaultAllowed && nbSeq <= 2) {
+        return SET_BASIC;
+      }
+      return SET_RLE;
+    }
+    if (strategy < ZstdCParams.ZSTD_LAZY) {
+      if (isDefaultAllowed) {
+        final int staticFseNbSeqMax = 1000;
+        int mult = 10 - strategy;
+        final int baseLog = 3;
+        int dynamicFseNbSeqMin = ((1 << defaultNormLog) * mult) >> baseLog;
+        if (repeatMode[0] == FSE_REPEAT_VALID && nbSeq < staticFseNbSeqMax) {
+          return SET_REPEAT;
+        }
+        if (nbSeq < dynamicFseNbSeqMin || mostFrequent < (nbSeq >> (defaultNormLog - 1))) {
+          repeatMode[0] = FSE_REPEAT_NONE;
+          return SET_BASIC;
+        }
+      }
+    } else {
+      long basicCost = isDefaultAllowed
+        ? crossEntropyCost(defaultNorm, defaultNormLog, count, max)
+        : Long.MAX_VALUE;
+      long repeatCost =
+        repeatMode[0] != FSE_REPEAT_NONE ? fseBitCost(prevCTable, count, max) : Long.MAX_VALUE;
+      long nCountCost = nCountCost(count, max, nbSeq, fseLog);
+      long compressedCost = (nCountCost << 3) + entropyCost(count, max, nbSeq);
+      if (basicCost <= repeatCost && basicCost <= compressedCost) {
+        repeatMode[0] = FSE_REPEAT_NONE;
+        return SET_BASIC;
+      }
+      if (repeatCost <= compressedCost) {
+        return SET_REPEAT;
+      }
+    }
+    repeatMode[0] = FSE_REPEAT_CHECK;
+    return SET_COMPRESSED;
+  }
+
+  /** ZSTD_buildCTable; returns the size written to dst, or -1 if it does not fit. */
+  private static int buildCTable(byte[] dst, int op, int capacity, FseCTable nextCTable, int fseLog,
+    int type, int[] count, int max, byte[] codeTable, int nbSeq, short[] defaultNorm,
+    int defaultNormLog, int defaultMax, FseCTable prevCTable) {
+    switch (type) {
+      case SET_RLE:
+        ZstdFseHuf.fseBuildCTableRle(nextCTable, max);
+        if (capacity == 0) {
+          return -1;
+        }
+        dst[op] = codeTable[0];
+        return 1;
+      case SET_REPEAT:
+        nextCTable.copyFrom(prevCTable);
+        return 0;
+      case SET_BASIC:
+        ZstdFseHuf.fseBuildCTable(nextCTable, defaultNorm, defaultMax, defaultNormLog);
+        return 0;
+      default: {
+        int nbSeq1 = nbSeq;
+        int tableLog = ZstdFseHuf.fseOptimalTableLog(fseLog, nbSeq, max);
+        int last = codeTable[nbSeq - 1] & 0xFF;
+        if (count[last] > 1) {
+          count[last]--;
+          nbSeq1--;
+        }
+        short[] norm = new short[MAX_SEQ + 1];
+        ZstdFseHuf.fseNormalizeCount(norm, tableLog, count, nbSeq1, max, useLowProbCount(nbSeq1));
+        int nCountSize = ZstdFseHuf.fseWriteNCount(dst, op, capacity, norm, max, tableLog);
+        if (nCountSize < 0) {
+          return -1;
+        }
+        ZstdFseHuf.fseBuildCTable(nextCTable, norm, max, tableLog);
+        return nCountSize;
+      }
+    }
+  }
+
+  /** HIST_countFast over a code table; maxSymbol[0] in/out; returns the largest count */
+  private static int histCodes(int[] count, int[] maxSymbolValue, byte[] codes, int nbSeq) {
+    return ZstdFseHuf.histCount(count, maxSymbolValue, codes, 0, nbSeq);
+  }
+
+  /** ZSTD_encodeSequences; returns the bit stream size, or -1 if it does not fit */
+  private static int encodeSequences(byte[] dst, int op, int capacity, FseCTable ctMatchLength,
+    byte[] mlCodeTable, FseCTable ctOffsetBits, byte[] ofCodeTable, FseCTable ctLitLength,
+    byte[] llCodeTable, ZstdSeqStore seqStore, int nbSeq) {
+    BitWriter blockStream = new BitWriter(dst, op, capacity);
+    FseCState stateMatchLength = new FseCState();
+    FseCState stateOffsetBits = new FseCState();
+    FseCState stateLitLength = new FseCState();
+    int last = nbSeq - 1;
+    stateMatchLength.init(ctMatchLength, mlCodeTable[last]);
+    stateOffsetBits.init(ctOffsetBits, ofCodeTable[last]);
+    stateLitLength.init(ctLitLength, llCodeTable[last]);
+    blockStream.addBits(seqStore.litLength[last], LL_BITS[llCodeTable[last]]);
+    blockStream.addBits(seqStore.mlBase[last], ML_BITS[mlCodeTable[last]]);
+    blockStream.addBits(seqStore.offBase[last] & 0xFFFFFFFFL, ofCodeTable[last]);
+    blockStream.flush();
+    for (int n = nbSeq - 2; n >= 0; n--) {
+      int llCode = llCodeTable[n];
+      int ofCode = ofCodeTable[n];
+      int mlCode = mlCodeTable[n];
+      stateOffsetBits.encode(blockStream, ofCode);
+      stateMatchLength.encode(blockStream, mlCode);
+      stateLitLength.encode(blockStream, llCode);
+      blockStream.addBits(seqStore.litLength[n], LL_BITS[llCode]);
+      blockStream.addBits(seqStore.mlBase[n], ML_BITS[mlCode]);
+      blockStream.addBits(seqStore.offBase[n] & 0xFFFFFFFFL, ofCode);
+      blockStream.flush();
+    }
+    stateMatchLength.flush(blockStream);
+    stateOffsetBits.flush(blockStream);
+    stateLitLength.flush(blockStream);
+    int streamSize = blockStream.close();
+    return streamSize == 0 ? -1 : streamSize;
+  }
+
+  private static final int SUSPECT_UNCOMPRESSIBLE_LITERAL_RATIO = 20;
+
+  /**
+   * ZSTD_entropyCompressSeqStore: literals and sequences of one block. Returns the compressed size,
+   * 0 if the block should be stored raw.
+   */
+  static int entropyCompressSeqStore(ZstdSeqStore seqStore, BlockState prevEntropy,
+    BlockState nextEntropy, ZstdCParams cParams, byte[] dst, int ostart, int dstCapacity,
+    int blockSize) {
+    int strategy = cParams.strategy;
+    int nbSeq = seqStore.nbSeq;
+    int oend = ostart + dstCapacity;
+    int op = ostart;
+    int lastCountSize = 0;
+
+    // literals
+    {
+      boolean suspectUncompressible =
+        (nbSeq == 0) || (seqStore.litSize / nbSeq >= SUSPECT_UNCOMPRESSIBLE_LITERAL_RATIO);
+      boolean disableLiteralCompression =
+        cParams.strategy == ZstdCParams.ZSTD_FAST && cParams.targetLength > 0;
+      int cSize = compressLiterals(dst, op, dstCapacity, seqStore.lit, 0, seqStore.litSize,
+        prevEntropy, nextEntropy, strategy, disableLiteralCompression, suspectUncompressible);
+      if (cSize < 0) {
+        return 0;
+      }
+      op += cSize;
+    }
+
+    // sequences header
+    if (oend - op < 3 + 1) {
+      return 0;
+    }
+    if (nbSeq < 128) {
+      dst[op++] = (byte) nbSeq;
+    } else if (nbSeq < LONGNBSEQ) {
+      dst[op] = (byte) ((nbSeq >>> 8) + 0x80);
+      dst[op + 1] = (byte) nbSeq;
+      op += 2;
+    } else {
+      dst[op] = (byte) 0xFF;
+      writeLE16(dst, op + 1, nbSeq - LONGNBSEQ);
+      op += 3;
+    }
+    if (nbSeq == 0) {
+      nextEntropy.copyFseFrom(prevEntropy);
+      return finish(op - ostart, blockSize, strategy);
+    }
+
+    int seqHead = op++;
+    seqStore.seqToCodes();
+    int[] count = new int[MAX_SEQ + 1];
+    int llType;
+    int ofType;
+    int mlType;
+    // literal lengths
+    {
+      int[] max = { MAX_LL };
+      int mostFrequent = histCodes(count, max, seqStore.llCode, nbSeq);
+      int[] repeatMode = { prevEntropy.litlengthRepeatMode };
+      llType = selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, LL_FSE_LOG,
+        prevEntropy.litlengthCTable, LL_DEFAULT_NORM, LL_DEFAULT_NORM_LOG, true, strategy);
+      nextEntropy.litlengthRepeatMode = repeatMode[0];
+      int countSize = buildCTable(dst, op, oend - op, nextEntropy.litlengthCTable, LL_FSE_LOG,
+        llType, count, max[0], seqStore.llCode, nbSeq, LL_DEFAULT_NORM, LL_DEFAULT_NORM_LOG, MAX_LL,
+        prevEntropy.litlengthCTable);
+      if (countSize < 0) {
+        return 0;
+      }
+      if (llType == SET_COMPRESSED) {
+        lastCountSize = countSize;
+      }
+      op += countSize;
+    }
+    // offsets
+    {
+      int[] max = { MAX_OFF };
+      int mostFrequent = histCodes(count, max, seqStore.ofCode, nbSeq);
+      boolean defaultAllowed = max[0] <= DEFAULT_MAX_OFF;
+      int[] repeatMode = { prevEntropy.offcodeRepeatMode };
+      ofType = selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, OFF_FSE_LOG,
+        prevEntropy.offcodeCTable, OF_DEFAULT_NORM, OF_DEFAULT_NORM_LOG, defaultAllowed, strategy);
+      nextEntropy.offcodeRepeatMode = repeatMode[0];
+      int countSize = buildCTable(dst, op, oend - op, nextEntropy.offcodeCTable, OFF_FSE_LOG,
+        ofType, count, max[0], seqStore.ofCode, nbSeq, OF_DEFAULT_NORM, OF_DEFAULT_NORM_LOG,
+        DEFAULT_MAX_OFF, prevEntropy.offcodeCTable);
+      if (countSize < 0) {
+        return 0;
+      }
+      if (ofType == SET_COMPRESSED) {
+        lastCountSize = countSize;
+      }
+      op += countSize;
+    }
+    // match lengths
+    {
+      int[] max = { MAX_ML };
+      int mostFrequent = histCodes(count, max, seqStore.mlCode, nbSeq);
+      int[] repeatMode = { prevEntropy.matchlengthRepeatMode };
+      mlType = selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, ML_FSE_LOG,
+        prevEntropy.matchlengthCTable, ML_DEFAULT_NORM, ML_DEFAULT_NORM_LOG, true, strategy);
+      nextEntropy.matchlengthRepeatMode = repeatMode[0];
+      int countSize = buildCTable(dst, op, oend - op, nextEntropy.matchlengthCTable, ML_FSE_LOG,
+        mlType, count, max[0], seqStore.mlCode, nbSeq, ML_DEFAULT_NORM, ML_DEFAULT_NORM_LOG, MAX_ML,
+        prevEntropy.matchlengthCTable);
+      if (countSize < 0) {
+        return 0;
+      }
+      if (mlType == SET_COMPRESSED) {
+        lastCountSize = countSize;
+      }
+      op += countSize;
+    }
+    dst[seqHead] = (byte) ((llType << 6) + (ofType << 4) + (mlType << 2));
+
+    int bitstreamSize = encodeSequences(dst, op, oend - op, nextEntropy.matchlengthCTable,
+      seqStore.mlCode, nextEntropy.offcodeCTable, seqStore.ofCode, nextEntropy.litlengthCTable,
+      seqStore.llCode, seqStore, nbSeq);
+    if (bitstreamSize < 0) {
+      return 0;
+    }
+    op += bitstreamSize;
+    // decoders up to 1.3.4 reject a last table description and bit stream totalling < 4 bytes
+    if (lastCountSize != 0 && (lastCountSize + bitstreamSize) < 4) {
+      return 0;
+    }
+    return finish(op - ostart, blockSize, strategy);
+  }
+
+  /** compressibility check of ZSTD_entropyCompressSeqStore_wExtLitBuffer */
+  private static int finish(int cSize, int blockSize, int strategy) {
+    int maxCSize = blockSize - minGain(blockSize, strategy);
+    if (cSize >= maxCSize) {
+      return 0;
+    }
+    return cSize;
+  }
+}
