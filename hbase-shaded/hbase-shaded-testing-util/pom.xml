@@ -79,6 +79,14 @@
         </exclusion>
       </exclusions>
     </dependency>
+    <!-- The ZooKeeper server of the mini cluster loads snappy-java classes when it writes a
+         snapshot, so, unlike the other shaded artifacts, this one requires snappy-java. It is
+         still left out of the shaded jar, see the artifactSet below. -->
+    <dependency>
+      <groupId>org.xerial.snappy</groupId>
+      <artifactId>snappy-java</artifactId>
+      <optional>false</optional>
+    </dependency>
   </dependencies>
   <build>
     <plugins>

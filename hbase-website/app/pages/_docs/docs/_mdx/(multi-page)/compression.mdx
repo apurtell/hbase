@@ -330,6 +330,10 @@ The codecs implemented with snappy-java, lz4-java, zstd-jni and Brotli4j load na
 bound to their libraries' original Java class names, so these libraries cannot be relocated. For
 that reason they are not part of the shaded artifacts, such as hbase-shaded-client and
 hbase-shaded-mapreduce. They remain available in the _lib_ directory of the binary distribution.
+hbase-shaded-client and hbase-shaded-mapreduce declare snappy-java as an optional dependency, so it
+is not added to an application's dependencies. An application that uses Hadoop's `SnappyCodec`
+with one of them must provide snappy-java itself. hbase-shaded-testing-util depends on snappy-java,
+which the ZooKeeper server of its mini cluster needs.
 
 #### Compressor Microbenchmarks
 

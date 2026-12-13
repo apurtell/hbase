@@ -69,6 +69,17 @@
       <artifactId>log4j-slf4j-impl</artifactId>
       <optional>true</optional>
     </dependency>
+    <!-- snappy-java is left out of the shaded artifacts, see the artifactSet below. Declare it
+         optional so that the shaded artifacts do not pass it on to their users. Hadoop and
+         ZooKeeper code in the shaded artifacts still refers to it by its original names, so an
+         application that uses Hadoop's SnappyCodec can provide it. HBase's default SNAPPY codec
+         does not need it. hbase-shaded-testing-util overrides this, because the ZooKeeper
+         server in its mini cluster needs snappy-java. -->
+    <dependency>
+      <groupId>org.xerial.snappy</groupId>
+      <artifactId>snappy-java</artifactId>
+      <optional>true</optional>
+    </dependency>
   </dependencies>
   <build>
     <pluginManagement>
