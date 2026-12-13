@@ -27,14 +27,15 @@ import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressionCodec;
 import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
 import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.CompressionUtil;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
 import org.apache.hadoop.io.compress.BlockCompressorStream;
 import org.apache.hadoop.io.compress.BlockDecompressorStream;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.CompressionInputStream;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
-import org.apache.hadoop.io.compress.Compressor;
 import org.apache.hadoop.io.compress.Decompressor;
 import org.apache.yetus.audience.InterfaceAudience;
 
@@ -49,10 +50,18 @@ import org.apache.yetus.audience.InterfaceAudience;
  * can be used as an alternative to the native codec, if the native codec cannot be made available
  * and/or an eventual migration will never be necessary (i.e. this codec's performance meets
  * anticipated requirements). Once you begin using this alternative you will be locked into it.
+ * <p>
+ * The compression level is read from {@value #ZSTD_LEVEL_KEY}, falling back to Hadoop's
+ * {@code io.compression.codec.zstd.level}, as the native codec does. The default level, 3, and
+ * level 0 use the original aircompressor compressor. Any other level, including the negative
+ * levels, uses {@link ZstdLevelCompressor}, which implements every strategy of the reference level
+ * tables.
  */
 @InterfaceAudience.Private
 public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecompressionCodec {
 
+  public static final String ZSTD_LEVEL_KEY = "hbase.io.compress.zstd.level";
+  public static final int ZSTD_LEVEL_DEFAULT = 3;
   public static final String ZSTD_BUFFER_SIZE_KEY = "hbase.io.compress.zstd.buffersize";
   public static final String ZSTD_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY =
     "hbase.io.compress.zstd.allowByteBuffDecompression";
@@ -78,7 +87,7 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   }
 
   @Override
-  public Compressor createCompressor() {
+  public org.apache.hadoop.io.compress.Compressor createCompressor() {
     return new HadoopZstdCompressor();
   }
 
@@ -104,14 +113,14 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   }
 
   @Override
-  public CompressionOutputStream createOutputStream(OutputStream out, Compressor c)
-    throws IOException {
+  public CompressionOutputStream createOutputStream(OutputStream out,
+    org.apache.hadoop.io.compress.Compressor c) throws IOException {
     return new BlockCompressorStream(out, c, bufferSize,
       CompressionUtil.compressionOverhead(bufferSize));
   }
 
   @Override
-  public Class<? extends Compressor> getCompressorType() {
+  public Class<? extends org.apache.hadoop.io.compress.Compressor> getCompressorType() {
     return HadoopZstdCompressor.class;
   }
 
@@ -144,19 +153,35 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   }
 
   @InterfaceAudience.Private
-  public class HadoopZstdCompressor extends HadoopCompressor<ZstdCompressor> {
+  public class HadoopZstdCompressor extends HadoopCompressor<Compressor> {
 
-    HadoopZstdCompressor(ZstdCompressor compressor) {
-      super(compressor, ZstdCodec.getBufferSize(conf));
+    private int level;
+
+    HadoopZstdCompressor(int level) {
+      super(createLevelCompressor(level), ZstdCodec.getBufferSize(conf));
+      this.level = level;
     }
 
     HadoopZstdCompressor() {
-      this(new ZstdCompressor());
+      this(ZstdCodec.getLevel(conf));
     }
 
     @Override
     int getLevel(Configuration conf) {
-      return 0;
+      return ZstdCodec.getLevel(conf);
+    }
+
+    @Override
+    public void reinit(Configuration conf) {
+      if (conf != null) {
+        // Level might have changed
+        int newLevel = getLevel(conf);
+        if (newLevel != level) {
+          level = newLevel;
+          compressor = createLevelCompressor(level);
+        }
+      }
+      super.reinit(conf);
     }
 
     @Override
@@ -180,6 +205,23 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   }
 
   // Package private
+
+  static int getLevel(Configuration conf) {
+    return conf.getInt(ZSTD_LEVEL_KEY,
+      conf.getInt(CommonConfigurationKeys.IO_COMPRESSION_CODEC_ZSTD_LEVEL_KEY,
+        CommonConfigurationKeys.IO_COMPRESSION_CODEC_ZSTD_LEVEL_DEFAULT));
+  }
+
+  /**
+   * The original aircompressor compressor for the default level (3, or 0 which means the default),
+   * the full level implementation for every other level.
+   */
+  static Compressor createLevelCompressor(int level) {
+    if (level == 0 || level == ZSTD_LEVEL_DEFAULT) {
+      return new ZstdCompressor();
+    }
+    return new ZstdLevelCompressor(level);
+  }
 
   static int getBufferSize(Configuration conf) {
     int size = conf.getInt(ZSTD_BUFFER_SIZE_KEY,
