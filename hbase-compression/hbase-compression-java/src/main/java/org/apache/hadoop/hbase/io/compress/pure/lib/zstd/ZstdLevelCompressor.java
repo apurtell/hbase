@@ -30,11 +30,19 @@ import org.apache.yetus.audience.InterfaceAudience;
  * This compressor works on byte arrays with explicit little-endian access and needs no privileged
  * JDK API. Direct buffers are copied to and from heap arrays. As with {@link ZstdCompressor}, the
  * input buffer position is left unchanged.
+ * <p>
+ * An instance keeps its match tables and other working memory from call to call, so a compressor
+ * that is reused, as codec pools do, allocates nothing at steady state. The output for an input
+ * does not depend on what the instance compressed before. An instance is not thread safe.
  */
 @InterfaceAudience.Private
 public class ZstdLevelCompressor implements Compressor {
 
   private final int level;
+  private final ZstdFrameWriter writer = new ZstdFrameWriter();
+  /** copies of direct buffer contents, grown as needed */
+  private byte[] inCopy = new byte[0];
+  private byte[] outCopy = new byte[0];
 
   public ZstdLevelCompressor(int level) {
     this.level = level;
@@ -58,8 +66,8 @@ public class ZstdLevelCompressor implements Compressor {
     int outputOffset, int maxOutputLength) {
     verifyRange(input, inputOffset, inputLength);
     verifyRange(output, outputOffset, maxOutputLength);
-    return ZstdFrameWriter.compress(input, inputOffset, inputLength, output, outputOffset,
-      maxOutputLength, level);
+    return writer.compress(input, inputOffset, inputLength, output, outputOffset, maxOutputLength,
+      level);
   }
 
   @Override
@@ -71,18 +79,25 @@ public class ZstdLevelCompressor implements Compressor {
       in = input.array();
       inOff = input.arrayOffset() + input.position();
     } else {
-      in = new byte[inLen];
-      input.duplicate().get(in);
+      if (inCopy.length < inLen) {
+        inCopy = new byte[inLen];
+      }
+      in = inCopy;
+      input.duplicate().get(in, 0, inLen);
       inOff = 0;
     }
     int written;
     if (output.hasArray()) {
-      written = ZstdFrameWriter.compress(in, inOff, inLen, output.array(),
+      written = writer.compress(in, inOff, inLen, output.array(),
         output.arrayOffset() + output.position(), output.remaining(), level);
       output.position(output.position() + written);
     } else {
-      byte[] out = new byte[Math.min(output.remaining(), maxCompressedLength(inLen))];
-      written = ZstdFrameWriter.compress(in, inOff, inLen, out, 0, out.length, level);
+      int outLen = Math.min(output.remaining(), maxCompressedLength(inLen));
+      if (outCopy.length < outLen) {
+        outCopy = new byte[outLen];
+      }
+      byte[] out = outCopy;
+      written = writer.compress(in, inOff, inLen, out, 0, outLen, level);
       output.put(out, 0, written);
     }
   }

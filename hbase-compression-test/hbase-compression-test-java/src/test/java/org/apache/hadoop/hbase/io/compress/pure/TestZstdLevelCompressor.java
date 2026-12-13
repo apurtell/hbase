@@ -45,8 +45,10 @@ import org.slf4j.LoggerFactory;
  * Checks the Zstandard compressor for every level against zstd-jni: the output of each level must
  * decode with zstd-jni and with the Java decompressor, and its size is compared with the size
  * zstd-jni produces at the same level, over deterministic inputs that cover the empty input, tiny
- * inputs, exactly one block, several blocks, incompressible and repetitive data, and long-range
- * repeats, plus the inputs of the compression benchmark.
+ * inputs, exactly one block, sizes just below and above multiples of the block size, several
+ * blocks, incompressible and repetitive data, and long-range repeats, plus the inputs of the
+ * compression benchmark. A compressor reused for many inputs must produce the same output as a new
+ * one.
  */
 @Tag(MediumTests.TAG)
 public class TestZstdLevelCompressor {
@@ -64,6 +66,9 @@ public class TestZstdLevelCompressor {
   private static final double MAX_SIZE_RATIO = 1.02;
   private static final int SIZE_SLACK = 16;
 
+  /** The largest block size of the format */
+  private static final int BLOCK_SIZE = 128 * 1024;
+
   private static Map<String, byte[]> inputs;
 
   @BeforeAll
@@ -77,7 +82,12 @@ public class TestZstdLevelCompressor {
       inputs.put(c.name(), ZstdLevelTestInputs.get(c).getData());
     }
     byte[] block = ZstdLevelTestInputs.get(InputClass.BLOCK_KV).getData();
-    inputs.put("one-block", tile(block, 128 * 1024, 0));
+    inputs.put("one-block", tile(block, BLOCK_SIZE, 0));
+    inputs.put("one-block-minus-one", tile(block, BLOCK_SIZE - 1, 3));
+    inputs.put("one-block-plus-one", tile(block, BLOCK_SIZE + 1, 3));
+    inputs.put("two-blocks", tile(block, 2 * BLOCK_SIZE, 5));
+    inputs.put("two-blocks-plus-one", tile(block, 2 * BLOCK_SIZE + 1, 5));
+    inputs.put("three-blocks-minus-one", tile(block, 3 * BLOCK_SIZE - 1, 2));
     inputs.put("multi-block", tile(block, 400 * 1024 + 123, 7));
     byte[] random = new byte[300 * 1024];
     fill(new SplittableRandom(11), random);
@@ -177,6 +187,67 @@ public class TestZstdLevelCompressor {
     LOG.info("Compressed sizes, this compressor / zstd-jni, frames with checksum:{}", table);
     LOG.info("{} of {} outputs are byte-identical with zstd-jni", identical, total);
     assertTrue(larger.isEmpty(), "Larger than zstd-jni by more than 2%: " + larger);
+  }
+
+  /**
+   * One compressor per level, given inputs of growing, shrinking and repeated sizes, must produce
+   * for each the same bytes as a new compressor.
+   */
+  @Test
+  public void testReusedCompressorMatchesNewCompressor() {
+    List<byte[]> sequence = new ArrayList<>();
+    for (String name : new String[] { "small-text", "BLOCK_KV", "one-byte", "two-blocks-plus-one",
+      "tiny", "RPC_CELL_BLOCK", "one-block-plus-one", "empty", "INCOMPRESSIBLE", "one-block",
+      "BLOCK_FAST_DIFF", "small-text", "REPETITIVE", "three-blocks-minus-one", "WAL_VALUES",
+      "BLOCK_KV" }) {
+      sequence.add(inputs.get(name));
+    }
+    // pieces of one input at many sizes, so tables sized for one input are used for another
+    byte[] source = inputs.get("multi-block");
+    SplittableRandom rnd = new SplittableRandom(17);
+    for (int i = 0; i < 12; i++) {
+      int length = rnd.nextInt(source.length);
+      int offset = rnd.nextInt(source.length - length + 1);
+      sequence.add(Arrays.copyOfRange(source, offset, offset + length));
+    }
+    for (int level : LEVELS) {
+      ZstdLevelCompressor compressor = new ZstdLevelCompressor(level);
+      for (int i = 0; i < sequence.size(); i++) {
+        byte[] input = sequence.get(i);
+        byte[] out = new byte[compressor.maxCompressedLength(input.length)];
+        int n = compressor.compress(input, 0, input.length, out, 0, out.length);
+        assertArrayEquals(compress(level, input), Arrays.copyOf(out, n),
+          "input " + i + " of " + input.length + " bytes at level " + level);
+      }
+    }
+  }
+
+  /**
+   * Many small inputs through one compressor move its table indexes through their whole range, so
+   * that they start again from the beginning; outputs before and after must not change.
+   */
+  @Test
+  public void testReusedCompressorOverManyInputs() {
+    byte[] small = inputs.get("RPC_CELL_BLOCK");
+    byte[] large = inputs.get("two-blocks-plus-one");
+    for (int level : new int[] { -3, 1, 3, 5, 7, 13, 16, 19 }) {
+      byte[] expectedSmall = compress(level, small);
+      byte[] expectedLarge = compress(level, large);
+      ZstdLevelCompressor compressor = new ZstdLevelCompressor(level);
+      byte[] out = new byte[compressor.maxCompressedLength(large.length)];
+      for (int i = 0; i < 9000; i++) {
+        if (i % 1000 == 0) {
+          int n = compressor.compress(large, 0, large.length, out, 0, out.length);
+          assertArrayEquals(expectedLarge, Arrays.copyOf(out, n),
+            "large input after " + i + " inputs at level " + level);
+        }
+        int n = compressor.compress(small, 0, small.length, out, 0, out.length);
+        if (i % 100 == 0) {
+          assertArrayEquals(expectedSmall, Arrays.copyOf(out, n),
+            "small input after " + i + " inputs at level " + level);
+        }
+      }
+    }
   }
 
   @Test

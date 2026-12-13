@@ -618,9 +618,13 @@ final class ZstdLazyMatchFinders {
     final int mls = Math.max(4, Math.min(ms.cParams.minMatch, 6));
     final int rowLog = Math.max(4, Math.min(ms.cParams.searchLog, 6));
     final boolean bt = searchMethod == SEARCH_BT;
-    final int[] matchOff = bt ? new int[ZstdOptParser.ZSTD_OPT_NUM + 3] : null;
-    final int[] matchLen = bt ? new int[ZstdOptParser.ZSTD_OPT_NUM + 3] : null;
-    final int[] found = new int[1];
+    if (bt && ms.btMatchOff == null) {
+      ms.btMatchOff = new int[ZstdOptParser.ZSTD_OPT_NUM + 3];
+      ms.btMatchLen = new int[ZstdOptParser.ZSTD_OPT_NUM + 3];
+    }
+    final int[] matchOff = ms.btMatchOff;
+    final int[] matchLen = ms.btMatchLen;
+    final int[] found = ms.offBaseFound;
 
     int ip = istart;
     int anchor = istart;

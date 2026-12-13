@@ -110,6 +110,8 @@ final class ZstdOptParser {
     // matchTable (ZSTD_match_t[])
     final int[] matchOff = new int[ZSTD_OPT_SIZE];
     final int[] matchLen = new int[ZSTD_OPT_SIZE];
+    /** in/out maximum symbol value of the literal histogram */
+    final int[] maxSymbol = new int[1];
 
     void copy(int dst, int src) {
       price[dst] = price[src];
@@ -188,7 +190,8 @@ final class ZstdOptParser {
         o.priceType = ZOP_PREDEF;
       }
       {
-        int[] lit = { MAX_LIT };
+        int[] lit = o.maxSymbol;
+        lit[0] = MAX_LIT;
         ZstdFseHuf.histCount(o.litFreq, lit, src, srcOff, srcSize);
         o.litSum = downscaleStats(o.litFreq, MAX_LIT, 8, false);
       }
@@ -313,11 +316,12 @@ final class ZstdOptParser {
     final int sufficientLen = Math.min(cParams.targetLength, ZSTD_OPT_NUM - 1);
     final int minMatch = (cParams.minMatch == 3) ? 3 : 4;
     final int mls = Math.max(3, Math.min(cParams.minMatch, 6));
-    final int[] nextToUpdate3 = { ms.nextToUpdate };
+    final int[] nextToUpdate3 = ms.nextToUpdate3;
+    nextToUpdate3[0] = ms.nextToUpdate;
     final int[] matchOff = o.matchOff;
     final int[] matchLen = o.matchLen;
-    final int[] curRep = new int[ZSTD_REP_NUM];
-    final int[] reps = new int[ZSTD_REP_NUM];
+    final int[] curRep = ms.curRep;
+    final int[] reps = ms.newReps;
 
     // lastStretch (ZSTD_optimal_t)
     int lsMlen = 0;
@@ -616,7 +620,8 @@ final class ZstdOptParser {
    */
   private static void initStatsUltra(ZstdMatchState ms, ZstdSeqStore seqStore, int[] rep,
     int istart, int srcSize) {
-    int[] tmpRep = rep.clone();
+    int[] tmpRep = ms.tmpRep;
+    System.arraycopy(rep, 0, tmpRep, 0, ZSTD_REP_NUM);
     compressBlockOptGeneric(ms, seqStore, tmpRep, istart, srcSize, 2);
     seqStore.reset();
     ms.base -= srcSize;

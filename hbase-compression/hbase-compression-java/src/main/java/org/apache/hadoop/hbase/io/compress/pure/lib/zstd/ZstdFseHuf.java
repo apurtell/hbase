@@ -66,19 +66,24 @@ final class ZstdFseHuf {
   // ------------------------------------------------------------------------------------------
 
   static final class BitWriter {
-    private final byte[] out;
-    private final int start;
-    private final int limit;
+    private byte[] out;
+    private int start;
+    private int limit;
     private int pos;
     private long container;
     private int bitCount;
     private boolean overflow;
 
-    BitWriter(byte[] out, int start, int capacity) {
+    /** BIT_initCStream: starts a new stream at out[start], with capacity bytes of room. */
+    BitWriter init(byte[] out, int start, int capacity) {
       this.out = out;
       this.start = start;
       this.limit = start + capacity;
       this.pos = start;
+      this.container = 0;
+      this.bitCount = 0;
+      this.overflow = false;
+      return this;
     }
 
     void addBits(long value, int nbBits) {
@@ -205,13 +210,13 @@ final class ZstdFseHuf {
 
   /** FSE_buildCTable_wksp */
   static void fseBuildCTable(FseCTable ct, short[] normalizedCounter, int maxSymbolValue,
-    int tableLog) {
+    int tableLog, ZstdEntropyWorkspace ws) {
     int tableSize = 1 << tableLog;
     int tableMask = tableSize - 1;
     int step = (tableSize >>> 1) + (tableSize >>> 3) + 3;
     int maxSV1 = maxSymbolValue + 1;
-    int[] cumul = new int[maxSV1 + 1];
-    int[] tableSymbol = new int[tableSize];
+    int[] cumul = ws.cumul;
+    int[] tableSymbol = ws.tableSymbol;
     int highThreshold = tableSize - 1;
 
     ct.tableLog = tableLog;
@@ -557,13 +562,13 @@ final class ZstdFseHuf {
    * decoder expects. Returns the size, or 0 if not compressible or not enough room.
    */
   static int fseCompressUsingCTable(byte[] out, int start, int capacity, byte[] src, int srcOff,
-    int srcSize, FseCTable ct) {
+    int srcSize, FseCTable ct, ZstdEntropyWorkspace ws) {
     if (srcSize <= 2) {
       return 0;
     }
-    BitWriter bitC = new BitWriter(out, start, capacity);
-    FseCState state1 = new FseCState();
-    FseCState state2 = new FseCState();
+    BitWriter bitC = ws.bitWriter.init(out, start, capacity);
+    FseCState state1 = ws.state1;
+    FseCState state2 = ws.state2;
     int ip = srcOff + srcSize;
     if ((srcSize & 1) != 0) {
       state1.init(ct, src[--ip] & 0xFF);
@@ -750,8 +755,8 @@ final class ZstdFseHuf {
    * smaller, else 4 bits each). Returns its size, or -1 if it cannot be written.
    */
   static int hufWriteCTable(byte[] out, int start, int capacity, HufCTable ct, int maxSymbolValue,
-    int huffLog) {
-    byte[] huffWeight = new byte[HUF_SYMBOLVALUE_MAX + 1];
+    int huffLog, ZstdEntropyWorkspace ws) {
+    byte[] huffWeight = ws.huffWeight;
     for (int n = 0; n < maxSymbolValue; n++) {
       int nb = ct.nbBits[n];
       huffWeight[n] = (byte) (nb == 0 ? 0 : huffLog + 1 - nb);
@@ -759,7 +764,7 @@ final class ZstdFseHuf {
     if (capacity < 1) {
       return -1;
     }
-    int hSize = hufCompressWeights(out, start + 1, capacity - 1, huffWeight, maxSymbolValue);
+    int hSize = hufCompressWeights(out, start + 1, capacity - 1, huffWeight, maxSymbolValue, ws);
     if (hSize > 1 && hSize < maxSymbolValue / 2) {
       out[start] = (byte) hSize;
       return hSize + 1;
@@ -780,12 +785,13 @@ final class ZstdFseHuf {
 
   /** HUF_compressWeights: FSE compression of the weights; 0 or 1 mean not usable. */
   private static int hufCompressWeights(byte[] out, int start, int capacity, byte[] weights,
-    int wtSize) {
+    int wtSize, ZstdEntropyWorkspace ws) {
     if (wtSize <= 1) {
       return 0;
     }
-    int[] count = new int[HUF_TABLELOG_MAX + 1];
-    int[] maxSymbolValue = { HUF_TABLELOG_MAX };
+    int[] count = ws.weightCount;
+    int[] maxSymbolValue = ws.maxSymbol;
+    maxSymbolValue[0] = HUF_TABLELOG_MAX;
     int maxCount = histCount(count, maxSymbolValue, weights, 0, wtSize);
     if (maxCount == wtSize) {
       return 1;
@@ -794,7 +800,7 @@ final class ZstdFseHuf {
       return 0;
     }
     int tableLog = fseOptimalTableLog(MAX_FSE_TABLELOG_FOR_HUFF_HEADER, wtSize, maxSymbolValue[0]);
-    short[] norm = new short[HUF_TABLELOG_MAX + 1];
+    short[] norm = ws.norm;
     fseNormalizeCount(norm, tableLog, count, wtSize, maxSymbolValue[0], false);
     int op = start;
     int hSize = fseWriteNCount(out, op, capacity, norm, maxSymbolValue[0], tableLog);
@@ -802,9 +808,9 @@ final class ZstdFseHuf {
       return 0;
     }
     op += hSize;
-    FseCTable ct = new FseCTable();
-    fseBuildCTable(ct, norm, maxSymbolValue[0], tableLog);
-    int cSize = fseCompressUsingCTable(out, op, start + capacity - op, weights, 0, wtSize, ct);
+    FseCTable ct = ws.weightCTable;
+    fseBuildCTable(ct, norm, maxSymbolValue[0], tableLog, ws);
+    int cSize = fseCompressUsingCTable(out, op, start + capacity - op, weights, 0, wtSize, ct, ws);
     if (cSize == 0) {
       return 0;
     }
@@ -812,23 +818,78 @@ final class ZstdFseHuf {
     return op - start;
   }
 
-  /** HUF_compress1X_usingCTable: returns the size, or 0 if it does not fit. */
+  /**
+   * HUF_compress1X_usingCTable: returns the size, or 0 if it does not fit. The bit stream state is
+   * kept in local variables, as {@link BitWriter} would keep it, so that it stays in registers in
+   * this loop, which runs once per literal.
+   */
   static int hufCompress1X(byte[] out, int start, int capacity, byte[] src, int srcOff, int srcSize,
-    HufCTable ct) {
+    HufCTable ct, ZstdEntropyWorkspace ws) {
     if (capacity < 8) {
       return 0;
     }
-    BitWriter bitC = new BitWriter(out, start, capacity);
+    final int[] values = ct.value;
+    final int[] lengths = ct.nbBits;
+    final int limit = start + capacity;
+    int pos = start;
+    long container = 0;
+    int bitCount = 0;
+    boolean overflow = false;
     for (int i = srcOff + srcSize - 1; i >= srcOff; i--) {
       int s = src[i] & 0xFF;
-      bitC.addBits(ct.value[s], ct.nbBits[s]);
+      int nbBits = lengths[s];
+      if (nbBits == 0) {
+        continue;
+      }
+      if (bitCount + nbBits > 64) {
+        while (bitCount >= 8) {
+          if (pos < limit) {
+            out[pos++] = (byte) container;
+          } else {
+            overflow = true;
+          }
+          container >>>= 8;
+          bitCount -= 8;
+        }
+      }
+      container |= (values[s] & ((1L << nbBits) - 1)) << bitCount;
+      bitCount += nbBits;
     }
-    return bitC.close();
+    // the end mark, then BIT_closeCStream
+    if (bitCount + 1 > 64) {
+      while (bitCount >= 8) {
+        if (pos < limit) {
+          out[pos++] = (byte) container;
+        } else {
+          overflow = true;
+        }
+        container >>>= 8;
+        bitCount -= 8;
+      }
+    }
+    container |= 1L << bitCount;
+    bitCount++;
+    while (bitCount >= 8) {
+      if (pos < limit) {
+        out[pos++] = (byte) container;
+      } else {
+        overflow = true;
+      }
+      container >>>= 8;
+      bitCount -= 8;
+    }
+    if (bitCount > 0) {
+      if (pos >= limit) {
+        return 0;
+      }
+      out[pos++] = (byte) container;
+    }
+    return overflow ? 0 : pos - start;
   }
 
   /** HUF_compress4X_usingCTable: returns the size, or 0 if not compressible here. */
   static int hufCompress4X(byte[] out, int start, int capacity, byte[] src, int srcOff, int srcSize,
-    HufCTable ct) {
+    HufCTable ct, ZstdEntropyWorkspace ws) {
     int segmentSize = (srcSize + 3) / 4;
     int ip = srcOff;
     int iend = srcOff + srcSize;
@@ -842,7 +903,7 @@ final class ZstdFseHuf {
     int op = start + 6;
     for (int i = 0; i < 4; i++) {
       int len = (i < 3) ? segmentSize : iend - ip;
-      int cSize = hufCompress1X(out, op, oend - op, src, ip, len, ct);
+      int cSize = hufCompress1X(out, op, oend - op, src, ip, len, ct, ws);
       if (cSize == 0 || cSize > 65535) {
         return 0;
       }
@@ -876,12 +937,12 @@ final class ZstdFseHuf {
    * minimum up and keeps the one giving the smallest estimated size including the description.
    */
   static int hufOptimalTableLog(int maxTableLog, int srcSize, int maxSymbolValue, int[] count,
-    boolean optimalDepth) {
+    boolean optimalDepth, ZstdEntropyWorkspace ws) {
     if (!optimalDepth) {
       return fseOptimalTableLog(maxTableLog, srcSize, maxSymbolValue, 1);
     }
-    byte[] dst = new byte[HUF_SYMBOLVALUE_MAX + 2];
-    HufCTable table = new HufCTable();
+    byte[] dst = ws.hufTrialOut;
+    HufCTable table = ws.hufTrial;
     int symbolCardinality = hufCardinality(count, maxSymbolValue);
     int minTableLog = hufMinTableLog(symbolCardinality);
     long optSize = Long.MAX_VALUE - 1;
@@ -891,7 +952,7 @@ final class ZstdFseHuf {
       if (maxBits < optLogGuess && optLogGuess > minTableLog) {
         break;
       }
-      int hSize = hufWriteCTable(dst, 0, dst.length, table, maxSymbolValue, maxBits);
+      int hSize = hufWriteCTable(dst, 0, dst.length, table, maxSymbolValue, maxBits, ws);
       if (hSize < 0) {
         continue;
       }

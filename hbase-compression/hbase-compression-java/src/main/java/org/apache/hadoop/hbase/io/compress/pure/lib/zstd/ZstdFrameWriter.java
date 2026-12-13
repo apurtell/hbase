@@ -60,6 +60,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * blocks, and the content checksum. The frame header and checksum are written in the same form as
  * {@link ZstdFrameCompressor}: content size always present, checksum always present, single segment
  * when the window covers the input.
+ * <p>
+ * An instance is a compression context (ZSTD_CCtx): it keeps the match state, the sequence store,
+ * the entropy tables and their scratch space from one frame to the next, so that a compressor
+ * reused for many inputs allocates nothing once its tables have grown to the size its level and
+ * inputs need. Every frame is compressed as by a new context. An instance is not thread safe.
  */
 @InterfaceAudience.Private
 final class ZstdFrameWriter {
@@ -69,15 +74,17 @@ final class ZstdFrameWriter {
   private static final int MIN_WINDOW_LOG = 10;
   private static final int RLE_MAX_LENGTH = 25;
 
-  private ZstdFrameWriter() {
-  }
+  private final ZstdMatchState ms = new ZstdMatchState();
+  private final ZstdEntropyWorkspace ws = new ZstdEntropyWorkspace();
+  private BlockState prev = new BlockState();
+  private BlockState next = new BlockState();
+  private ZstdSeqStore seqStore;
 
   /**
    * Compresses input[inOff, inOff + len) as one frame into out starting at outOff, writing at most
    * maxOut bytes. Returns the frame size.
    */
-  static int compress(byte[] in, int inOff, int len, byte[] out, int outOff, int maxOut,
-    int level) {
+  int compress(byte[] in, int inOff, int len, byte[] out, int outOff, int maxOut, int level) {
     final ZstdCParams cParams = ZstdCParams.getCParams(level, len);
     final int outLimit = outOff + maxOut;
     int op = outOff;
@@ -133,7 +140,7 @@ final class ZstdFrameWriter {
   }
 
   /** ZSTD_compress_frameChunk for a whole input, as the last chunk */
-  private static int compressFrame(byte[] in, int inOff, int len, byte[] out, int op, int outLimit,
+  private int compressFrame(byte[] in, int inOff, int len, byte[] out, int op, int outLimit,
     ZstdCParams cParams) {
     final int windowSize = 1 << cParams.windowLog;
     final int blockSizeMax = Math.min(ZSTD_BLOCKSIZE_MAX, windowSize);
@@ -146,12 +153,10 @@ final class ZstdFrameWriter {
       return op + ZSTD_BLOCKHEADERSIZE;
     }
 
-    final ZstdMatchState ms =
-      new ZstdMatchState(cParams, in, inOff, ZstdLazyMatchFinders.useRowMatchFinder(cParams));
+    final ZstdMatchState ms = this.ms;
+    ms.reset(cParams, in, inOff, len, ZstdLazyMatchFinders.useRowMatchFinder(cParams));
     final int divider = (cParams.minMatch == 3) ? 3 : 4;
-    final ZstdSeqStore seqStore = new ZstdSeqStore(blockSizeMax / divider + 1, blockSizeMax);
-    BlockState prev = new BlockState();
-    BlockState next = new BlockState();
+    final ZstdSeqStore seqStore = seqStore(blockSizeMax / divider + 1, blockSizeMax);
     prev.reset();
     next.reset();
 
@@ -170,7 +175,7 @@ final class ZstdFrameWriter {
       }
 
       int cSize = compressBlockInternal(ms, seqStore, prev, next, cParams, in, ip, blockSize, out,
-        op + ZSTD_BLOCKHEADERSIZE, outLimit - op - ZSTD_BLOCKHEADERSIZE, isFirstBlock);
+        op + ZSTD_BLOCKHEADERSIZE, outLimit - op - ZSTD_BLOCKHEADERSIZE, isFirstBlock, ws);
       if (cSize > 1) {
         BlockState tmp = prev;
         prev = next;
@@ -200,13 +205,24 @@ final class ZstdFrameWriter {
     return op;
   }
 
+  /** The sequence store, grown if it cannot hold the sequences and literals of one block. */
+  private ZstdSeqStore seqStore(int maxNbSeq, int maxNbLit) {
+    ZstdSeqStore s = seqStore;
+    if (s == null || s.offBase.length < maxNbSeq || s.lit.length < maxNbLit) {
+      s = new ZstdSeqStore(Math.max(maxNbSeq, s == null ? 0 : s.offBase.length),
+        Math.max(maxNbLit, s == null ? 0 : s.lit.length));
+      seqStore = s;
+    }
+    return s;
+  }
+
   /**
    * ZSTD_compressBlock_internal: returns 0 to store the block raw, 1 for an RLE block (the byte is
    * written at dst[op]), or the compressed size.
    */
   private static int compressBlockInternal(ZstdMatchState ms, ZstdSeqStore seqStore,
     BlockState prev, BlockState next, ZstdCParams cParams, byte[] src, int ip, int srcSize,
-    byte[] dst, int op, int dstCapacity, boolean isFirstBlock) {
+    byte[] dst, int op, int dstCapacity, boolean isFirstBlock, ZstdEntropyWorkspace ws) {
     // ZSTD_buildSeqStore
     if (srcSize < MIN_CBLOCK_SIZE + ZSTD_BLOCKHEADERSIZE + 1 + 1) {
       return 0;
@@ -224,7 +240,7 @@ final class ZstdFrameWriter {
     seqStore.storeLastLiterals(src, ip + srcSize - lastLLSize, lastLLSize);
 
     int cSize = ZstdEntropyStage.entropyCompressSeqStore(seqStore, prev, next, cParams, dst, op,
-      dstCapacity, srcSize);
+      dstCapacity, srcSize, ws);
     if (!isFirstBlock && cSize < RLE_MAX_LENGTH && isRLE(src, ip, srcSize)) {
       cSize = 1;
       dst[op] = src[ip];
