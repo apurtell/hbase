@@ -61,11 +61,72 @@
           <artifactId>maven-checkstyle-plugin</artifactId>
           <configuration>
             <failOnViolation>true</failOnViolation>
+            <!-- check the sources of every tier, not only the compile source root -->
+            <sourceDirectories>
+              <sourceDirectory>${project.basedir}/src/main/java</sourceDirectory>
+              <sourceDirectory>${project.basedir}/src/main/java17</sourceDirectory>
+              <sourceDirectory>${project.basedir}/src/main/java21</sourceDirectory>
+            </sourceDirectories>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>com.diffplug.spotless</groupId>
+          <artifactId>spotless-maven-plugin</artifactId>
+          <configuration>
+            <java>
+              <!-- format the sources of every tier -->
+              <includes>
+                <include>src/main/java/**/*.java</include>
+                <include>src/main/java17/**/*.java</include>
+                <include>src/main/java21/**/*.java</include>
+                <include>src/test/java/**/*.java</include>
+              </includes>
+            </java>
           </configuration>
         </plugin>
       </plugins>
     </pluginManagement>
     <plugins>
+      <!--
+        The jar is a multi-release jar with one tier of the codec library per Java release, see
+        the Tier class and README.md. The base, src/main/java, holds tier 8 and is compiled
+        for the project's Java release. src/main/java17 is compiled for Java 17 into
+        META-INF/versions/17 and holds tier 17.
+        src/main/java21 is compiled for Java 21 into META-INF/versions/21 and holds tier 21, only
+        when the build runs on JDK 21 or later (profile build-tier-21): release builds must run on
+        JDK 21 or later so that the released jar carries every tier.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>compile-tier-17</id>
+            <goals>
+              <goal>compile</goal>
+            </goals>
+            <phase>compile</phase>
+            <configuration>
+              <release>17</release>
+              <compileSourceRoots>
+                <compileSourceRoot>${project.basedir}/src/main/java17</compileSourceRoot>
+              </compileSourceRoots>
+              <multiReleaseOutput>true</multiReleaseOutput>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifestEntries>
+              <Multi-Release>true</Multi-Release>
+            </manifestEntries>
+          </archive>
+        </configuration>
+      </plugin>
       <!-- licensing info for the Zstandard port this module contains -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -112,6 +173,45 @@
     </plugins>
   </build>
   <profiles>
+    <profile>
+      <id>build-tier-21</id>
+      <activation>
+        <jdk>[21,)</jdk>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>compile-tier-21</id>
+                <goals>
+                  <goal>compile</goal>
+                </goals>
+                <phase>compile</phase>
+                <configuration>
+                  <release>21</release>
+                  <compileSourceRoots>
+                    <compileSourceRoot>${project.basedir}/src/main/java21</compileSourceRoot>
+                  </compileSourceRoots>
+                  <multiReleaseOutput>true</multiReleaseOutput>
+                  <!--
+                    Tier 21 classes extend tier 17 classes, which are in META-INF/versions/17 and
+                    so not on the class path. Read them from source without compiling them again.
+                  -->
+                  <compilerArgs>
+                    <arg>-sourcepath</arg>
+                    <arg>${project.basedir}/src/main/java21${path.separator}${project.basedir}/src/main/java17</arg>
+                    <arg>-implicit:none</arg>
+                  </compilerArgs>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <profile>
       <id>build-with-jdk11</id>
       <activation>
