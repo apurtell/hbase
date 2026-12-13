@@ -73,6 +73,8 @@ public class TestCompressionTest {
   public void testTestCompression() {
     assertTrue(CompressionTest.testCompression("NONE"));
     assertTrue(CompressionTest.testCompression("GZ"));
+    // The default SNAPPY codec is HBase's Java codec, which hbase-server depends on
+    assertTrue(CompressionTest.testCompression("SNAPPY"));
 
     if (NativeCodeLoader.isNativeCodeLoaded()) {
       // LZO is GPL so not included in hadoop install. You need to do an extra install to pick
@@ -81,7 +83,6 @@ public class TestCompressionTest {
       // Its unlikely at test time that the extras are installed so this test is useless.
       // nativeCodecTest("LZO", "lzo2", "com.hadoop.compression.lzo.LzoCodec");
       nativeCodecTest("LZ4", null, "org.apache.hadoop.io.compress.Lz4Codec");
-      nativeCodecTest("SNAPPY", "snappy", "org.apache.hadoop.io.compress.SnappyCodec");
       nativeCodecTest("BZIP2", "bzip2", "org.apache.hadoop.io.compress.BZip2Codec");
       nativeCodecTest("ZSTD", "zstd", "org.apache.hadoop.io.compress.ZStandardCodec");
     } else {
@@ -94,8 +95,6 @@ public class TestCompressionTest {
       // lz4-java which will do java version of lz4 as last resort -- so the below fails before
       // 3.3.1 but passes at 3.3.1+... so commenting it out. See HADOOP-17292.
       // assertFalse("LZ4", CompressionTest.testCompression("LZ4"));
-      // Same thing happens for snappy. See HADOOP-17125
-      // assertFalse(CompressionTest.testCompression("SNAPPY"));
       assertFalse(CompressionTest.testCompression("BZIP2"));
       assertFalse(CompressionTest.testCompression("ZSTD"));
     }

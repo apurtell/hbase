@@ -64,8 +64,10 @@ public final class Compression {
   // SNAPPY
 
   public static final String SNAPPY_CODEC_CLASS_KEY = "hbase.io.compress.snappy.codec";
+  // HBase's Java Snappy codec, in hbase-compression-java, which hbase-server depends on.
+  // It reads and writes the same format as Hadoop's SnappyCodec, the default before.
   public static final String SNAPPY_CODEC_CLASS_DEFAULT =
-    "org.apache.hadoop.io.compress.SnappyCodec";
+    "org.apache.hadoop.hbase.io.compress.pure.SnappyCodec";
 
   // LZ4
 

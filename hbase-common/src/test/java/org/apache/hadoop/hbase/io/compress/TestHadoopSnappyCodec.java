@@ -25,6 +25,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Random;
+import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.testclassification.MiscTests;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.apache.hadoop.io.IOUtils;
@@ -36,9 +37,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Round trip through {@link Compression.Algorithm#SNAPPY} using its default codec, Hadoop's
- * {@link SnappyCodec}. Hadoop's SnappyCompressor sets the output buffer limit to 0 before calling
- * snappy-java, which some snappy-java releases (1.1.10.9, 1.1.10.10) reject. See HBASE-30538.
+ * Round trip through {@link Compression.Algorithm#SNAPPY} configured with Hadoop's
+ * {@link SnappyCodec}, an option for SNAPPY and its default before HBase's Java codec. Hadoop's
+ * SnappyCompressor sets the output buffer limit to 0 before calling snappy-java, which some
+ * snappy-java releases (1.1.10.9, 1.1.10.10) reject. See HBASE-30538.
  */
 @Tag(MiscTests.TAG)
 @Tag(SmallTests.TAG)
@@ -47,6 +49,11 @@ public class TestHadoopSnappyCodec {
   @Test
   public void testRoundTrip() throws Exception {
     Compression.Algorithm algo = Compression.Algorithm.SNAPPY;
+    // Not restored afterward: the default SNAPPY codec is not on this module's classpath. Test
+    // classes do not share a JVM.
+    Configuration conf = new Configuration();
+    conf.set(Compression.SNAPPY_CODEC_CLASS_KEY, SnappyCodec.class.getName());
+    assertEquals(SnappyCodec.class, algo.reload(conf).getClass());
     byte[] data = new byte[256 * 1024];
     Random rand = new Random(0x30538);
     for (int i = 0; i < data.length; i++) {
