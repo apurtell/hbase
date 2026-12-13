@@ -42,22 +42,31 @@ public class SnappyDecompressor implements Decompressor {
     verifyRange(input, inputOffset, inputLength);
     verifyRange(output, outputOffset, maxOutputLength);
 
-    long inputAddress = inputOffset;
-    long inputLimit = inputAddress + inputLength;
-    long outputAddress = outputOffset;
-    long outputLimit = outputAddress + maxOutputLength;
-
     try {
-      return SnappyRawDecompressor.decompress(input, inputAddress, inputLimit, output,
-        outputAddress, outputLimit);
+      return SnappyRawArrayDecompressor.decompress(input, inputOffset, inputOffset + inputLength,
+        output, outputOffset, outputOffset + maxOutputLength);
     } catch (IndexOutOfBoundsException e) {
-      throw new MalformedInputException(inputAddress, e);
+      throw new MalformedInputException(inputOffset, e);
     }
   }
 
   @Override
   public void decompress(ByteBuffer inputBuffer, ByteBuffer outputBuffer)
     throws MalformedInputException {
+    if (inputBuffer.hasArray() && outputBuffer.hasArray()) {
+      int inputOffset = inputBuffer.arrayOffset() + inputBuffer.position();
+      int outputOffset = outputBuffer.arrayOffset() + outputBuffer.position();
+      int written;
+      try {
+        written = SnappyRawArrayDecompressor.decompress(inputBuffer.array(), inputOffset,
+          inputOffset + inputBuffer.remaining(), outputBuffer.array(), outputOffset,
+          outputOffset + outputBuffer.remaining());
+      } catch (IndexOutOfBoundsException e) {
+        throw new MalformedInputException(inputOffset, e);
+      }
+      outputBuffer.position(outputBuffer.position() + written);
+      return;
+    }
     Object inputBase = ByteAccess.base(inputBuffer);
     long inputAddress = ByteAccess.baseOffset(inputBuffer) + inputBuffer.position();
     long inputLimit = ByteAccess.baseOffset(inputBuffer) + inputBuffer.limit();

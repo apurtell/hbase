@@ -152,6 +152,36 @@ public final class ByteAccess {
     }
   }
 
+  /*
+   * Accessors for kernels specialized for byte arrays. They take the array and an int index
+   * directly, so there is no dispatch on the kind of base, and the JIT sees plain array view
+   * accesses whose range checks it can combine. The byte order is little-endian, as above.
+   */
+
+  public static short getShort(byte[] base, int index) {
+    return (short) BYTE_ARRAY_SHORT_VIEW_LITTLE_ENDIAN_VAR_HANDLE.get(base, index);
+  }
+
+  public static void putShort(byte[] base, int index, short value) {
+    BYTE_ARRAY_SHORT_VIEW_LITTLE_ENDIAN_VAR_HANDLE.set(base, index, value);
+  }
+
+  public static int getInt(byte[] base, int index) {
+    return (int) BYTE_ARRAY_INT_VIEW_LITTLE_ENDIAN_VAR_HANDLE.get(base, index);
+  }
+
+  public static void putInt(byte[] base, int index, int value) {
+    BYTE_ARRAY_INT_VIEW_LITTLE_ENDIAN_VAR_HANDLE.set(base, index, value);
+  }
+
+  public static long getLong(byte[] base, int index) {
+    return (long) BYTE_ARRAY_LONG_VIEW_LITTLE_ENDIAN_VAR_HANDLE.get(base, index);
+  }
+
+  public static void putLong(byte[] base, int index, long value) {
+    BYTE_ARRAY_LONG_VIEW_LITTLE_ENDIAN_VAR_HANDLE.set(base, index, value);
+  }
+
   /**
    * Copies {@code length} bytes. The source and destination may be the same base, and the ranges
    * may overlap; the result is then as if the source had first been copied to a temporary buffer.
