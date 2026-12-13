@@ -16,8 +16,8 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.snappy;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyConstants.LITERAL;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyConstants.SIZE_OF_INT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyConstants.SIZE_OF_LONG;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.snappy.UnsafeUtil.UNSAFE;
 
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.yetus.audience.InterfaceAudience;
 
@@ -70,26 +70,26 @@ public final class SnappyRawDecompressor {
     long input = inputAddress;
 
     while (input < inputLimit) {
-      int opCode = UNSAFE.getByte(inputBase, input++) & 0xFF;
+      int opCode = ByteAccess.getByte(inputBase, input++) & 0xFF;
       int entry = opLookupTable[opCode] & 0xFFFF;
 
       int trailerBytes = entry >>> 11;
       int trailer = 0;
       if (input + SIZE_OF_INT < inputLimit) {
-        trailer = UNSAFE.getInt(inputBase, input) & wordmask[trailerBytes];
+        trailer = ByteAccess.getInt(inputBase, input) & wordmask[trailerBytes];
       } else {
         if (input + trailerBytes > inputLimit) {
           throw new MalformedInputException(input - inputAddress);
         }
         switch (trailerBytes) {
           case 4:
-            trailer = (UNSAFE.getByte(inputBase, input + 3) & 0xff) << 24;
+            trailer = (ByteAccess.getByte(inputBase, input + 3) & 0xff) << 24;
           case 3:
-            trailer |= (UNSAFE.getByte(inputBase, input + 2) & 0xff) << 16;
+            trailer |= (ByteAccess.getByte(inputBase, input + 2) & 0xff) << 16;
           case 2:
-            trailer |= (UNSAFE.getByte(inputBase, input + 1) & 0xff) << 8;
+            trailer |= (ByteAccess.getByte(inputBase, input + 1) & 0xff) << 8;
           case 1:
-            trailer |= (UNSAFE.getByte(inputBase, input) & 0xff);
+            trailer |= (ByteAccess.getByte(inputBase, input) & 0xff);
           default:
             // nothing more to read
         }
@@ -120,14 +120,14 @@ public final class SnappyRawDecompressor {
           }
 
           // slow, precise copy
-          UNSAFE.copyMemory(inputBase, input, outputBase, output, literalLength);
+          ByteAccess.copyMemory(inputBase, input, outputBase, output, literalLength);
           input += literalLength;
           output += literalLength;
         } else {
           // fast copy. We may over-copy but there's enough room in input and output to not overrun
           // them
           do {
-            UNSAFE.putLong(outputBase, output, UNSAFE.getLong(inputBase, input));
+            ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
             input += SIZE_OF_LONG;
             output += SIZE_OF_LONG;
           } while (output < literalOutputLimit);
@@ -156,7 +156,8 @@ public final class SnappyRawDecompressor {
         if (output > fastOutputLimit) {
           // slow match copy
           while (output < matchOutputLimit) {
-            UNSAFE.putByte(outputBase, output++, UNSAFE.getByte(outputBase, matchAddress++));
+            ByteAccess.putByte(outputBase, output++,
+              ByteAccess.getByte(outputBase, matchAddress++));
           }
         } else {
           // copy repeated sequence
@@ -165,35 +166,39 @@ public final class SnappyRawDecompressor {
             int increment32 = DEC_32_TABLE[matchOffset];
             int decrement64 = DEC_64_TABLE[matchOffset];
 
-            UNSAFE.putByte(outputBase, output, UNSAFE.getByte(outputBase, matchAddress));
-            UNSAFE.putByte(outputBase, output + 1, UNSAFE.getByte(outputBase, matchAddress + 1));
-            UNSAFE.putByte(outputBase, output + 2, UNSAFE.getByte(outputBase, matchAddress + 2));
-            UNSAFE.putByte(outputBase, output + 3, UNSAFE.getByte(outputBase, matchAddress + 3));
+            ByteAccess.putByte(outputBase, output, ByteAccess.getByte(outputBase, matchAddress));
+            ByteAccess.putByte(outputBase, output + 1,
+              ByteAccess.getByte(outputBase, matchAddress + 1));
+            ByteAccess.putByte(outputBase, output + 2,
+              ByteAccess.getByte(outputBase, matchAddress + 2));
+            ByteAccess.putByte(outputBase, output + 3,
+              ByteAccess.getByte(outputBase, matchAddress + 3));
             output += SIZE_OF_INT;
             matchAddress += increment32;
 
-            UNSAFE.putInt(outputBase, output, UNSAFE.getInt(outputBase, matchAddress));
+            ByteAccess.putInt(outputBase, output, ByteAccess.getInt(outputBase, matchAddress));
             output += SIZE_OF_INT;
             matchAddress -= decrement64;
           } else {
-            UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+            ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
             matchAddress += SIZE_OF_LONG;
             output += SIZE_OF_LONG;
           }
 
           if (matchOutputLimit > fastOutputLimit) {
             while (output < fastOutputLimit) {
-              UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+              ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
               matchAddress += SIZE_OF_LONG;
               output += SIZE_OF_LONG;
             }
 
             while (output < matchOutputLimit) {
-              UNSAFE.putByte(outputBase, output++, UNSAFE.getByte(outputBase, matchAddress++));
+              ByteAccess.putByte(outputBase, output++,
+                ByteAccess.getByte(outputBase, matchAddress++));
             }
           } else {
             while (output < matchOutputLimit) {
-              UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+              ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
               matchAddress += SIZE_OF_LONG;
               output += SIZE_OF_LONG;
             }
@@ -290,6 +295,6 @@ public final class SnappyRawDecompressor {
     if (address >= limit) {
       throw new MalformedInputException(limit - address, "Input is truncated");
     }
-    return UNSAFE.getByte(base, address) & 0xFF;
+    return ByteAccess.getByte(base, address) & 0xFF;
   }
 }
