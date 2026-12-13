@@ -33,6 +33,12 @@
       <groupId>org.apache.hbase</groupId>
       <artifactId>hbase-client</artifactId>
     </dependency>
+    <!-- The default codecs for some compression algorithms. The shaded artifacts that include
+         hbase-server get this module through it. -->
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-compression-java</artifactId>
+    </dependency>
   </dependencies>
   <build>
     <plugins>
