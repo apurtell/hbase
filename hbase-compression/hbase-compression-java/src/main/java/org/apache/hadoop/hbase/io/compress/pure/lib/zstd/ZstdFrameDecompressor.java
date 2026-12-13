@@ -64,17 +64,21 @@ class ZstdFrameDecompressor {
 
   static final int MAX_WINDOW_SIZE = 1 << 23;
 
-  private static final int[] LITERALS_LENGTH_BASE =
+  static final int[] LITERALS_LENGTH_BASE =
     { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64,
       0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x4000, 0x8000, 0x10000 };
 
-  private static final int[] MATCH_LENGTH_BASE = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
-    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47,
-    51, 59, 67, 83, 99, 0x83, 0x103, 0x203, 0x403, 0x803, 0x1003, 0x2003, 0x4003, 0x8003, 0x10003 };
+  static final int[] MATCH_LENGTH_BASE = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+    19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59,
+    67, 83, 99, 0x83, 0x103, 0x203, 0x403, 0x803, 0x1003, 0x2003, 0x4003, 0x8003, 0x10003 };
 
-  private static final int[] OFFSET_CODES_BASE = { 0, 1, 1, 5, 0xD, 0x1D, 0x3D, 0x7D, 0xFD, 0x1FD,
-    0x3FD, 0x7FD, 0xFFD, 0x1FFD, 0x3FFD, 0x7FFD, 0xFFFD, 0x1FFFD, 0x3FFFD, 0x7FFFD, 0xFFFFD,
-    0x1FFFFD, 0x3FFFFD, 0x7FFFFD, 0xFFFFFD, 0x1FFFFFD, 0x3FFFFFD, 0x7FFFFFD, 0xFFFFFFD };
+  static final int[] OFFSET_CODES_BASE = { 0, 1, 1, 5, 0xD, 0x1D, 0x3D, 0x7D, 0xFD, 0x1FD, 0x3FD,
+    0x7FD, 0xFFD, 0x1FFD, 0x3FFD, 0x7FFD, 0xFFFD, 0x1FFFD, 0x3FFFD, 0x7FFFD, 0xFFFFD, 0x1FFFFD,
+    0x3FFFFD, 0x7FFFFD, 0xFFFFFD, 0x1FFFFFD, 0x3FFFFFD, 0x7FFFFFD, 0xFFFFFFD };
+
+  // the number of extra bits of an offset code is the code
+  private static final int[] OFFSET_CODES_BITS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28 };
 
   private static final FiniteStateEntropy.Table DEFAULT_LITERALS_LENGTH_TABLE =
     new FiniteStateEntropy.Table(6,
@@ -129,6 +133,15 @@ class ZstdFrameDecompressor {
   private FiniteStateEntropy.Table currentLiteralsLengthTable;
   private FiniteStateEntropy.Table currentOffsetCodesTable;
   private FiniteStateEntropy.Table currentMatchLengthTable;
+
+  // Decoding tables for byte array input and output, built from the current tables when they
+  // change; each records the table it was built from, or null when it must be rebuilt
+  private final long[] literalsLengthDecode = new long[1 << LITERAL_LENGTH_TABLE_LOG];
+  private final long[] offsetCodesDecode = new long[1 << OFFSET_TABLE_LOG];
+  private final long[] matchLengthDecode = new long[1 << MATCH_LENGTH_TABLE_LOG];
+  private FiniteStateEntropy.Table literalsLengthDecodeSource;
+  private FiniteStateEntropy.Table offsetCodesDecodeSource;
+  private FiniteStateEntropy.Table matchLengthDecodeSource;
 
   private final Huffman huffman = new Huffman();
   private final FseTableReader fse = new FseTableReader();
@@ -216,6 +229,9 @@ class ZstdFrameDecompressor {
     currentLiteralsLengthTable = null;
     currentOffsetCodesTable = null;
     currentMatchLengthTable = null;
+    literalsLengthDecodeSource = null;
+    offsetCodesDecodeSource = null;
+    matchLengthDecodeSource = null;
 
     huffman.reset();
   }
@@ -333,6 +349,33 @@ class ZstdFrameDecompressor {
       input = computeLiteralsTable(literalsLengthType, inputBase, input, inputLimit);
       input = computeOffsetsTable(offsetCodesType, inputBase, input, inputLimit);
       input = computeMatchLengthTable(matchLengthType, inputBase, input, inputLimit);
+
+      if (
+        inputBase instanceof byte[] && outputBase instanceof byte[]
+          && literalsBase instanceof byte[]
+      ) {
+        if (literalsLengthDecodeSource != currentLiteralsLengthTable) {
+          ZstdArraySequenceDecoder.buildDecodeTable(currentLiteralsLengthTable,
+            LITERALS_LENGTH_BASE, LITERALS_LENGTH_BITS, literalsLengthDecode);
+          literalsLengthDecodeSource = currentLiteralsLengthTable;
+        }
+        if (offsetCodesDecodeSource != currentOffsetCodesTable) {
+          ZstdArraySequenceDecoder.buildDecodeTable(currentOffsetCodesTable, OFFSET_CODES_BASE,
+            OFFSET_CODES_BITS, offsetCodesDecode);
+          offsetCodesDecodeSource = currentOffsetCodesTable;
+        }
+        if (matchLengthDecodeSource != currentMatchLengthTable) {
+          ZstdArraySequenceDecoder.buildDecodeTable(currentMatchLengthTable, MATCH_LENGTH_BASE,
+            MATCH_LENGTH_BITS, matchLengthDecode);
+          matchLengthDecodeSource = currentMatchLengthTable;
+        }
+        return ZstdArraySequenceDecoder.decode((byte[]) inputBase, (int) input, (int) inputLimit,
+          sequenceCount, literalsLengthDecode, currentLiteralsLengthTable.log2Size,
+          offsetCodesDecode, currentOffsetCodesTable.log2Size, matchLengthDecode,
+          currentMatchLengthTable.log2Size, previousOffsets, (byte[]) outputBase,
+          (int) outputAddress, (int) outputLimit, (int) outputAbsoluteBaseAddress,
+          (byte[]) literalsBase, (int) literalsAddress, (int) literalsLimit);
+      }
 
       // decompress sequences
       BitInputStream.Initializer initializer =
@@ -602,6 +645,7 @@ class ZstdFrameDecompressor {
           "Value exceeds expected maximum value");
 
         FseTableReader.initializeRleTable(matchLengthTable, value);
+        matchLengthDecodeSource = null;
         currentMatchLengthTable = matchLengthTable;
         break;
       case SEQUENCE_ENCODING_BASIC:
@@ -613,6 +657,7 @@ class ZstdFrameDecompressor {
       case SEQUENCE_ENCODING_COMPRESSED:
         input += fse.readFseTable(matchLengthTable, inputBase, input, inputLimit,
           MAX_MATCH_LENGTH_SYMBOL, MATCH_LENGTH_TABLE_LOG);
+        matchLengthDecodeSource = null;
         currentMatchLengthTable = matchLengthTable;
         break;
       default:
@@ -632,6 +677,7 @@ class ZstdFrameDecompressor {
           "Value exceeds expected maximum value");
 
         FseTableReader.initializeRleTable(offsetCodesTable, value);
+        offsetCodesDecodeSource = null;
         currentOffsetCodesTable = offsetCodesTable;
         break;
       case SEQUENCE_ENCODING_BASIC:
@@ -643,6 +689,7 @@ class ZstdFrameDecompressor {
       case SEQUENCE_ENCODING_COMPRESSED:
         input += fse.readFseTable(offsetCodesTable, inputBase, input, inputLimit,
           DEFAULT_MAX_OFFSET_CODE_SYMBOL, OFFSET_TABLE_LOG);
+        offsetCodesDecodeSource = null;
         currentOffsetCodesTable = offsetCodesTable;
         break;
       default:
@@ -662,6 +709,7 @@ class ZstdFrameDecompressor {
           "Value exceeds expected maximum value");
 
         FseTableReader.initializeRleTable(literalsLengthTable, value);
+        literalsLengthDecodeSource = null;
         currentLiteralsLengthTable = literalsLengthTable;
         break;
       case SEQUENCE_ENCODING_BASIC:
@@ -674,6 +722,7 @@ class ZstdFrameDecompressor {
       case SEQUENCE_ENCODING_COMPRESSED:
         input += fse.readFseTable(literalsLengthTable, inputBase, input, inputLimit,
           MAX_LITERALS_LENGTH_SYMBOL, LITERAL_LENGTH_TABLE_LOG);
+        literalsLengthDecodeSource = null;
         currentLiteralsLengthTable = literalsLengthTable;
         break;
       default:
@@ -769,7 +818,15 @@ class ZstdFrameDecompressor {
     literalsAddress = 0;
     literalsLimit = uncompressedSize;
 
-    if (singleStream) {
+    if (inputBase instanceof byte[]) {
+      if (singleStream) {
+        HuffmanArrayDecoder.decodeSingleStream(huffman.getTable(), huffman.getTableLog(),
+          (byte[]) inputBase, (int) input, (int) inputLimit, literals, 0, uncompressedSize);
+      } else {
+        HuffmanArrayDecoder.decode4Streams(huffman.getTable(), huffman.getTableLog(),
+          (byte[]) inputBase, (int) input, (int) inputLimit, literals, 0, uncompressedSize);
+      }
+    } else if (singleStream) {
       huffman.decodeSingleStream(inputBase, input, inputLimit, literals, literalsAddress,
         literalsLimit);
     } else {

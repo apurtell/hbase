@@ -37,10 +37,10 @@ class Huffman {
   private final byte[] weights = new byte[MAX_SYMBOL + 1];
   private final int[] ranks = new int[MAX_TABLE_LOG + 1];
 
-  // table
+  // Decoding table: each entry holds the symbol in its low 8 bits and the length of its code above
+  // them, so that decoding a symbol takes one table lookup
   private int tableLog = -1;
-  private final byte[] symbols = new byte[1 << MAX_TABLE_LOG];
-  private final byte[] numbersOfBits = new byte[1 << MAX_TABLE_LOG];
+  private final short[] table = new short[1 << MAX_TABLE_LOG];
 
   private final FseTableReader reader = new FseTableReader();
   private final FiniteStateEntropy.Table fseTable = new FiniteStateEntropy.Table(MAX_FSE_TABLE_LOG);
@@ -52,6 +52,14 @@ class Huffman {
   /** Forgets the table, as at the start of a frame, which has no earlier table to repeat. */
   public void reset() {
     tableLog = -1;
+  }
+
+  int getTableLog() {
+    return tableLog;
+  }
+
+  short[] getTable() {
+    return table;
   }
 
   /**
@@ -135,13 +143,10 @@ class Huffman {
       int weight = weights[n];
       int length = (1 << weight) >> 1;
 
-      byte symbol = (byte) n;
-      byte numberOfBits = (byte) (newTableLog + 1 - weight);
-      for (int i = ranks[weight]; i < ranks[weight] + length; i++) {
-        symbols[i] = symbol;
-        numbersOfBits[i] = numberOfBits;
-      }
-      ranks[weight] += length;
+      short entry = (short) (((newTableLog + 1 - weight) << 8) | n);
+      int rankStart = ranks[weight];
+      Arrays.fill(table, rankStart, rankStart + length, entry);
+      ranks[weight] = rankStart + length;
     }
 
     tableLog = newTableLog;
@@ -160,8 +165,7 @@ class Huffman {
     long currentAddress = initializer.getCurrentAddress();
 
     int tableLog = this.tableLog;
-    byte[] numbersOfBits = this.numbersOfBits;
-    byte[] symbols = this.symbols;
+    short[] table = this.table;
 
     // 4 symbols at a time
     long output = outputAddress;
@@ -177,14 +181,10 @@ class Huffman {
         break;
       }
 
-      bitsConsumed =
-        decodeSymbol(outputBase, output, bits, bitsConsumed, tableLog, numbersOfBits, symbols);
-      bitsConsumed =
-        decodeSymbol(outputBase, output + 1, bits, bitsConsumed, tableLog, numbersOfBits, symbols);
-      bitsConsumed =
-        decodeSymbol(outputBase, output + 2, bits, bitsConsumed, tableLog, numbersOfBits, symbols);
-      bitsConsumed =
-        decodeSymbol(outputBase, output + 3, bits, bitsConsumed, tableLog, numbersOfBits, symbols);
+      bitsConsumed = decodeSymbol(outputBase, output, bits, bitsConsumed, tableLog, table);
+      bitsConsumed = decodeSymbol(outputBase, output + 1, bits, bitsConsumed, tableLog, table);
+      bitsConsumed = decodeSymbol(outputBase, output + 2, bits, bitsConsumed, tableLog, table);
+      bitsConsumed = decodeSymbol(outputBase, output + 3, bits, bitsConsumed, tableLog, table);
       output += SIZE_OF_INT;
     }
 
@@ -244,45 +244,44 @@ class Huffman {
 
     long fastOutputLimit = outputLimit - 7;
     int tableLog = this.tableLog;
-    byte[] numbersOfBits = this.numbersOfBits;
-    byte[] symbols = this.symbols;
+    short[] table = this.table;
 
     while (output4 < fastOutputLimit) {
-      stream1bitsConsumed = decodeSymbol(outputBase, output1, stream1bits, stream1bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream2bitsConsumed = decodeSymbol(outputBase, output2, stream2bits, stream2bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream3bitsConsumed = decodeSymbol(outputBase, output3, stream3bits, stream3bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream4bitsConsumed = decodeSymbol(outputBase, output4, stream4bits, stream4bitsConsumed,
-        tableLog, numbersOfBits, symbols);
+      stream1bitsConsumed =
+        decodeSymbol(outputBase, output1, stream1bits, stream1bitsConsumed, tableLog, table);
+      stream2bitsConsumed =
+        decodeSymbol(outputBase, output2, stream2bits, stream2bitsConsumed, tableLog, table);
+      stream3bitsConsumed =
+        decodeSymbol(outputBase, output3, stream3bits, stream3bitsConsumed, tableLog, table);
+      stream4bitsConsumed =
+        decodeSymbol(outputBase, output4, stream4bits, stream4bitsConsumed, tableLog, table);
 
-      stream1bitsConsumed = decodeSymbol(outputBase, output1 + 1, stream1bits, stream1bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream2bitsConsumed = decodeSymbol(outputBase, output2 + 1, stream2bits, stream2bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream3bitsConsumed = decodeSymbol(outputBase, output3 + 1, stream3bits, stream3bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream4bitsConsumed = decodeSymbol(outputBase, output4 + 1, stream4bits, stream4bitsConsumed,
-        tableLog, numbersOfBits, symbols);
+      stream1bitsConsumed =
+        decodeSymbol(outputBase, output1 + 1, stream1bits, stream1bitsConsumed, tableLog, table);
+      stream2bitsConsumed =
+        decodeSymbol(outputBase, output2 + 1, stream2bits, stream2bitsConsumed, tableLog, table);
+      stream3bitsConsumed =
+        decodeSymbol(outputBase, output3 + 1, stream3bits, stream3bitsConsumed, tableLog, table);
+      stream4bitsConsumed =
+        decodeSymbol(outputBase, output4 + 1, stream4bits, stream4bitsConsumed, tableLog, table);
 
-      stream1bitsConsumed = decodeSymbol(outputBase, output1 + 2, stream1bits, stream1bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream2bitsConsumed = decodeSymbol(outputBase, output2 + 2, stream2bits, stream2bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream3bitsConsumed = decodeSymbol(outputBase, output3 + 2, stream3bits, stream3bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream4bitsConsumed = decodeSymbol(outputBase, output4 + 2, stream4bits, stream4bitsConsumed,
-        tableLog, numbersOfBits, symbols);
+      stream1bitsConsumed =
+        decodeSymbol(outputBase, output1 + 2, stream1bits, stream1bitsConsumed, tableLog, table);
+      stream2bitsConsumed =
+        decodeSymbol(outputBase, output2 + 2, stream2bits, stream2bitsConsumed, tableLog, table);
+      stream3bitsConsumed =
+        decodeSymbol(outputBase, output3 + 2, stream3bits, stream3bitsConsumed, tableLog, table);
+      stream4bitsConsumed =
+        decodeSymbol(outputBase, output4 + 2, stream4bits, stream4bitsConsumed, tableLog, table);
 
-      stream1bitsConsumed = decodeSymbol(outputBase, output1 + 3, stream1bits, stream1bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream2bitsConsumed = decodeSymbol(outputBase, output2 + 3, stream2bits, stream2bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream3bitsConsumed = decodeSymbol(outputBase, output3 + 3, stream3bits, stream3bitsConsumed,
-        tableLog, numbersOfBits, symbols);
-      stream4bitsConsumed = decodeSymbol(outputBase, output4 + 3, stream4bits, stream4bitsConsumed,
-        tableLog, numbersOfBits, symbols);
+      stream1bitsConsumed =
+        decodeSymbol(outputBase, output1 + 3, stream1bits, stream1bitsConsumed, tableLog, table);
+      stream2bitsConsumed =
+        decodeSymbol(outputBase, output2 + 3, stream2bits, stream2bitsConsumed, tableLog, table);
+      stream3bitsConsumed =
+        decodeSymbol(outputBase, output3 + 3, stream3bits, stream3bitsConsumed, tableLog, table);
+      stream4bitsConsumed =
+        decodeSymbol(outputBase, output4 + 3, stream4bits, stream4bitsConsumed, tableLog, table);
 
       output1 += SIZE_OF_INT;
       output2 += SIZE_OF_INT;
@@ -350,8 +349,7 @@ class Huffman {
     int bitsConsumed, long bits, final Object outputBase, long outputAddress,
     final long outputLimit) {
     int tableLog = this.tableLog;
-    byte[] numbersOfBits = this.numbersOfBits;
-    byte[] symbols = this.symbols;
+    short[] table = this.table;
 
     // closer to the end
     while (outputAddress < outputLimit) {
@@ -365,14 +363,12 @@ class Huffman {
         break;
       }
 
-      bitsConsumed = decodeSymbol(outputBase, outputAddress++, bits, bitsConsumed, tableLog,
-        numbersOfBits, symbols);
+      bitsConsumed = decodeSymbol(outputBase, outputAddress++, bits, bitsConsumed, tableLog, table);
     }
 
     // not more data in bit stream, so no need to reload
     while (outputAddress < outputLimit) {
-      bitsConsumed = decodeSymbol(outputBase, outputAddress++, bits, bitsConsumed, tableLog,
-        numbersOfBits, symbols);
+      bitsConsumed = decodeSymbol(outputBase, outputAddress++, bits, bitsConsumed, tableLog, table);
     }
 
     verify(isEndOfStream(startAddress, currentAddress, bitsConsumed), startAddress,
@@ -380,9 +376,9 @@ class Huffman {
   }
 
   private static int decodeSymbol(Object outputBase, long outputAddress, long bitContainer,
-    int bitsConsumed, int tableLog, byte[] numbersOfBits, byte[] symbols) {
-    int value = (int) peekBitsFast(bitsConsumed, bitContainer, tableLog);
-    ByteAccess.putByte(outputBase, outputAddress, symbols[value]);
-    return bitsConsumed + numbersOfBits[value];
+    int bitsConsumed, int tableLog, short[] table) {
+    int entry = table[(int) peekBitsFast(bitsConsumed, bitContainer, tableLog)];
+    ByteAccess.putByte(outputBase, outputAddress, (byte) entry);
+    return bitsConsumed + (entry >>> 8);
   }
 }
