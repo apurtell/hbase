@@ -25,6 +25,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteOrder;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.HBaseConfiguration;
@@ -61,21 +62,29 @@ public final class Compression {
   public static final String GZ_CODEC_CLASS_DEFAULT =
     "org.apache.hadoop.hbase.io.compress.ReusableStreamGzipCodec";
 
+  // HBase's Java SNAPPY and LZ4 codecs currently run only on little-endian platforms. On a
+  // big-endian platform the defaults for these algorithms remain Hadoop's codecs. Explicit
+  // configuration of the codec class always takes precedence over the default.
+  private static final boolean JAVA_CODECS_SUPPORTED =
+    ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
+
   // SNAPPY
 
   public static final String SNAPPY_CODEC_CLASS_KEY = "hbase.io.compress.snappy.codec";
   // HBase's Java Snappy codec, in hbase-compression-java, which hbase-server depends on.
   // It reads and writes the same format as Hadoop's SnappyCodec, the default before.
-  public static final String SNAPPY_CODEC_CLASS_DEFAULT =
-    "org.apache.hadoop.hbase.io.compress.pure.SnappyCodec";
+  public static final String SNAPPY_CODEC_CLASS_DEFAULT = JAVA_CODECS_SUPPORTED
+    ? "org.apache.hadoop.hbase.io.compress.pure.SnappyCodec"
+    : "org.apache.hadoop.io.compress.SnappyCodec";
 
   // LZ4
 
   public static final String LZ4_CODEC_CLASS_KEY = "hbase.io.compress.lz4.codec";
   // HBase's Java LZ4 codec, in hbase-compression-java, which hbase-server depends on.
   // It reads and writes the same format as Hadoop's Lz4Codec, the default before.
-  public static final String LZ4_CODEC_CLASS_DEFAULT =
-    "org.apache.hadoop.hbase.io.compress.pure.Lz4Codec";
+  public static final String LZ4_CODEC_CLASS_DEFAULT = JAVA_CODECS_SUPPORTED
+    ? "org.apache.hadoop.hbase.io.compress.pure.Lz4Codec"
+    : "org.apache.hadoop.io.compress.Lz4Codec";
 
   // ZSTD
 
