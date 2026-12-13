@@ -164,6 +164,9 @@ public class TestBZip2HadoopCompatibility extends HadoopCodecCompatibilityTestBa
       SegmentedInputStream segments = new SegmentedInputStream(compressed, ends);
       readSegments(hbase.createInputStream(segments, hbase.createDecompressor()), segments, parts,
         what + " -> " + HBASE_CODEC);
+      // HBase's codec also reads them as one input, as Hadoop's codec does
+      assertArrayEquals(expected, decompress(hbase, compressed, expected.length),
+        what + " -> " + HBASE_CODEC + ", one input");
     }
   }
 

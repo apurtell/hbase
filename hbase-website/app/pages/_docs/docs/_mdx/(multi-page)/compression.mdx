@@ -475,9 +475,10 @@ Hadoop's `org.apache.hadoop.io.compress.BZip2Codec`, which HBase could only use 
 Hadoop's native library with bzip2 support was loaded.
 
 HBase's Java codec writes standard bzip2 streams with the largest block size, 900 KB, as Hadoop's
-codec does by default, and reads standard bzip2 streams of any block size. Data written with either
-codec can be read with the other, so the codec can be changed without rewriting existing data. To
-keep using Hadoop's codec, set in site configuration:
+codec does by default. It reads standard bzip2 streams of any block size, including streams that
+follow one another in the same input. Data written with either codec can be read with the other, so
+the codec can be changed without rewriting existing data. To keep using Hadoop's codec, set in site
+configuration:
 
 ```xml
 <property>
@@ -485,6 +486,11 @@ keep using Hadoop's codec, set in site configuration:
   <value>org.apache.hadoop.io.compress.BZip2Codec</value>
 </property>
 ```
+
+The Java codec's pooled compressors and decompressors keep their working memory between uses. It is
+allocated as needed and grows with the largest input compressed or decompressed, up to about ten
+times the block size for a compressor and about four times the block size for a decompressor, so
+it stays small when the inputs are small, such as HFile blocks, WAL values and RPC cell blocks.
 
 bzip2 compresses well but is much slower than the other algorithms, especially when compressing.
 It is best suited to data that is written once and rarely read.

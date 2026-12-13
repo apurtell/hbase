@@ -54,6 +54,13 @@ final class Crc32 {
 
   private int globalCrc;
 
+  /**
+   * Returns the lookup table, for code that computes the CRC inline. The table must not be changed.
+   */
+  static int[] table() {
+    return CRC_32_TABLE;
+  }
+
   Crc32() {
     initialiseCRC();
   }

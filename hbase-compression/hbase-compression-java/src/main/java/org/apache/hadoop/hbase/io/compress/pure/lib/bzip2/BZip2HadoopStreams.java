@@ -46,6 +46,14 @@ public class BZip2HadoopStreams implements HadoopStreams {
   }
 
   /**
+   * Creates a stream that reads bzip2 streams from the given input with the given decoder. The
+   * decoder must not be used for anything else until the stream is closed.
+   */
+  public HadoopInputStream createInputStream(InputStream in, CBZip2InputStream decoder) {
+    return new BZip2HadoopInputStream(in, decoder);
+  }
+
+  /**
    * Creates a stream that writes bzip2 streams of the given block size, in units of 100 KB from 1
    * to 9, to the given output with the given encoder. The encoder must not be used for anything
    * else until the stream is closed.

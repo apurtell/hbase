@@ -18,243 +18,391 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.bzip2;
 
+import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.BASE_BLOCK_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.G_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.MAX_ALPHA_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.MAX_SELECTORS;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.N_GROUPS;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.RUN_A;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2Constants.RUN_B;
 
-import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
+import java.util.Objects;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * An input stream that decompresses from the BZip2 format (without the file header chars) to be
- * read as any other stream.
+ * Decompresses data in the bzip2 format.
  * <p>
- * The decompression requires large amounts of memory. Thus you should call the {@link #close()
- * close()} method as soon as possible, to force <tt>CBZip2InputStream</tt> to release the allocated
- * memory. See {@link CBZip2OutputStream CBZip2OutputStream} for information about memory usage.
- * </p>
+ * The input is one or more bzip2 streams, one after another. Each starts with the "BZh" signature
+ * and a block size digit; the leading "BZ" may be absent. At the end of each stream this decoder
+ * checks for another stream in the input. When the input reports its end there, so does this
+ * decoder, and when more input arrives later, a later read continues with the stream that input
+ * starts. So the decoder reads concatenated streams from one input, and also streams supplied one
+ * at a time, as the WAL value decompression supplies them. The end of a stream is read as soon as
+ * the stream's last byte is returned, so the input of a stream is consumed with the stream.
  * <p>
- * <tt>CBZip2InputStream</tt> reads bytes from the compressed source stream via the single byte
- * {@link InputStream#read() read()} method exclusively. Thus you should consider to use a buffered
- * source stream.
- * </p>
+ * One instance reads from one input at a time and can be used for any number of inputs, one after
+ * another: {@link #start(InputStream)} begins reading an input. The working memory is kept from one
+ * input to the next, so a caller that reads many inputs, such as a pooled decompressor, allocates
+ * it once. It is allocated when first needed and grows with the blocks decoded, up to what the
+ * block size of a stream requires, at most about four times the block size.
  * <p>
- * This Ant code was enhanced so that it can de-compress blocks of bzip2 data. Current position in
- * the stream is an important statistic for Hadoop. For example in LineRecordReader, we solely
- * depend on the current position in the stream to know about the progress. The notion of position
- * becomes complicated for compressed files. The Hadoop splitting is done in terms of compressed
- * file. But a compressed file deflates to a large amount of data. So we have handled this problem
- * in the following way.
- * <p>
- * On object creation time, we find the next block start delimiter. Once such a marker is found, the
- * stream stops there (we discard any read compressed data in this process) and the position is
- * reported as the beginning of the block start delimiter. At this point we are ready for actual
- * reading (i.e. decompression) of data.
- * <p>
- * The subsequent read calls give out data. The position is updated when the caller of this class
- * has read off the current block + 1 bytes. In between the block reading, position is not updated.
- * (We can only update the position on block boundaries).
- * </p>
+ * Malformed input fails with an IOException, from format validation as the input is decoded and
+ * from the checksums of each block and stream.
  * <p>
  * Instances of this class are not thread safe.
- * </p>
  */
-@SuppressWarnings({ "AssignmentToForLoopParameter", "SpellCheckingInspection" })
 @InterfaceAudience.Private
-class CBZip2InputStream extends InputStream {
-  // start of block
-  private static final long BLOCK_DELIMITER = 0X314159265359L;
+public class CBZip2InputStream extends InputStream {
+
+  /** Length of the Huffman decoding tables, which are indexed by code length. */
   private static final int MAX_CODE_LEN = 23;
-  /**
-   * End of a BZip2 block
-   */
-  public static final int END_OF_BLOCK = -2;
-  /**
-   * End of BZip2 stream.
-   */
-  private static final int END_OF_STREAM = -1;
-  private static final int DELIMITER_BIT_LENGTH = 48;
 
-  // The variable records the current advertised position of the stream.
-  private long reportedBytesReadFromCompressedStream;
-  // The following variable keep record of compressed bytes read.
-  private long bytesReadFromCompressedStream;
-  private boolean initialized;
+  /** The longest code length the format allows. */
+  private static final int MAX_CODE_LENGTH = 20;
 
-  private final byte[] array = new byte[1];
+  /**
+   * Codes up to this length are decoded with one table lookup. Longer codes, which are rare, are
+   * decoded bit by bit.
+   */
+  private static final int LOOKUP_BITS = 10;
+
+  /** A run of more than 2^21 repeats cannot fit in a block. */
+  private static final int MAX_RUN_SYMBOL_WEIGHT = 2 * 1024 * 1024;
+
+  private static final int INPUT_BUFFER_SIZE = 8192;
+
+  /** Initial capacity of the block array, which grows as a block is decoded. */
+  private static final int INITIAL_BLOCK_CAPACITY = 16 * 1024;
+
+  private static final int[] CRC_TABLE = Crc32.table();
+
+  // Input
+
+  private InputStream in;
+  private final byte[] inBuf = new byte[INPUT_BUFFER_SIZE];
+  private final byte[] oneByte = new byte[1];
+  private int inPos;
+  private int inLimit;
+  private long bsBuff;
+  private int bsLive;
+
+  // State of the current stream
+
+  /**
+   * Whether a block is being returned. If not, the next read expects the start of a stream, or the
+   * end of the input.
+   */
+  private boolean inBlock;
+
+  /**
+   * In the range 1 .. 9 while a stream is read. The block size of the current stream is 100000 *
+   * this number.
+   */
+  private int blockSize100k;
+  private int computedCombinedCRC;
+
+  // State of the current block
+
+  private int storedBlockCRC;
+  private boolean blockRandomised;
+  private int origPtr;
 
   /**
    * Index of the last char in the block, so the block size == last + 1.
    */
   private int last;
-
-  /**
-   * Index in zptr[] of original string after sorting.
-   */
-  private int origPtr;
-
-  /**
-   * always: in the range 0 .. 9. The current block size is 100000 * this number.
-   */
-  private int blockSize100k;
-
-  private boolean blockRandomised;
-
-  private long bsBuff;
-  private long bsLive;
-  private final Crc32 crc32 = new Crc32();
-
   private int nInUse;
+  private int nSelectors;
 
-  private BufferedInputStream in;
+  // State of the output of the current block
 
-  private int currentChar = -1;
+  /** Position of the next byte of the block in the inverse transform. */
+  private int tPos;
+  /** How many bytes of the block are still to be taken from the inverse transform. */
+  private int remaining;
+  private int prevChar;
+  private int runCount;
+  /** How many more copies of prevChar to return, from a run of the first stage of encoding. */
+  private int repeat;
+  private int rNToGo;
+  private int rTPos;
+  private int crc;
+
+  // Working memory
+
+  private final boolean[] inUse = new boolean[256];
+  private final byte[] seqToUnseq = new byte[256];
+  private final int[] unzftab = new int[256];
+  private final int[][] limit = new int[N_GROUPS][MAX_ALPHA_SIZE];
+  private final int[][] base = new int[N_GROUPS][MAX_ALPHA_SIZE];
+  private final int[][] perm = new int[N_GROUPS][MAX_ALPHA_SIZE];
+  private final int[] minLens = new int[N_GROUPS];
+  /**
+   * For each coding table, indexed by the next LOOKUP_BITS bits of input: the symbol whose code
+   * starts those bits, shifted left by 8, and the code's length, or 0 if the code is longer.
+   */
+  private final int[][] lookup = new int[N_GROUPS][1 << LOOKUP_BITS];
+  private final int[] cftab = new int[257];
+  private final byte[] yy = new byte[256];
+  private final char[][] len = new char[N_GROUPS][MAX_ALPHA_SIZE];
+  private final byte[] pos = new byte[N_GROUPS];
+  private byte[] selector = new byte[0];
+  private byte[] selectorMtf = new byte[0];
 
   /**
-   * A state machine to keep track of current state of the de-coder
+   * The block. While a block is decoded each entry holds a byte of the transformed block. Then the
+   * inverse transform links each entry to the next in its upper 24 bits, as libbz2 does.
    */
-  public enum STATE {
-    EOF,
-    START_BLOCK_STATE,
-    RAND_PART_A_STATE,
-    RAND_PART_B_STATE,
-    RAND_PART_C_STATE,
-    NO_RAND_PART_A_STATE,
-    NO_RAND_PART_B_STATE,
-    NO_RAND_PART_C_STATE,
-    NO_PROCESS_STATE
+  private int[] tt = new int[0];
+
+  /**
+   * Creates a decoder with no input. Call {@link #start(InputStream)} to give it one.
+   */
+  public CBZip2InputStream() {
   }
-
-  private STATE currentState = STATE.START_BLOCK_STATE;
-
-  private int storedBlockCRC;
-  private int storedCombinedCRC;
-  private int computedCombinedCRC;
-
-  // used by skipToNextMarker
-  private boolean skipResult;
-
-  // Variables used by setup* methods exclusively
-
-  private int suCount;
-  private int suCh2;
-  private int suChPrev;
-  private int suI2;
-  private int suJ2;
-  private int suRNToGo;
-  private int suRTPos;
-  private int suTPos;
-  private char suZ;
-
-  /**
-   * All memory intensive stuff. This field is initialized by initBlock().
-   */
-  private Data data;
 
   /**
    * Constructs a new CBZip2InputStream which decompresses bytes read from the specified stream.
-   * <p>
-   * Although BZip2 headers are marked with the magic <tt>"Bz"</tt> this constructor expects the
-   * next byte in the stream to be the first one after the magic. Thus callers have to skip the
-   * first two bytes. Otherwise this constructor will throw an exception.
-   * </p>
-   * @throws IOException          if the stream content is malformed or an I/O error occurs.
    * @throws NullPointerException if <tt>in == null</tt>
    */
   public CBZip2InputStream(final InputStream in) {
-    int blockSize = 0X39; // i.e 9
-    this.blockSize100k = blockSize - (int) '0';
-    this.in = new BufferedInputStream(in, 1024 * 9); // >1 MB buffer
+    start(in);
   }
 
   /**
-   * This method reports the processed bytes so far. Please note that this statistic is only updated
-   * on block boundaries and only when the stream is initiated in BYBLOCK mode.
+   * Begins reading the given input, which starts with a bzip2 stream. Any input this instance was
+   * reading is abandoned, along with any data it had buffered from it.
    */
-  public long getProcessedByteCount() {
-    return reportedBytesReadFromCompressedStream;
+  public void start(final InputStream in) {
+    this.in = Objects.requireNonNull(in, "in is null");
+    this.inPos = 0;
+    this.inLimit = 0;
+    this.bsBuff = 0;
+    this.bsLive = 0;
+    this.inBlock = false;
   }
 
   /**
-   * This method keeps track of raw processed compressed bytes.
-   * @param count count is the number of bytes to be added to raw processed bytes
+   * Stops reading the current input, which this instance no longer refers to. The input is not
+   * closed.
    */
-  private void updateProcessedByteCount(int count) {
-    this.bytesReadFromCompressedStream += count;
+  public void release() {
+    this.in = null;
+    this.inBlock = false;
+  }
+
+  @Override
+  public int read() throws IOException {
+    int n = read(oneByte, 0, 1);
+    return n > 0 ? oneByte[0] & 0xff : -1;
   }
 
   /**
-   * This method reads a Byte from the compressed stream. Whenever we need to read from the
-   * underlying compressed stream, this method should be called instead of directly calling the read
-   * method of the underlying compressed stream. This method does important record keeping to have
-   * the statistic that how many bytes have been read off the compressed stream.
+   * Reads decompressed data.
+   * @return the number of bytes read, or -1 at the end of the input. A later read returns more data
+   *         if the input has more by then.
+   * @throws IOException if the input is malformed or an I/O error occurs.
    */
-  private int readAByte(InputStream inStream) throws IOException {
-    int read = inStream.read();
-    if (read >= 0) {
-      this.updateProcessedByteCount(1);
+  @Override
+  public int read(final byte[] dest, final int offs, final int len) throws IOException {
+    if (offs < 0 || len < 0 || len > dest.length - offs) {
+      throw new IndexOutOfBoundsException(
+        "offs(" + offs + "), len(" + len + "), dest.length(" + dest.length + ")");
     }
-    return read;
+    if (this.in == null) {
+      throw new IOException("stream closed");
+    }
+    if (len == 0) {
+      return 0;
+    }
+
+    final int end = offs + len;
+    int destPos = offs;
+    while (true) {
+      if (inBlock) {
+        destPos = readBlock(dest, destPos, end);
+        if (remaining == 0 && repeat == 0) {
+          // The block is complete. Check it and read on to the next block or the end of the
+          // stream now, so the end of a stream is consumed with its last byte.
+          endBlock();
+          nextBlock();
+        }
+        if (destPos == end) {
+          return len;
+        }
+      } else {
+        if (destPos > offs) {
+          return destPos - offs;
+        }
+        if (!startStream()) {
+          return -1;
+        }
+        nextBlock();
+      }
+    }
   }
 
+  @Override
+  public int available() {
+    return inBlock ? 1 : 0;
+  }
+
+  @Override
+  public void close() throws IOException {
+    InputStream inShadow = this.in;
+    if (inShadow != null) {
+      release();
+      inShadow.close();
+    }
+  }
+
+  // Input of whole bytes and of bits
+
   /**
-   * This method tries to find the marker (passed to it as the first parameter) in the stream. It
-   * can find bit patterns of length <= 63 bits. Specifically this method is used in
-   * CBZip2InputStream to find the end of block (EOB) delimiter in the stream, starting from the
-   * current position of the stream. If marker is found, the stream position will be at the byte
-   * containing the starting bit of the marker.
-   * @param marker          The bit pattern to be found in the stream
-   * @param markerBitLength No of bits in the marker
-   * @return true if the marker was found otherwise false
-   * @throws IllegalArgumentException if marketBitLength is greater than 63
+   * Refills the input buffer from the input.
+   * @return false at the end of the input
    */
-  private boolean skipToNextMarker(long marker, int markerBitLength)
-    throws IllegalArgumentException {
-    try {
-      if (markerBitLength > 63) {
-        throw new IllegalArgumentException(
-          "skipToNextMarker can not find patterns greater than 63 bits");
+  private boolean fill() throws IOException {
+    int n = in.read(inBuf, 0, inBuf.length);
+    if (n == 0) {
+      // Not expected of an InputStream, but take a byte at a time in that case
+      int b = in.read();
+      if (b >= 0) {
+        inBuf[0] = (byte) b;
+        n = 1;
+      } else {
+        n = -1;
       }
-      // pick next marketBitLength bits in the stream
-      long bytes;
-      bytes = this.bsR(markerBitLength);
-      if (bytes == -1) {
-        this.reportedBytesReadFromCompressedStream = this.bytesReadFromCompressedStream;
-        return false;
-      }
-      while (true) {
-        if (bytes == marker) {
-          // Report the byte position where the marker starts
-          long markerBytesRead = (markerBitLength + this.bsLive + 7) / 8;
-          this.reportedBytesReadFromCompressedStream =
-            this.bytesReadFromCompressedStream - markerBytesRead;
-          return true;
-        } else {
-          bytes = bytes << 1;
-          bytes = bytes & ((1L << markerBitLength) - 1);
-          int oneBit = (int) this.bsR(1);
-          if (oneBit != -1) {
-            bytes = bytes | oneBit;
-          } else {
-            this.reportedBytesReadFromCompressedStream = this.bytesReadFromCompressedStream;
-            return false;
-          }
-        }
-      }
-    } catch (IOException ex) {
-      this.reportedBytesReadFromCompressedStream = this.bytesReadFromCompressedStream;
+    }
+    if (n < 0) {
+      inPos = 0;
+      inLimit = 0;
       return false;
     }
+    inPos = 0;
+    inLimit = n;
+    return true;
+  }
+
+  /** Reads a whole byte, or returns -1 at the end of the input. */
+  private int readByte() throws IOException {
+    if (inPos == inLimit && !fill()) {
+      return -1;
+    }
+    return inBuf[inPos++] & 0xff;
+  }
+
+  private int bsR(final int n) throws IOException {
+    long bsBuffShadow = this.bsBuff;
+    int bsLiveShadow = this.bsLive;
+    while (bsLiveShadow < n) {
+      if (inPos == inLimit && !fill()) {
+        throw new IOException("unexpected end of stream");
+      }
+      bsBuffShadow = (bsBuffShadow << 8) | (inBuf[inPos++] & 0xff);
+      bsLiveShadow += 8;
+    }
+    bsLiveShadow -= n;
+    this.bsBuff = bsBuffShadow;
+    this.bsLive = bsLiveShadow;
+    return (int) ((bsBuffShadow >> bsLiveShadow) & ((1L << n) - 1));
+  }
+
+  private boolean bsGetBit() throws IOException {
+    return bsR(1) != 0;
+  }
+
+  private int bsGetUByte() throws IOException {
+    return bsR(8);
+  }
+
+  private int bsGetInt() throws IOException {
+    return (bsR(16) << 16) | bsR(16);
+  }
+
+  // Streams and blocks
+
+  /**
+   * Reads the header of the next stream.
+   * @return false if the input ends instead
+   */
+  private boolean startStream() throws IOException {
+    // A stream ends on a byte boundary. Drop the padding bits after the end of the last one.
+    this.bsBuff = 0;
+    this.bsLive = 0;
+    int b = readByte();
+    if (b < 0) {
+      return false;
+    }
+    if (b == 'B') {
+      if (readByte() != 'Z') {
+        throw new IOException("Stream is not BZip2 formatted: expected 'Z' after 'B'");
+      }
+      b = readByte();
+    }
+    if (b != 'h') {
+      throw new IOException("Stream is not BZip2 formatted: expected 'h'");
+    }
+    int blockSize = readByte();
+    if ((blockSize < '1') || (blockSize > '9')) {
+      throw new IOException("Stream is not BZip2 formatted: illegal blocksize");
+    }
+    this.blockSize100k = blockSize - '0';
+    this.computedCombinedCRC = 0;
+    return true;
+  }
+
+  /**
+   * Reads the next block of the current stream and prepares to return its data, or reads the end of
+   * the stream and checks it.
+   */
+  private void nextBlock() throws IOException {
+    this.inBlock = false;
+    final int magic0 = bsGetUByte();
+    final int magic1 = bsGetUByte();
+    final int magic2 = bsGetUByte();
+    final int magic3 = bsGetUByte();
+    final int magic4 = bsGetUByte();
+    final int magic5 = bsGetUByte();
+
+    if (
+      magic0 == 0x17 && magic1 == 0x72 && magic2 == 0x45 && magic3 == 0x38 && magic4 == 0x50
+        && magic5 == 0x90
+    ) {
+      // End of the stream
+      final int storedCombinedCRC = bsGetInt();
+      if (storedCombinedCRC != this.computedCombinedCRC) {
+        throw new IOException("crc error");
+      }
+    } else if (
+      magic0 != 0x31 || magic1 != 0x41 || magic2 != 0x59 || magic3 != 0x26 || magic4 != 0x53
+        || magic5 != 0x59
+    ) {
+      throw new IOException("bad block header");
+    } else {
+      this.storedBlockCRC = bsGetInt();
+      this.blockRandomised = bsR(1) == 1;
+      getAndMoveToFrontDecode();
+      setupBlock();
+      this.inBlock = true;
+    }
+  }
+
+  private void endBlock() throws IOException {
+    final int computedBlockCRC = ~this.crc;
+    if (this.storedBlockCRC != computedBlockCRC) {
+      this.inBlock = false;
+      throw new IOException("crc error");
+    }
+    this.computedCombinedCRC = (this.computedCombinedCRC << 1) | (this.computedCombinedCRC >>> 31);
+    this.computedCombinedCRC ^= computedBlockCRC;
   }
 
   private void makeMaps() {
-    final boolean[] inUse = this.data.inUse;
-    final byte[] seqToUnseq = this.data.seqToUnseq;
+    final boolean[] inUse = this.inUse;
+    final byte[] seqToUnseq = this.seqToUnseq;
 
     int nInUseShadow = 0;
 
@@ -265,275 +413,6 @@ class CBZip2InputStream extends InputStream {
     }
 
     this.nInUse = nInUseShadow;
-  }
-
-  private void changeStateToProcessABlock() throws IOException {
-    if (skipResult) {
-      initBlock();
-      setupBlock();
-    } else {
-      this.currentState = STATE.EOF;
-    }
-  }
-
-  @Override
-  public int read() throws IOException {
-    if (this.in != null) {
-      int result = this.read(array, 0, 1);
-      int value = 0XFF & array[0];
-      return (result > 0 ? value : result);
-    } else {
-      throw new IOException("stream closed");
-    }
-  }
-
-  /**
-   * In CONTINOUS reading mode, this read method starts from the start of the compressed stream and
-   * end at the end of file by emitting un-compressed data. In this mode stream positioning is not
-   * announced and should be ignored.
-   * <p>
-   * In BYBLOCK reading mode, this read method informs about the end of a BZip2 block by returning
-   * EOB. At this event, the compressed stream position is also announced. This announcement tells
-   * that how much of the compressed stream has been de-compressed and read out of this class. In
-   * between EOB events, the stream position is not updated.
-   * @return int The return value greater than 0 are the bytes read. A value of -1 means end of
-   *         stream while -2 represents end of block
-   * @throws IOException if the stream content is malformed or an I/O error occurs.
-   */
-  @Override
-  public int read(final byte[] dest, final int offs, final int len) throws IOException {
-    if (offs < 0) {
-      throw new IndexOutOfBoundsException("offs(" + offs + ") < 0.");
-    }
-    if (len < 0) {
-      throw new IndexOutOfBoundsException("len(" + len + ") < 0.");
-    }
-    if (offs + len > dest.length) {
-      throw new IndexOutOfBoundsException(
-        "offs(" + offs + ") + len(" + len + ") > dest.length(" + dest.length + ").");
-    }
-    if (this.in == null) {
-      throw new IOException("stream closed");
-    }
-
-    if (!initialized) {
-      this.init();
-      this.initialized = true;
-    }
-
-    final int hi = offs + len;
-    int destOffs = offs;
-    int b = 0;
-
-    while (((destOffs < hi) && ((b = read0())) >= 0)) {
-      dest[destOffs++] = (byte) b;
-    }
-
-    int result = destOffs - offs;
-    if (result == 0) {
-      // report 'end of block' or 'end of stream'
-      result = b;
-
-      skipResult = this.skipToNextMarker(BLOCK_DELIMITER, DELIMITER_BIT_LENGTH);
-
-      changeStateToProcessABlock();
-    }
-    return result;
-  }
-
-  private int read0() throws IOException {
-    final int retChar = this.currentChar;
-
-    switch (this.currentState) {
-      case EOF:
-        return END_OF_STREAM; // return -1
-
-      case NO_PROCESS_STATE:
-        return END_OF_BLOCK; // return -2
-
-      case START_BLOCK_STATE:
-        throw new IllegalStateException();
-
-      case RAND_PART_A_STATE:
-        throw new IllegalStateException();
-
-      case RAND_PART_B_STATE:
-        setupRandPartB();
-        break;
-
-      case RAND_PART_C_STATE:
-        setupRandPartC();
-        break;
-
-      case NO_RAND_PART_A_STATE:
-        throw new IllegalStateException();
-
-      case NO_RAND_PART_B_STATE:
-        setupNoRandPartB();
-        break;
-
-      case NO_RAND_PART_C_STATE:
-        setupNoRandPartC();
-        break;
-
-      default:
-        throw new IllegalStateException();
-    }
-
-    return retChar;
-  }
-
-  private void init() throws IOException {
-    int magic2 = this.readAByte(in);
-    if (magic2 != 'h') {
-      throw new IOException("Stream is not BZip2 formatted: expected 'h'"
-        + " as first byte but got '" + (char) magic2 + "'");
-    }
-
-    int blockSize = this.readAByte(in);
-    if ((blockSize < '1') || (blockSize > '9')) {
-      throw new IOException(
-        "Stream is not BZip2 formatted: illegal " + "blocksize " + (char) blockSize);
-    }
-
-    this.blockSize100k = blockSize - (int) '0';
-
-    initBlock();
-    setupBlock();
-  }
-
-  private void initBlock() throws IOException {
-    char magic0 = bsGetUByte();
-    char magic1 = bsGetUByte();
-    char magic2 = bsGetUByte();
-    char magic3 = bsGetUByte();
-    char magic4 = bsGetUByte();
-    char magic5 = bsGetUByte();
-
-    if (
-      magic0 == 0x17 && magic1 == 0x72 && magic2 == 0x45 && magic3 == 0x38 && magic4 == 0x50
-        && magic5 == 0x90
-    ) {
-      complete(); // end of file
-    } else if (magic0 != 0x31 || // '1'
-      magic1 != 0x41 || // ')'
-      magic2 != 0x59 || // 'Y'
-      magic3 != 0x26 || // '&'
-      magic4 != 0x53 || // 'S'
-      magic5 != 0x59 /* 'Y' */
-    ) {
-      this.currentState = STATE.EOF;
-      throw new IOException("bad block header");
-    } else {
-      this.storedBlockCRC = bsGetInt();
-      this.blockRandomised = bsR(1) == 1;
-
-      // Allocate data here instead in constructor, so we do not allocate
-      // it if the input file is empty.
-      if (this.data == null) {
-        this.data = new Data(this.blockSize100k);
-      }
-
-      // currBlockNo++;
-      getAndMoveToFrontDecode();
-
-      this.crc32.initialiseCRC();
-      this.currentState = STATE.START_BLOCK_STATE;
-    }
-  }
-
-  private void endBlock() throws IOException {
-    int computedBlockCRC = this.crc32.getFinalCRC();
-
-    // A bad CRC is considered a fatal error.
-    if (this.storedBlockCRC != computedBlockCRC) {
-      // make next blocks readable without error
-      // (repair feature, not yet documented, not tested)
-      this.computedCombinedCRC = (this.storedCombinedCRC << 1) | (this.storedCombinedCRC >>> 31);
-      this.computedCombinedCRC ^= this.storedBlockCRC;
-
-      throw new IOException("crc error");
-    }
-
-    this.computedCombinedCRC = (this.computedCombinedCRC << 1) | (this.computedCombinedCRC >>> 31);
-    this.computedCombinedCRC ^= computedBlockCRC;
-  }
-
-  private void complete() throws IOException {
-    this.storedCombinedCRC = bsGetInt();
-    this.currentState = STATE.EOF;
-    this.data = null;
-
-    if (this.storedCombinedCRC != this.computedCombinedCRC) {
-      throw new IOException("crc error");
-    }
-  }
-
-  @Override
-  public void close() throws IOException {
-    InputStream inShadow = this.in;
-    if (inShadow != null) {
-      try {
-        if (inShadow != System.in) {
-          inShadow.close();
-        }
-      } finally {
-        this.data = null;
-        this.in = null;
-      }
-    }
-  }
-
-  private long bsR(final long n) throws IOException {
-    long bsLiveShadow = this.bsLive;
-    long bsBuffShadow = this.bsBuff;
-
-    if (bsLiveShadow < n) {
-      final InputStream inShadow = this.in;
-      do {
-        int thech = readAByte(inShadow);
-
-        if (thech < 0) {
-          throw new IOException("unexpected end of stream");
-        }
-
-        bsBuffShadow = (bsBuffShadow << 8) | thech;
-        bsLiveShadow += 8;
-      } while (bsLiveShadow < n);
-
-      this.bsBuff = bsBuffShadow;
-    }
-
-    this.bsLive = bsLiveShadow - n;
-    return (bsBuffShadow >> (bsLiveShadow - n)) & ((1L << n) - 1);
-  }
-
-  private boolean bsGetBit() throws IOException {
-    long bsLiveShadow = this.bsLive;
-    long bsBuffShadow = this.bsBuff;
-
-    if (bsLiveShadow < 1) {
-      int thech = this.readAByte(in);
-
-      if (thech < 0) {
-        throw new IOException("unexpected end of stream");
-      }
-
-      bsBuffShadow = (bsBuffShadow << 8) | thech;
-      bsLiveShadow += 8;
-      this.bsBuff = bsBuffShadow;
-    }
-
-    this.bsLive = bsLiveShadow - 1;
-    return ((bsBuffShadow >> (bsLiveShadow - 1)) & 1) != 0;
-  }
-
-  private char bsGetUByte() throws IOException {
-    return (char) bsR(8);
-  }
-
-  private int bsGetInt() throws IOException {
-    return (int) ((((((bsR(8) << 8) | bsR(8)) << 8) | bsR(8)) << 8) | bsR(8));
   }
 
   /**
@@ -576,12 +455,14 @@ class CBZip2InputStream extends InputStream {
     }
   }
 
-  private void recvDecodingTables() throws IOException {
-    final Data dataShadow = this.data;
-    final boolean[] inUse = dataShadow.inUse;
-    final byte[] pos = dataShadow.recvDecodingTablesPos;
-    final byte[] selector = dataShadow.selector;
-    final byte[] selectorMtf = dataShadow.selectorMtf;
+  /**
+   * Reads the symbol map, the selectors and the coding tables of a block, with format validation,
+   * and builds the decoding tables.
+   * @return the size of the block's alphabet
+   */
+  private int recvDecodingTables() throws IOException {
+    final boolean[] inUse = this.inUse;
+    final byte[] pos = this.pos;
 
     int inUse16 = 0;
 
@@ -608,26 +489,49 @@ class CBZip2InputStream extends InputStream {
     }
 
     makeMaps();
+    if (this.nInUse == 0) {
+      throw new IOException("bzip2 block uses no symbols");
+    }
     final int alphaSize = this.nInUse + 2;
 
     /* Now the selectors */
-    final int nGroups = (int) bsR(3);
-    final int nSelectors = (int) bsR(15);
+    final int nGroups = bsR(3);
+    if (nGroups < 2 || nGroups > N_GROUPS) {
+      throw new IOException("invalid number of bzip2 coding tables: " + nGroups);
+    }
+    final int nSelectorsInBlock = bsR(15);
+    if (nSelectorsInBlock < 1) {
+      throw new IOException("bzip2 block has no selectors");
+    }
+    // A block of the largest size needs no more than MAX_SELECTORS selectors. Some encoders round
+    // the number up; the extra ones are read and not used, as libbz2 does.
+    final int nSelectorsShadow = Math.min(nSelectorsInBlock, MAX_SELECTORS);
+    if (this.selector.length < nSelectorsShadow) {
+      this.selector = new byte[nSelectorsShadow];
+      this.selectorMtf = new byte[nSelectorsShadow];
+    }
+    final byte[] selector = this.selector;
+    final byte[] selectorMtf = this.selectorMtf;
 
-    for (int i = 0; i < nSelectors; i++) {
+    for (int i = 0; i < nSelectorsInBlock; i++) {
       int j = 0;
       while (bsGetBit()) {
-        j++;
+        if (++j >= nGroups) {
+          throw new IOException("invalid bzip2 selector");
+        }
       }
-      selectorMtf[i] = (byte) j;
+      if (i < nSelectorsShadow) {
+        selectorMtf[i] = (byte) j;
+      }
     }
+    this.nSelectors = nSelectorsShadow;
 
     /* Undo the MTF values for the selectors. */
     for (int v = nGroups; --v >= 0;) {
       pos[v] = (byte) v;
     }
 
-    for (int i = 0; i < nSelectors; i++) {
+    for (int i = 0; i < nSelectorsShadow; i++) {
       int v = selectorMtf[i] & 0xff;
       final byte tmp = pos[v];
       while (v > 0) {
@@ -639,14 +543,20 @@ class CBZip2InputStream extends InputStream {
       selector[i] = tmp;
     }
 
-    final char[][] len = dataShadow.tempCharArray2D;
+    final char[][] len = this.len;
 
     /* Now the coding tables */
     for (int t = 0; t < nGroups; t++) {
-      int curr = (int) bsR(5);
+      int curr = bsR(5);
       final char[] lenT = len[t];
       for (int i = 0; i < alphaSize; i++) {
-        while (bsGetBit()) {
+        while (true) {
+          if (curr < 1 || curr > MAX_CODE_LENGTH) {
+            throw new IOException("invalid bzip2 code length");
+          }
+          if (!bsGetBit()) {
+            break;
+          }
           curr += bsGetBit() ? -1 : 1;
         }
         lenT[i] = (char) curr;
@@ -655,18 +565,18 @@ class CBZip2InputStream extends InputStream {
 
     // finally create the Huffman tables
     createHuffmanDecodingTables(alphaSize, nGroups);
+    return alphaSize;
   }
 
   /**
    * Called by recvDecodingTables() exclusively.
    */
   private void createHuffmanDecodingTables(final int alphaSize, final int nGroups) {
-    final Data dataShadow = this.data;
-    final char[][] len = dataShadow.tempCharArray2D;
-    final int[] minLens = dataShadow.minLens;
-    final int[][] limit = dataShadow.limit;
-    final int[][] base = dataShadow.base;
-    final int[][] perm = dataShadow.perm;
+    final char[][] len = this.len;
+    final int[] minLens = this.minLens;
+    final int[][] limit = this.limit;
+    final int[][] base = this.base;
+    final int[][] perm = this.perm;
 
     for (int t = 0; t < nGroups; t++) {
       int minLen = 32;
@@ -683,426 +593,340 @@ class CBZip2InputStream extends InputStream {
       }
       hbCreateDecodeTables(limit[t], base[t], perm[t], len[t], minLen, maxLen, alphaSize);
       minLens[t] = minLen;
+      createLookupTable(lookup[t], lenT, minLen, maxLen, alphaSize);
     }
   }
 
+  /**
+   * Fills the lookup table for the canonical code of the given code lengths. Codes are assigned in
+   * order of length, and within a length in order of symbol, as the encoder assigns them.
+   */
+  private static void createLookupTable(final int[] table, final char[] length, final int minLen,
+    final int maxLen, final int alphaSize) {
+    Arrays.fill(table, 0);
+    int code = 0;
+    for (int n = minLen; n <= maxLen; n++) {
+      for (int sym = 0; sym < alphaSize; sym++) {
+        if (length[sym] == n) {
+          if (n <= LOOKUP_BITS) {
+            final int shift = LOOKUP_BITS - n;
+            final int start = code << shift;
+            final int end = (code + 1) << shift;
+            if (end <= table.length) {
+              Arrays.fill(table, start, end, (sym << 8) | n);
+            }
+          }
+          code++;
+        }
+      }
+      code <<= 1;
+    }
+  }
+
+  /**
+   * Makes sure the block array can hold at least {@code needed} entries, keeping what it holds.
+   * Grows it to the next power of two, but not past what the block size allows.
+   */
+  private int[] growBlock(final int needed, final int filled) throws IOException {
+    final int limitLast = this.blockSize100k * BASE_BLOCK_SIZE;
+    if (needed > limitLast) {
+      throw new IOException("block overrun");
+    }
+    int capacity = Math.max(INITIAL_BLOCK_CAPACITY, Integer.highestOneBit(needed - 1) << 1);
+    int[] newTt = new int[Math.max(needed, Math.min(capacity, limitLast))];
+    System.arraycopy(this.tt, 0, newTt, 0, filled);
+    this.tt = newTt;
+    return newTt;
+  }
+
+  /**
+   * Decodes the Huffman coded, move-to-front coded symbols of a block into the bytes of the
+   * transformed block, with format validation.
+   */
   @SuppressWarnings("checkstyle:MethodLength")
   private void getAndMoveToFrontDecode() throws IOException {
-    this.origPtr = (int) bsR(24);
-    recvDecodingTables();
+    this.origPtr = bsR(24);
+    final int alphaSize = recvDecodingTables();
 
-    final InputStream inShadow = this.in;
-    final Data dataShadow = this.data;
-    final byte[] ll8 = dataShadow.ll8;
-    final int[] unzftab = dataShadow.unzftab;
-    final byte[] selector = dataShadow.selector;
-    final byte[] seqToUnseq = dataShadow.seqToUnseq;
-    final char[] yy = dataShadow.getAndMoveToFrontDecodeYy;
-    final int[] minLens = dataShadow.minLens;
-    final int[][] limit = dataShadow.limit;
-    final int[][] base = dataShadow.base;
-    final int[][] perm = dataShadow.perm;
-    final int limitLast = this.blockSize100k * 100000;
+    final byte[] inBuf = this.inBuf;
+    final int[] unzftab = this.unzftab;
+    final byte[] selector = this.selector;
+    final byte[] seqToUnseq = this.seqToUnseq;
+    final byte[] yy = this.yy;
+    final int[] minLens = this.minLens;
+    final int[][] limit = this.limit;
+    final int[][] base = this.base;
+    final int[][] perm = this.perm;
+    final int nSelectorsShadow = this.nSelectors;
+    final int limitLast = this.blockSize100k * BASE_BLOCK_SIZE;
+    int[] tt = this.tt;
 
-    /*
-     * Setting up the unzftab entries here is not strictly necessary, but it does save having to do
-     * it later in a separate pass, and so saves a block's worth of cache misses.
-     */
+    // The move-to-front list holds the bytes the block uses, in the order of the symbol map
     for (int i = 256; --i >= 0;) {
-      yy[i] = (char) i;
+      yy[i] = seqToUnseq[i];
       unzftab[i] = 0;
     }
 
-    int groupNo = 0;
-    int groupPos = G_SIZE - 1;
     final int eob = this.nInUse + 1;
-    int nextSym = getAndMoveToFrontDecode0(0);
-    int bsBuffShadow = (int) this.bsBuff;
-    int bsLiveShadow = (int) this.bsLive;
+    int groupNo = -1;
+    int groupPos = 0;
     int lastShadow = -1;
-    int zt = selector[groupNo] & 0xff;
-    int[] baseZt = base[zt];
-    int[] limitZt = limit[zt];
-    int[] permZt = perm[zt];
-    int minLensZt = minLens[zt];
+    int bsBuffShadow = (int) this.bsBuff;
+    int bsLiveShadow = this.bsLive;
+    int inPosShadow = this.inPos;
+    int inLimitShadow = this.inLimit;
+    int[] baseZt = null;
+    int[] limitZt = null;
+    int[] permZt = null;
+    int[] lookupZt = null;
+    int minLensZt = 0;
+    final int[][] lookup = this.lookup;
+    int runWeight = 1;
+    int runLength = -1;
 
-    while (nextSym != eob) {
-      if ((nextSym == RUN_A) || (nextSym == RUN_B)) {
-        int s = -1;
+    while (true) {
+      // Decode the next symbol, from the coding table of its group of 50
+      if (groupPos == 0) {
+        if (++groupNo >= nSelectorsShadow) {
+          throw new IOException("bzip2 block has more symbols than its selectors cover");
+        }
+        groupPos = G_SIZE;
+        final int zt = selector[groupNo] & 0xff;
+        baseZt = base[zt];
+        limitZt = limit[zt];
+        permZt = perm[zt];
+        lookupZt = lookup[zt];
+        minLensZt = minLens[zt];
+      }
+      groupPos--;
 
-        for (int n = 1; true; n <<= 1) {
-          if (nextSym == RUN_A) {
-            s += n;
-          } else if (nextSym == RUN_B) {
-            s += n << 1;
-          } else {
-            break;
-          }
-
-          if (groupPos == 0) {
-            groupPos = G_SIZE - 1;
-            zt = selector[++groupNo] & 0xff;
-            baseZt = base[zt];
-            limitZt = limit[zt];
-            permZt = perm[zt];
-            minLensZt = minLens[zt];
-          } else {
-            groupPos--;
-          }
-
-          int zn = minLensZt;
-
-          while (bsLiveShadow < zn) {
-            final int thech = readAByte(inShadow);
-            if (thech >= 0) {
-              bsBuffShadow = (bsBuffShadow << 8) | thech;
-              bsLiveShadow += 8;
-            } else {
+      // A code of up to LOOKUP_BITS bits is decoded with one lookup, when that many bits are
+      // available from the input already buffered. Otherwise, and for longer codes, the code is
+      // decoded bit by bit, reading more input as needed.
+      while (bsLiveShadow < LOOKUP_BITS && inPosShadow < inLimitShadow) {
+        bsBuffShadow = (bsBuffShadow << 8) | (inBuf[inPosShadow++] & 0xff);
+        bsLiveShadow += 8;
+      }
+      int nextSym;
+      final int entry = bsLiveShadow >= LOOKUP_BITS
+        ? lookupZt[(bsBuffShadow >> (bsLiveShadow - LOOKUP_BITS)) & ((1 << LOOKUP_BITS) - 1)]
+        : 0;
+      if (entry != 0) {
+        bsLiveShadow -= entry & 0xff;
+        nextSym = entry >>> 8;
+      } else {
+        int zn = minLensZt;
+        while (bsLiveShadow < zn) {
+          if (inPosShadow == inLimitShadow) {
+            if (!fill()) {
               throw new IOException("unexpected end of stream");
             }
+            inPosShadow = this.inPos;
+            inLimitShadow = this.inLimit;
           }
-          long zvec = (bsBuffShadow >> (bsLiveShadow - zn)) & ((1L << zn) - 1);
-          bsLiveShadow -= zn;
-
-          while (zvec > limitZt[zn]) {
-            zn++;
-            while (bsLiveShadow < 1) {
-              final int thech = readAByte(inShadow);
-              if (thech >= 0) {
-                bsBuffShadow = (bsBuffShadow << 8) | thech;
-                bsLiveShadow += 8;
-              } else {
-                throw new IOException("unexpected end of stream");
-              }
-            }
-            bsLiveShadow--;
-            zvec = (zvec << 1) | ((bsBuffShadow >> bsLiveShadow) & 1);
-          }
-          nextSym = permZt[(int) (zvec - baseZt[zn])];
-        }
-
-        final byte ch = seqToUnseq[yy[0]];
-        unzftab[ch & 0xff] += s + 1;
-
-        while (s-- >= 0) {
-          ll8[++lastShadow] = ch;
-        }
-
-        if (lastShadow >= limitLast) {
-          throw new IOException("block overrun");
-        }
-      } else {
-        if (++lastShadow >= limitLast) {
-          throw new IOException("block overrun");
-        }
-
-        final char tmp = yy[nextSym - 1];
-        unzftab[seqToUnseq[tmp] & 0xff]++;
-        ll8[lastShadow] = seqToUnseq[tmp];
-
-        /*
-         * This loop is hammered during decompression, hence avoid native method call overhead of
-         * System.arraycopy for very small ranges to copy.
-         */
-        if (nextSym <= 16) {
-          for (int j = nextSym - 1; j > 0;) {
-            yy[j] = yy[--j];
-          }
-        } else {
-          // noinspection SuspiciousSystemArraycopy
-          System.arraycopy(yy, 0, yy, 1, nextSym - 1);
-        }
-
-        yy[0] = tmp;
-
-        if (groupPos == 0) {
-          groupPos = G_SIZE - 1;
-          zt = selector[++groupNo] & 0xff;
-          baseZt = base[zt];
-          limitZt = limit[zt];
-          permZt = perm[zt];
-          minLensZt = minLens[zt];
-        } else {
-          groupPos--;
-        }
-
-        int zn = minLensZt;
-
-        while (bsLiveShadow < zn) {
-          final int thech = readAByte(inShadow);
-          if (thech >= 0) {
-            bsBuffShadow = (bsBuffShadow << 8) | thech;
-            bsLiveShadow += 8;
-          } else {
-            throw new IOException("unexpected end of stream");
-          }
+          bsBuffShadow = (bsBuffShadow << 8) | (inBuf[inPosShadow++] & 0xff);
+          bsLiveShadow += 8;
         }
         int zvec = (bsBuffShadow >> (bsLiveShadow - zn)) & ((1 << zn) - 1);
         bsLiveShadow -= zn;
 
         while (zvec > limitZt[zn]) {
-          zn++;
-          while (bsLiveShadow < 1) {
-            final int thech = readAByte(inShadow);
-            if (thech >= 0) {
-              bsBuffShadow = (bsBuffShadow << 8) | thech;
-              bsLiveShadow += 8;
-            } else {
-              throw new IOException("unexpected end of stream");
+          if (++zn > MAX_CODE_LENGTH) {
+            throw new IOException("invalid bzip2 Huffman code");
+          }
+          if (bsLiveShadow < 1) {
+            if (inPosShadow == inLimitShadow) {
+              if (!fill()) {
+                throw new IOException("unexpected end of stream");
+              }
+              inPosShadow = this.inPos;
+              inLimitShadow = this.inLimit;
             }
+            bsBuffShadow = (bsBuffShadow << 8) | (inBuf[inPosShadow++] & 0xff);
+            bsLiveShadow += 8;
           }
           bsLiveShadow--;
-          zvec = ((zvec << 1) | ((bsBuffShadow >> bsLiveShadow) & 1));
+          zvec = (zvec << 1) | ((bsBuffShadow >> bsLiveShadow) & 1);
         }
-        nextSym = permZt[zvec - baseZt[zn]];
+        final int index = zvec - baseZt[zn];
+        if (index < 0 || index >= alphaSize) {
+          throw new IOException("invalid bzip2 Huffman code");
+        }
+        nextSym = permZt[index];
       }
+
+      if (nextSym <= RUN_B) {
+        // RUN_A or RUN_B: one digit of the length of a run of the byte at the front, in bijective
+        // base 2
+        if (runWeight >= MAX_RUN_SYMBOL_WEIGHT) {
+          throw new IOException("bzip2 run is longer than a block");
+        }
+        runLength += (nextSym + 1) * runWeight;
+        runWeight <<= 1;
+        continue;
+      }
+
+      if (runLength >= 0) {
+        // A run ends. Store runLength + 1 copies of the byte at the front.
+        final int ch = yy[0] & 0xff;
+        final int count = runLength + 1;
+        unzftab[ch] += count;
+        if (lastShadow + count >= limitLast) {
+          throw new IOException("block overrun");
+        }
+        if (lastShadow + count >= tt.length) {
+          tt = growBlock(lastShadow + count + 1, lastShadow + 1);
+        }
+        Arrays.fill(tt, lastShadow + 1, lastShadow + count + 1, ch);
+        lastShadow += count;
+        runLength = -1;
+        runWeight = 1;
+      }
+
+      if (nextSym == eob) {
+        break;
+      }
+
+      // A move-to-front index from 1 to nInUse - 1
+      if (++lastShadow >= limitLast) {
+        throw new IOException("block overrun");
+      }
+      if (lastShadow >= tt.length) {
+        tt = growBlock(lastShadow + 1, lastShadow);
+      }
+      final int mtf = nextSym - 1;
+      final byte tmp = yy[mtf];
+      final int ch = tmp & 0xff;
+      unzftab[ch]++;
+      tt[lastShadow] = ch;
+
+      /*
+       * This loop is hammered during decompression, hence avoid native method call overhead of
+       * System.arraycopy for very small ranges to copy.
+       */
+      if (mtf <= 16) {
+        for (int j = mtf; j > 0;) {
+          yy[j] = yy[--j];
+        }
+      } else {
+        System.arraycopy(yy, 0, yy, 1, mtf);
+      }
+      yy[0] = tmp;
     }
 
     this.last = lastShadow;
     this.bsLive = bsLiveShadow;
     this.bsBuff = bsBuffShadow;
+    this.inPos = inPosShadow;
   }
 
-  private int getAndMoveToFrontDecode0(final int groupNo) throws IOException {
-    final InputStream inShadow = this.in;
-    final Data dataShadow = this.data;
-    final int zt = dataShadow.selector[groupNo] & 0xff;
-    final int[] limitZt = dataShadow.limit[zt];
-    int zn = dataShadow.minLens[zt];
-    int zvec = (int) bsR(zn);
-    int bsLiveShadow = (int) this.bsLive;
-    int bsBuffShadow = (int) this.bsBuff;
-
-    while (zvec > limitZt[zn]) {
-      zn++;
-      while (bsLiveShadow < 1) {
-        final int thech = readAByte(inShadow);
-
-        if (thech >= 0) {
-          bsBuffShadow = (bsBuffShadow << 8) | thech;
-          bsLiveShadow += 8;
-        } else {
-          throw new IOException("unexpected end of stream");
-        }
-      }
-      bsLiveShadow--;
-      zvec = (zvec << 1) | ((bsBuffShadow >> bsLiveShadow) & 1);
-    }
-
-    this.bsLive = bsLiveShadow;
-    this.bsBuff = bsBuffShadow;
-
-    return dataShadow.perm[zt][zvec - dataShadow.base[zt][zn]];
-  }
-
+  /**
+   * Computes the inverse transform of the block, after format validation of the start position, and
+   * prepares to return the block's data.
+   */
   private void setupBlock() throws IOException {
-    if (this.data == null) {
-      return;
+    if ((this.origPtr < 0) || (this.origPtr > this.last)) {
+      throw new IOException("stream corrupted");
     }
 
-    final int[] cftab = this.data.cftab;
-    final int[] tt = this.data.initTT(this.last + 1);
-    final byte[] ll8 = this.data.ll8;
+    final int[] cftab = this.cftab;
+    final int[] tt = this.tt;
     cftab[0] = 0;
-    System.arraycopy(this.data.unzftab, 0, cftab, 1, 256);
+    System.arraycopy(this.unzftab, 0, cftab, 1, 256);
 
-    for (int i = 1, c = cftab[0]; i <= 256; i++) {
+    for (int i = 1, c = 0; i <= 256; i++) {
       c += cftab[i];
       cftab[i] = c;
     }
 
     for (int i = 0, lastShadow = this.last; i <= lastShadow; i++) {
-      tt[cftab[ll8[i] & 0xff]++] = i;
+      final int c = tt[i] & 0xff;
+      tt[cftab[c]++] |= i << 8;
     }
 
-    if ((this.origPtr < 0) || (this.origPtr >= tt.length)) {
-      throw new IOException("stream corrupted");
-    }
-
-    this.suTPos = tt[this.origPtr];
-    this.suCount = 0;
-    this.suI2 = 0;
-    this.suCh2 = 256; /* not a char and not EOF */
-
-    if (this.blockRandomised) {
-      this.suRNToGo = 0;
-      this.suRTPos = 0;
-      setupRandPartA();
-    } else {
-      setupNoRandPartA();
-    }
+    this.tPos = tt[this.origPtr] >>> 8;
+    this.remaining = this.last + 1;
+    this.prevChar = 256; // not a byte
+    this.runCount = 0;
+    this.repeat = 0;
+    this.rNToGo = 0;
+    this.rTPos = 0;
+    this.crc = 0xffffffff;
   }
 
-  @SuppressWarnings("checkstyle:InnerAssignment")
-  private void setupRandPartA() throws IOException {
-    if (this.suI2 <= this.last) {
-      this.suChPrev = this.suCh2;
-      int suCh2Shadow = this.data.ll8[this.suTPos] & 0xff;
-      this.suTPos = this.data.tt[this.suTPos];
-      if (this.suRNToGo == 0) {
-        this.suRNToGo = R_NUMS[this.suRTPos] - 1;
-        if (++this.suRTPos == 512) {
-          this.suRTPos = 0;
+  /**
+   * Returns bytes of the current block into dest, from destPos up to end, undoing the first stage
+   * of the encoding, in which runs of 4 to 255 equal bytes became the byte four times and a count.
+   * @return the position in dest after the last byte returned
+   */
+  private int readBlock(final byte[] dest, int destPos, final int end) {
+    final int[] tt = this.tt;
+    final int[] crcTable = CRC_TABLE;
+    int tPosShadow = this.tPos;
+    int remainingShadow = this.remaining;
+    int prev = this.prevChar;
+    int count = this.runCount;
+    int repeatShadow = this.repeat;
+    int crcShadow = this.crc;
+    final boolean randomised = this.blockRandomised;
+
+    while (destPos < end) {
+      if (repeatShadow > 0) {
+        final int n = Math.min(repeatShadow, end - destPos);
+        final byte b = (byte) prev;
+        for (int i = 0; i < n; i++) {
+          dest[destPos + i] = b;
+          crcShadow = (crcShadow << 8) ^ crcTable[((crcShadow >>> 24) ^ prev) & 0xff];
         }
+        destPos += n;
+        repeatShadow -= n;
+        continue;
+      }
+      if (remainingShadow == 0) {
+        break;
+      }
+      final int entry = tt[tPosShadow];
+      int ch = entry & 0xff;
+      tPosShadow = entry >>> 8;
+      remainingShadow--;
+      if (randomised) {
+        ch = derandomise(ch);
+      }
+      if (count == 4) {
+        // A count of further copies of the byte that appeared four times
+        repeatShadow = ch;
+        count = 0;
+        continue;
+      }
+      if (ch == prev) {
+        count++;
       } else {
-        this.suRNToGo--;
+        prev = ch;
+        count = 1;
       }
-      this.suCh2 = suCh2Shadow ^= (this.suRNToGo == 1) ? 1 : 0;
-      this.suI2++;
-      this.currentChar = suCh2Shadow;
-      this.currentState = STATE.RAND_PART_B_STATE;
-      this.crc32.updateCRC(suCh2Shadow);
-    } else {
-      endBlock();
-      initBlock();
-      setupBlock();
+      dest[destPos++] = (byte) ch;
+      crcShadow = (crcShadow << 8) ^ crcTable[((crcShadow >>> 24) ^ ch) & 0xff];
     }
+
+    this.tPos = tPosShadow;
+    this.remaining = remainingShadow;
+    this.prevChar = prev;
+    this.runCount = count;
+    this.repeat = repeatShadow;
+    this.crc = crcShadow;
+    return destPos;
   }
 
-  private void setupNoRandPartA() throws IOException {
-    if (this.suI2 <= this.last) {
-      this.suChPrev = this.suCh2;
-      int suCh2Shadow = this.data.ll8[this.suTPos] & 0xff;
-      this.suCh2 = suCh2Shadow;
-      this.suTPos = this.data.tt[this.suTPos];
-      this.suI2++;
-      this.currentChar = suCh2Shadow;
-      this.currentState = STATE.NO_RAND_PART_B_STATE;
-      this.crc32.updateCRC(suCh2Shadow);
-    } else {
-      this.currentState = STATE.NO_RAND_PART_A_STATE;
-      endBlock();
-      initBlock();
-      setupBlock();
-    }
-  }
-
-  private void setupRandPartB() throws IOException {
-    if (this.suCh2 != this.suChPrev) {
-      this.currentState = STATE.RAND_PART_A_STATE;
-      this.suCount = 1;
-      setupRandPartA();
-    } else if (++this.suCount >= 4) {
-      this.suZ = (char) (this.data.ll8[this.suTPos] & 0xff);
-      this.suTPos = this.data.tt[this.suTPos];
-      if (this.suRNToGo == 0) {
-        this.suRNToGo = R_NUMS[this.suRTPos] - 1;
-        if (++this.suRTPos == 512) {
-          this.suRTPos = 0;
-        }
-      } else {
-        this.suRNToGo--;
+  /** Undoes the randomisation of a byte of a randomised block, which old encoders could write. */
+  private int derandomise(int ch) {
+    if (this.rNToGo == 0) {
+      this.rNToGo = R_NUMS[this.rTPos];
+      if (++this.rTPos == 512) {
+        this.rTPos = 0;
       }
-      this.suJ2 = 0;
-      this.currentState = STATE.RAND_PART_C_STATE;
-      if (this.suRNToGo == 1) {
-        this.suZ ^= 1;
-      }
-      setupRandPartC();
-    } else {
-      this.currentState = STATE.RAND_PART_A_STATE;
-      setupRandPartA();
     }
-  }
-
-  private void setupRandPartC() throws IOException {
-    if (this.suJ2 < this.suZ) {
-      this.currentChar = this.suCh2;
-      this.crc32.updateCRC(this.suCh2);
-      this.suJ2++;
-    } else {
-      this.currentState = STATE.RAND_PART_A_STATE;
-      this.suI2++;
-      this.suCount = 0;
-      setupRandPartA();
-    }
-  }
-
-  private void setupNoRandPartB() throws IOException {
-    if (this.suCh2 != this.suChPrev) {
-      this.suCount = 1;
-      setupNoRandPartA();
-    } else if (++this.suCount >= 4) {
-      this.suZ = (char) (this.data.ll8[this.suTPos] & 0xff);
-      this.suTPos = this.data.tt[this.suTPos];
-      this.suJ2 = 0;
-      setupNoRandPartC();
-    } else {
-      setupNoRandPartA();
-    }
-  }
-
-  private void setupNoRandPartC() throws IOException {
-    if (this.suJ2 < this.suZ) {
-      int suCh2Shadow = this.suCh2;
-      this.currentChar = suCh2Shadow;
-      this.crc32.updateCRC(suCh2Shadow);
-      this.suJ2++;
-      this.currentState = STATE.NO_RAND_PART_C_STATE;
-    } else {
-      this.suI2++;
-      this.suCount = 0;
-      setupNoRandPartA();
-    }
-  }
-
-  private static final class Data {
-    // (with blockSize 900k)
-    final boolean[] inUse = new boolean[256]; // 256 byte
-
-    final byte[] seqToUnseq = new byte[256]; // 256 byte
-    final byte[] selector = new byte[MAX_SELECTORS]; // 18002 byte
-    final byte[] selectorMtf = new byte[MAX_SELECTORS]; // 18002 byte
-
-    /**
-     * Freq table collected to save a pass over the data during decompression.
-     */
-    final int[] unzftab = new int[256]; // 1024 byte
-
-    final int[][] limit = new int[N_GROUPS][MAX_ALPHA_SIZE]; // 6192 byte
-    final int[][] base = new int[N_GROUPS][MAX_ALPHA_SIZE]; // 6192 byte
-    final int[][] perm = new int[N_GROUPS][MAX_ALPHA_SIZE]; // 6192 byte
-    final int[] minLens = new int[N_GROUPS]; // 24 byte
-
-    final int[] cftab = new int[257]; // 1028 byte
-    final char[] getAndMoveToFrontDecodeYy = new char[256]; // 512 byte
-    final char[][] tempCharArray2D = new char[N_GROUPS][MAX_ALPHA_SIZE]; // 3096
-    // byte
-    final byte[] recvDecodingTablesPos = new byte[N_GROUPS]; // 6 byte
-    // ---------------
-    // 60798 byte
-
-    int[] tt; // 3600000 byte
-    byte[] ll8; // 900000 byte
-
-    // ---------------
-    // 4560782 byte
-    // ===============
-
-    Data(int blockSize100k) {
-      this.ll8 = new byte[blockSize100k * BZip2Constants.BASE_BLOCK_SIZE];
-    }
-
-    /**
-     * Initializes the {@link #tt} array.
-     * <p>
-     * This method is called when the required length of the array is known. I don't initialize it
-     * at construction time to avoid unnecessary memory allocation when compressing small files.
-     */
-    int[] initTT(int length) {
-      int[] ttShadow = this.tt;
-
-      // tt.length should always be >= length, but theoretically
-      // it can happen, if the compressor mixed small and large
-      // blocks. Normally only the last block will be smaller
-      // than others.
-      if ((ttShadow == null) || (ttShadow.length < length)) {
-        ttShadow = new int[length];
-        this.tt = ttShadow;
-      }
-
-      return ttShadow;
-    }
+    this.rNToGo--;
+    return ch ^ ((this.rNToGo == 1) ? 1 : 0);
   }
 
   private static final int[] R_NUMS =

@@ -13,67 +13,68 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.bzip2;
 
-import java.io.BufferedInputStream;
+import static java.util.Objects.requireNonNull;
+
 import java.io.IOException;
 import java.io.InputStream;
 import org.apache.hadoop.hbase.io.compress.pure.lib.hadoop.HadoopInputStream;
 import org.apache.yetus.audience.InterfaceAudience;
 
+/**
+ * Reads bzip2 streams from an input, with or without the leading "BZ". Streams that follow one
+ * another in the input are read one after another. See {@link CBZip2InputStream}.
+ */
 // forked from Apache Hadoop
 @InterfaceAudience.Private
 class BZip2HadoopInputStream extends HadoopInputStream {
-  private final BufferedInputStream bufferedIn;
-  private CBZip2InputStream input;
+  private final InputStream in;
+  private final CBZip2InputStream decoder;
+  private final byte[] oneByte = new byte[1];
 
-  public BZip2HadoopInputStream(InputStream in) {
-    bufferedIn = new BufferedInputStream(in);
+  BZip2HadoopInputStream(InputStream in) {
+    this(in, new CBZip2InputStream());
+  }
+
+  /**
+   * Reads from the given input with the given decoder, which this stream uses until it is closed.
+   */
+  BZip2HadoopInputStream(InputStream in, CBZip2InputStream decoder) {
+    this.in = requireNonNull(in, "in is null");
+    this.decoder = requireNonNull(decoder, "decoder is null");
+    decoder.start(in);
   }
 
   @Override
   public int read(byte[] buffer, int offset, int length) throws IOException {
-    if (length == 0) {
-      return 0;
-    }
-
-    if (input == null) {
-      // If the stream starts with `BZ`, skip it
-      bufferedIn.mark(2);
-      if (bufferedIn.read() != 'B' || bufferedIn.read() != 'Z') {
-        bufferedIn.reset();
-      }
-      input = new CBZip2InputStream(bufferedIn);
-    }
-
-    int result = input.read(buffer, offset, length);
-
-    // if the result is the end of block marker, no data was read
-    if (result == CBZip2InputStream.END_OF_BLOCK) {
-      // read one byte into the new block and update the position.
-      result = input.read(buffer, offset, 1);
-    }
-
-    return result;
+    return decoder.read(buffer, offset, length);
   }
 
   @Override
   public int read() throws IOException {
-    byte[] buffer = new byte[1];
-    int result = read(buffer, 0, 1);
+    int result = read(oneByte, 0, 1);
     if (result < 0) {
       return result;
     }
-    return buffer[0] & 0xff;
+    return oneByte[0] & 0xff;
   }
 
   @Override
+  public int available() {
+    return decoder.available();
+  }
+
+  /**
+   * Drops the stream being read and any input buffered from it. The next read expects the start of
+   * a stream.
+   */
+  @Override
   public void resetState() {
-    // drop the current compression stream, and new one will be created during the next read
-    input = null;
+    decoder.start(in);
   }
 
   @Override
   public void close() throws IOException {
-    input = null;
-    bufferedIn.close();
+    decoder.release();
+    in.close();
   }
 }
