@@ -72,7 +72,10 @@ public final class Compression {
   // LZ4
 
   public static final String LZ4_CODEC_CLASS_KEY = "hbase.io.compress.lz4.codec";
-  public static final String LZ4_CODEC_CLASS_DEFAULT = "org.apache.hadoop.io.compress.Lz4Codec";
+  // HBase's Java LZ4 codec, in hbase-compression-java, which hbase-server depends on.
+  // It reads and writes the same format as Hadoop's Lz4Codec, the default before.
+  public static final String LZ4_CODEC_CLASS_DEFAULT =
+    "org.apache.hadoop.hbase.io.compress.pure.Lz4Codec";
 
   // ZSTD
 

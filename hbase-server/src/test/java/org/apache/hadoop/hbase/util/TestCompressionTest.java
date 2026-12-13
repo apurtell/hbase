@@ -73,8 +73,9 @@ public class TestCompressionTest {
   public void testTestCompression() {
     assertTrue(CompressionTest.testCompression("NONE"));
     assertTrue(CompressionTest.testCompression("GZ"));
-    // The default SNAPPY codec is HBase's Java codec, which hbase-server depends on
+    // The default SNAPPY and LZ4 codecs are HBase's Java codecs, which hbase-server depends on
     assertTrue(CompressionTest.testCompression("SNAPPY"));
+    assertTrue(CompressionTest.testCompression("LZ4"));
 
     if (NativeCodeLoader.isNativeCodeLoaded()) {
       // LZO is GPL so not included in hadoop install. You need to do an extra install to pick
@@ -82,7 +83,6 @@ public class TestCompressionTest {
       // https://stackoverflow.com/questions/23441142/class-com-hadoop-compression-lzo-lzocodec-not-found-for-spark-on-cdh-5
       // Its unlikely at test time that the extras are installed so this test is useless.
       // nativeCodecTest("LZO", "lzo2", "com.hadoop.compression.lzo.LzoCodec");
-      nativeCodecTest("LZ4", null, "org.apache.hadoop.io.compress.Lz4Codec");
       nativeCodecTest("BZIP2", "bzip2", "org.apache.hadoop.io.compress.BZip2Codec");
       nativeCodecTest("ZSTD", "zstd", "org.apache.hadoop.io.compress.ZStandardCodec");
     } else {
@@ -91,10 +91,6 @@ public class TestCompressionTest {
       // This check is useless as it fails with
       // ...DoNotRetryIOException: Compression algorithm 'lzo' previously failed test.
       // assertFalse("LZO", CompressionTest.testCompression("LZO"));
-      // LZ4 requires that the native lib be present before 3.3.1. After 3.3.1, hadoop uses
-      // lz4-java which will do java version of lz4 as last resort -- so the below fails before
-      // 3.3.1 but passes at 3.3.1+... so commenting it out. See HADOOP-17292.
-      // assertFalse("LZ4", CompressionTest.testCompression("LZ4"));
       assertFalse(CompressionTest.testCompression("BZIP2"));
       assertFalse(CompressionTest.testCompression("ZSTD"));
     }

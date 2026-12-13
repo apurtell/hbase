@@ -51,6 +51,11 @@ public class TestDefaultCompressionCodecs extends HFileTestBase {
     defaultCodecTest(Compression.Algorithm.SNAPPY);
   }
 
+  @Test
+  public void testLz4() throws Exception {
+    defaultCodecTest(Compression.Algorithm.LZ4);
+  }
+
   private void defaultCodecTest(Compression.Algorithm algo) throws Exception {
     // The configured codec, without a reload, is the Java codec
     Compressor compressor = algo.getCompressor();
