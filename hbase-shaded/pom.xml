@@ -133,6 +133,10 @@
                     <exclude>org.javassist:*</exclude>
                     <exclude>io.opentelemetry:*</exclude>
                     <exclude>io.opentelemetry.semconv:*</exclude>
+                    <!-- snappy-java binds its native code by its original class names, so a
+                         relocated copy cannot load it. Leave it out, and unrelocated, so that it
+                         remains an ordinary dependency for Hadoop and ZooKeeper. -->
+                    <exclude>org.xerial.snappy:snappy-java</exclude>
                   </excludes>
                 </artifactSet>
                 <relocations>
@@ -268,10 +272,6 @@
                   <relocation>
                     <pattern>org.tukaani</pattern>
                     <shadedPattern>${shaded.prefix}.org.tukaani</shadedPattern>
-                  </relocation>
-                  <relocation>
-                    <pattern>org.xerial</pattern>
-                    <shadedPattern>${shaded.prefix}.org.xerial</shadedPattern>
                   </relocation>
                   <relocation>
                     <pattern>org.znerd</pattern>
