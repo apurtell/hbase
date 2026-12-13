@@ -1,0 +1,220 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.apache.hadoop.hbase.io.compress.pure;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.github.luben.zstd.Zstd;
+import com.github.luben.zstd.ZstdCompressCtx;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.SplittableRandom;
+import org.apache.hadoop.hbase.io.compress.pure.ZstdLevelTestInputs.InputClass;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
+import org.apache.hadoop.hbase.testclassification.MediumTests;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Checks the Zstandard compressor for every level against zstd-jni: the output of each level must
+ * decode with zstd-jni and with the Java decompressor, and its size is compared with the size
+ * zstd-jni produces at the same level, over deterministic inputs that cover the empty input, tiny
+ * inputs, exactly one block, several blocks, incompressible and repetitive data, and long-range
+ * repeats, plus the inputs of the compression benchmark.
+ */
+@Tag(MediumTests.TAG)
+public class TestZstdLevelCompressor {
+
+  private static final Logger LOG = LoggerFactory.getLogger(TestZstdLevelCompressor.class);
+
+  private static final int[] LEVELS =
+    { -7, -3, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 };
+
+  /**
+   * The largest size increase over zstd-jni accepted, as a fraction, plus a few bytes of slack for
+   * small outputs. The two differ where this compressor's match finders or block splitting differ
+   * from the reference.
+   */
+  private static final double MAX_SIZE_RATIO = 1.02;
+  private static final int SIZE_SLACK = 16;
+
+  private static Map<String, byte[]> inputs;
+
+  @BeforeAll
+  public static void setUp() {
+    inputs = new LinkedHashMap<>();
+    inputs.put("empty", new byte[0]);
+    inputs.put("one-byte", new byte[] { 'x' });
+    inputs.put("tiny", "abcabcab".getBytes(StandardCharsets.US_ASCII));
+    inputs.put("small-text", text(700, 1));
+    for (InputClass c : InputClass.values()) {
+      inputs.put(c.name(), ZstdLevelTestInputs.get(c).getData());
+    }
+    byte[] block = ZstdLevelTestInputs.get(InputClass.BLOCK_KV).getData();
+    inputs.put("one-block", tile(block, 128 * 1024, 0));
+    inputs.put("multi-block", tile(block, 400 * 1024 + 123, 7));
+    byte[] random = new byte[300 * 1024];
+    fill(new SplittableRandom(11), random);
+    inputs.put("incompressible-multi-block", random);
+    byte[] chunk = new byte[96 * 1024];
+    fill(new SplittableRandom(12), chunk);
+    inputs.put("long-range-repeats", tile(chunk, 512 * 1024, 0));
+  }
+
+  private static byte[] text(int n, long seed) {
+    String[] words = { "region", "server", "table", "column", "family", "qualifier", "row",
+      "timestamp", "value", "cell", "store", "the", "of", "and", "a", "to", "in" };
+    SplittableRandom rnd = new SplittableRandom(seed);
+    StringBuilder sb = new StringBuilder();
+    while (sb.length() < n) {
+      sb.append(words[rnd.nextInt(words.length)]).append(' ');
+    }
+    return sb.substring(0, n).getBytes(StandardCharsets.US_ASCII);
+  }
+
+  /** Repeats b up to size bytes; every copy after the first has some bytes changed. */
+  private static byte[] tile(byte[] b, int size, int perturb) {
+    byte[] out = new byte[size];
+    SplittableRandom rnd = new SplittableRandom(13);
+    for (int p = 0; p < size; p += b.length) {
+      System.arraycopy(b, 0, out, p, Math.min(b.length, size - p));
+      if (p > 0) {
+        for (int i = 0; i < perturb * 64; i++) {
+          int q = p + rnd.nextInt(Math.min(b.length, size - p));
+          out[q] = (byte) rnd.nextInt(256);
+        }
+      }
+    }
+    return out;
+  }
+
+  private static void fill(SplittableRandom rnd, byte[] b) {
+    for (int i = 0; i < b.length; i++) {
+      b[i] = (byte) rnd.nextInt(256);
+    }
+  }
+
+  private static byte[] compress(int level, byte[] input) {
+    ZstdLevelCompressor compressor = new ZstdLevelCompressor(level);
+    byte[] out = new byte[compressor.maxCompressedLength(input.length)];
+    int n = compressor.compress(input, 0, input.length, out, 0, out.length);
+    return Arrays.copyOf(out, n);
+  }
+
+  private static byte[] jniCompress(int level, byte[] input) {
+    try (ZstdCompressCtx ctx = new ZstdCompressCtx()) {
+      ctx.setLevel(level);
+      ctx.setChecksum(true);
+      ctx.setContentSize(true);
+      return ctx.compress(input);
+    }
+  }
+
+  private static void assertDecodes(String what, byte[] input, byte[] compressed) {
+    byte[] viaJni = Zstd.decompress(compressed, input.length);
+    assertArrayEquals(input, viaJni, what + ": zstd-jni decoding differs");
+    byte[] viaJava = new byte[input.length];
+    int n = new ZstdDecompressor().decompress(compressed, 0, compressed.length, viaJava, 0,
+      viaJava.length);
+    assertEquals(input.length, n, what + ": Java decoded length");
+    assertArrayEquals(input, viaJava, what + ": Java decoding differs");
+  }
+
+  @Test
+  public void testRoundTripAndSizeAllLevels() {
+    StringBuilder table = new StringBuilder();
+    table.append(String.format("%n%-28s %9s", "input", "size"));
+    for (int level : LEVELS) {
+      table.append(String.format(" %15s", "L" + level + " java/jni"));
+    }
+    List<String> larger = new ArrayList<>();
+    int identical = 0;
+    int total = 0;
+    for (Map.Entry<String, byte[]> e : inputs.entrySet()) {
+      byte[] input = e.getValue();
+      table.append(String.format("%n%-28s %9d", e.getKey(), input.length));
+      for (int level : LEVELS) {
+        String what = e.getKey() + " at level " + level;
+        byte[] compressed = compress(level, input);
+        assertDecodes(what, input, compressed);
+        byte[] reference = jniCompress(level, input);
+        total++;
+        if (Arrays.equals(compressed, reference)) {
+          identical++;
+        }
+        table.append(String.format(" %15s", compressed.length + "/" + reference.length));
+        if (compressed.length > reference.length * MAX_SIZE_RATIO + SIZE_SLACK) {
+          larger.add(what + ": " + compressed.length + " > " + reference.length);
+        }
+      }
+    }
+    LOG.info("Compressed sizes, this compressor / zstd-jni, frames with checksum:{}", table);
+    LOG.info("{} of {} outputs are byte-identical with zstd-jni", identical, total);
+    assertTrue(larger.isEmpty(), "Larger than zstd-jni by more than 2%: " + larger);
+  }
+
+  @Test
+  public void testByteBufferApi() {
+    byte[] input = inputs.get("multi-block");
+    for (int level : new int[] { -1, 1, 9, 19 }) {
+      byte[] expected = compress(level, input);
+      ZstdLevelCompressor compressor = new ZstdLevelCompressor(level);
+      int max = compressor.maxCompressedLength(input.length);
+      // heap to heap
+      ByteBuffer heapIn = ByteBuffer.wrap(input);
+      ByteBuffer heapOut = ByteBuffer.allocate(max);
+      compressor.compress(heapIn, heapOut);
+      heapOut.flip();
+      byte[] got = new byte[heapOut.remaining()];
+      heapOut.get(got);
+      assertArrayEquals(expected, got, "heap buffers at level " + level);
+      // direct to direct
+      ByteBuffer directIn = ByteBuffer.allocateDirect(input.length);
+      directIn.put(input).flip();
+      ByteBuffer directOut = ByteBuffer.allocateDirect(max);
+      compressor.compress(directIn, directOut);
+      directOut.flip();
+      got = new byte[directOut.remaining()];
+      directOut.get(got);
+      assertArrayEquals(expected, got, "direct buffers at level " + level);
+    }
+  }
+
+  @Test
+  public void testLevelClamping() {
+    byte[] input = inputs.get("BLOCK_KV");
+    // level 0 is the default level, levels above the maximum use the maximum
+    assertArrayEquals(compress(3, input), compress(0, input));
+    assertArrayEquals(compress(22, input), compress(100, input));
+    // negative levels saturate at the largest acceleration
+    byte[] fastest = compress(-(1 << 17), input);
+    assertArrayEquals(fastest, compress(Integer.MIN_VALUE, input));
+    assertDecodes("fastest level", input, fastest);
+  }
+}
