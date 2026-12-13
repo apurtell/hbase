@@ -19,9 +19,9 @@ package org.apache.hadoop.hbase.io.compress.pure;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -68,8 +68,8 @@ public class TestBZip2HadoopCompatibility extends HadoopCodecCompatibilityTestBa
 
   @BeforeAll
   public static void setUp() {
-    // Hadoop native code is not loaded in unit tests, but make sure the pure Java path is used
-    assertFalse(Bzip2Factory.isNativeBzip2Loaded(conf()),
+    // These tests are for the pure Java path. TestBZip2NativeCompatibility covers the native one.
+    assumeFalse(Bzip2Factory.isNativeBzip2Loaded(conf()),
       "These tests compare with Hadoop's pure Java bzip2 implementation");
   }
 
