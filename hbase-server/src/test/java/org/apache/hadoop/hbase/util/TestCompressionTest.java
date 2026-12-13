@@ -78,9 +78,9 @@ public class TestCompressionTest {
     assertTrue(CompressionTest.testCompression("SNAPPY"));
     assertTrue(CompressionTest.testCompression("LZ4"));
     assertTrue(CompressionTest.testCompression("LZO"));
+    assertTrue(CompressionTest.testCompression("BZIP2"));
 
     if (NativeCodeLoader.isNativeCodeLoaded()) {
-      nativeCodecTest("BZIP2", "bzip2", "org.apache.hadoop.io.compress.BZip2Codec");
       nativeCodecTest("ZSTD", "zstd", "org.apache.hadoop.io.compress.ZStandardCodec");
     } else {
       // Hadoop nativelib is not available
@@ -88,7 +88,6 @@ public class TestCompressionTest {
       // This check is useless as it fails with
       // ...DoNotRetryIOException: Compression algorithm 'lzo' previously failed test.
       // assertFalse("LZO", CompressionTest.testCompression("LZO"));
-      assertFalse(CompressionTest.testCompression("BZIP2"));
       assertFalse(CompressionTest.testCompression("ZSTD"));
     }
   }

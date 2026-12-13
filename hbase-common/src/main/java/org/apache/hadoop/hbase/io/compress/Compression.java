@@ -89,7 +89,10 @@ public final class Compression {
   // BZIP2
 
   public static final String BZIP2_CODEC_CLASS_KEY = "hbase.io.compress.bzip2.codec";
-  public static final String BZIP2_CODEC_CLASS_DEFAULT = "org.apache.hadoop.io.compress.BZip2Codec";
+  // HBase's Java bzip2 codec, in hbase-compression-java, which hbase-server depends on.
+  // It reads and writes the same standard bzip2 format as Hadoop's BZip2Codec, the default before.
+  public static final String BZIP2_CODEC_CLASS_DEFAULT =
+    "org.apache.hadoop.hbase.io.compress.pure.BZip2Codec";
 
   // LZMA
 
