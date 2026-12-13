@@ -151,6 +151,20 @@
                   </excludes>
                 </artifactSet>
                 <relocations>
+                  <!--
+                    The Java codec module is a multi-release jar: its tier 17 classes are under
+                    META-INF/versions/17 and its tier 21 classes under META-INF/versions/21. The
+                    shaded jars are not multi-release, so move the tier 17 classes to the root,
+                    where Java 17 and later find them. They do not replace any class there: each
+                    is named after its tier. The tier 21 classes are filtered out below, because
+                    the shaded jars hold only classes compiled for Java 17 at their root; on Java
+                    21 the codecs use tier 17.
+                  -->
+                  <relocation>
+                    <pattern>^META-INF/versions/17/org/apache/hadoop/hbase/io/compress/pure/</pattern>
+                    <shadedPattern>org/apache/hadoop/hbase/io/compress/pure/</shadedPattern>
+                    <rawString>true</rawString>
+                  </relocation>
                   <!-- top level com not including sun-->
                   <relocation>
                     <pattern>com.sun.istack</pattern>
@@ -470,6 +484,13 @@
                   <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                 </transformers>
                 <filters>
+                  <!-- see the relocation of the Java codec module's tier 17 classes -->
+                  <filter>
+                    <artifact>org.apache.hbase:hbase-compression-java</artifact>
+                    <excludes>
+                      <exclude>META-INF/versions/21/**</exclude>
+                    </excludes>
+                  </filter>
                   <!-- remove utility classes which are not required from dnsjava -->
                   <filter>
                     <artifact>dnsjava:dnsjava</artifact>

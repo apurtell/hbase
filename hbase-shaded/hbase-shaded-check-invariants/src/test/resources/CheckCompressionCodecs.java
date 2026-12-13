@@ -55,15 +55,23 @@ public class CheckCompressionCodecs {
       "org/apache/hadoop/hbase/io/compress/pure/lib/snappy/SnappyRawCompressor.class",
       "org/apache/hadoop/hbase/io/compress/pure/lib/lz4/Lz4RawCompressor.class",
       "org/apache/hadoop/hbase/io/compress/pure/lib/lzo/LzoRawCompressor.class",
-      "org/apache/hadoop/hbase/io/compress/pure/lib/bzip2/CBZip2OutputStream.class");
+      "org/apache/hadoop/hbase/io/compress/pure/lib/bzip2/CBZip2OutputStream.class",
+      // the tier 8 and tier 17 implementations of the codec kernels, both at the root
+      "org/apache/hadoop/hbase/io/compress/pure/lib/MemoryAccess8.class",
+      "org/apache/hadoop/hbase/io/compress/pure/lib/MemoryAccess17.class",
+      "org/apache/hadoop/hbase/io/compress/pure/lib/lz4/Lz4RawArrayDecompressor8.class",
+      "org/apache/hadoop/hbase/io/compress/pure/lib/lz4/Lz4RawArrayDecompressor17.class");
 
   /**
    * Entries the shaded artifact must not contain: the library-backed codec modules, the libraries
    * they wrap, under any relocation prefix, and those libraries' native code. Their native code
-   * binds to fixed JNI names, so they cannot be relocated and are not bundled.
+   * binds to fixed JNI names, so they cannot be relocated and are not bundled. Nor may it contain
+   * the Java codec module's multi-release entries: the shaded artifact is not a multi-release jar,
+   * so they would be ignored, and the tier 17 classes are moved to the root instead.
    */
   private static final Pattern FORBIDDEN_ENTRIES =
     Pattern.compile("^org/apache/hadoop/hbase/io/compress/(xerial|lz4|zstd|brotli)/"
+      + "|^META-INF/versions/\\d+/org/apache/hadoop/hbase/io/compress/pure/"
       + "|(^|/)org/xerial/snappy/" + "|(^|/)net/jpountz/" + "|(^|/)com/github/luben/zstd/"
       + "|(^|/)com/aayushatharva/brotli4j/"
       + "|(^|/)[^/]*(snappyjava|lz4-java|zstd-jni|brotli)[^/]*\\.(so|dylib|dll|jnilib)$");
@@ -85,6 +93,7 @@ public class CheckCompressionCodecs {
   private static void run(String shadedJar) throws Exception {
     checkContents(shadedJar);
     checkSource(Compression.class, shadedJar);
+    checkTier(shadedJar);
     check(Compression.Algorithm.SNAPPY, Compression.SNAPPY_CODEC_CLASS_DEFAULT,
       JAVA_CODEC_PACKAGE + ".SnappyCodec", shadedJar);
     check(Compression.Algorithm.LZ4, Compression.LZ4_CODEC_CLASS_DEFAULT,
@@ -117,6 +126,42 @@ public class CheckCompressionCodecs {
         + " libraries, " + forbidden.size() + " entries, for example "
         + forbidden.subList(0, Math.min(10, forbidden.size())));
     }
+  }
+
+  /**
+   * The Java codecs use their tier 17 kernels on Java 17 and later, the tier 17 classes having been
+   * moved to the root of the shaded jar, which is not a multi-release jar.
+   */
+  private static void checkTier(String shadedJar) throws Exception {
+    Class<?> tier = Class.forName(JAVA_CODEC_PACKAGE + ".lib.Tier");
+    checkSource(tier, shadedJar);
+    // resolve every concern that varies by tier
+    for (Compression.Algorithm algo : new Compression.Algorithm[] { Compression.Algorithm.SNAPPY,
+      Compression.Algorithm.LZ4, Compression.Algorithm.LZO }) {
+      Compressor compressor = algo.getCompressor();
+      Decompressor decompressor = algo.getDecompressor();
+      try {
+        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+        try (OutputStream os = algo.createCompressionStream(compressed, compressor, 0)) {
+          os.write(new byte[4096]);
+        }
+        roundTrip(algo, decompressor, compressed.toByteArray(), new byte[4096], "tier");
+      } finally {
+        algo.returnCompressor(compressor);
+        algo.returnDecompressor(decompressor);
+      }
+    }
+    Object selected = tier.getMethod("selected").invoke(null);
+    Object loaded = tier.getMethod("loaded").invoke(null);
+    if (!Integer.valueOf(17).equals(selected)) {
+      throw new AssertionError("The Java codecs use tier " + selected + ", expected 17: " + loaded);
+    }
+    for (Object t : ((java.util.Map<?, ?>) loaded).values()) {
+      if (!Integer.valueOf(17).equals(t)) {
+        throw new AssertionError("The Java codecs use tiers " + loaded + ", expected 17");
+      }
+    }
+    System.out.println("Java codecs in " + new File(shadedJar).getName() + " use tiers " + loaded);
   }
 
   private static void checkSource(Class<?> clazz, String shadedJar) {
