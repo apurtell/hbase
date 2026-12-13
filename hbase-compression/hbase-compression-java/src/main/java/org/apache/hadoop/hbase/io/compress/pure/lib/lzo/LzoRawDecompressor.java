@@ -17,8 +17,8 @@ import static java.lang.Integer.toBinaryString;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoConstants.SIZE_OF_INT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoConstants.SIZE_OF_LONG;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoConstants.SIZE_OF_SHORT;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.UnsafeUtil.UNSAFE;
 
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.yetus.audience.InterfaceAudience;
 
@@ -52,7 +52,7 @@ public final class LzoRawDecompressor {
         if (input >= inputLimit) {
           throw new MalformedInputException(input - inputAddress);
         }
-        int command = UNSAFE.getByte(inputBase, input++) & 0xFF;
+        int command = ByteAccess.getByte(inputBase, input++) & 0xFF;
         // Commands are described using a bit pattern notation:
         // 0: bit is not set
         // 1: bit is set
@@ -86,7 +86,8 @@ public final class LzoRawDecompressor {
 
               int nextByte = 0;
               while (
-                input < inputLimit && (nextByte = UNSAFE.getByte(inputBase, input++) & 0xFF) == 0
+                input < inputLimit
+                  && (nextByte = ByteAccess.getByte(inputBase, input++) & 0xFF) == 0
               ) {
                 literalLength += 0b1111_1111;
               }
@@ -109,7 +110,7 @@ public final class LzoRawDecompressor {
               throw new MalformedInputException(input - inputAddress);
             }
             matchOffset = (command & 0b1100) >>> 2;
-            matchOffset |= (UNSAFE.getByte(inputBase, input++) & 0xFF) << 2;
+            matchOffset |= (ByteAccess.getByte(inputBase, input++) & 0xFF) << 2;
 
             // literal length :: 2 bits :: valid range [0..3]
             // [0..1] from command [0..1]
@@ -129,7 +130,7 @@ public final class LzoRawDecompressor {
               throw new MalformedInputException(input - inputAddress);
             }
             matchOffset = (command & 0b1100) >>> 2;
-            matchOffset |= (UNSAFE.getByte(inputBase, input++) & 0xFF) << 2;
+            matchOffset |= (ByteAccess.getByte(inputBase, input++) & 0xFF) << 2;
             matchOffset |= 0b1000_0000_0000;
 
             // literal length :: 2 bits :: valid range [0..3]
@@ -152,7 +153,7 @@ public final class LzoRawDecompressor {
 
             int nextByte = 0;
             while (
-              input < inputLimit && (nextByte = UNSAFE.getByte(inputBase, input++) & 0xFF) == 0
+              input < inputLimit && (nextByte = ByteAccess.getByte(inputBase, input++) & 0xFF) == 0
             ) {
               matchLength += 0b1111_1111;
             }
@@ -164,7 +165,7 @@ public final class LzoRawDecompressor {
           if (input + SIZE_OF_SHORT > inputLimit) {
             throw new MalformedInputException(input - inputAddress);
           }
-          int trailer = UNSAFE.getShort(inputBase, input) & 0xFFFF;
+          int trailer = ByteAccess.getShort(inputBase, input) & 0xFFFF;
           input += SIZE_OF_SHORT;
 
           // copy offset :: 16 bits :: valid range [16383..49151]
@@ -194,7 +195,7 @@ public final class LzoRawDecompressor {
 
             int nextByte = 0;
             while (
-              input < inputLimit && (nextByte = UNSAFE.getByte(inputBase, input++) & 0xFF) == 0
+              input < inputLimit && (nextByte = ByteAccess.getByte(inputBase, input++) & 0xFF) == 0
             ) {
               matchLength += 0b1111_1111;
             }
@@ -206,7 +207,7 @@ public final class LzoRawDecompressor {
           if (input + SIZE_OF_SHORT > inputLimit) {
             throw new MalformedInputException(input - inputAddress);
           }
-          int trailer = UNSAFE.getShort(inputBase, input) & 0xFFFF;
+          int trailer = ByteAccess.getShort(inputBase, input) & 0xFFFF;
           input += SIZE_OF_SHORT;
 
           // copy offset :: 14 bits :: valid range [0..16383]
@@ -232,7 +233,7 @@ public final class LzoRawDecompressor {
             throw new MalformedInputException(input - inputAddress);
           }
           matchOffset = (command & 0b0001_1100) >>> 2;
-          matchOffset |= (UNSAFE.getByte(inputBase, input++) & 0xFF) << 3;
+          matchOffset |= (ByteAccess.getByte(inputBase, input++) & 0xFF) << 3;
 
           // literal length :: 2 bits :: valid range [0..3]
           // [0..1] from command [0..1]
@@ -261,7 +262,8 @@ public final class LzoRawDecompressor {
           if (output > fastOutputLimit) {
             // slow match copy
             while (output < matchOutputLimit) {
-              UNSAFE.putByte(outputBase, output++, UNSAFE.getByte(outputBase, matchAddress++));
+              ByteAccess.putByte(outputBase, output++,
+                ByteAccess.getByte(outputBase, matchAddress++));
             }
           } else {
             // copy repeated sequence
@@ -270,18 +272,21 @@ public final class LzoRawDecompressor {
               int increment32 = DEC_32_TABLE[matchOffset];
               int decrement64 = DEC_64_TABLE[matchOffset];
 
-              UNSAFE.putByte(outputBase, output, UNSAFE.getByte(outputBase, matchAddress));
-              UNSAFE.putByte(outputBase, output + 1, UNSAFE.getByte(outputBase, matchAddress + 1));
-              UNSAFE.putByte(outputBase, output + 2, UNSAFE.getByte(outputBase, matchAddress + 2));
-              UNSAFE.putByte(outputBase, output + 3, UNSAFE.getByte(outputBase, matchAddress + 3));
+              ByteAccess.putByte(outputBase, output, ByteAccess.getByte(outputBase, matchAddress));
+              ByteAccess.putByte(outputBase, output + 1,
+                ByteAccess.getByte(outputBase, matchAddress + 1));
+              ByteAccess.putByte(outputBase, output + 2,
+                ByteAccess.getByte(outputBase, matchAddress + 2));
+              ByteAccess.putByte(outputBase, output + 3,
+                ByteAccess.getByte(outputBase, matchAddress + 3));
               output += SIZE_OF_INT;
               matchAddress += increment32;
 
-              UNSAFE.putInt(outputBase, output, UNSAFE.getInt(outputBase, matchAddress));
+              ByteAccess.putInt(outputBase, output, ByteAccess.getInt(outputBase, matchAddress));
               output += SIZE_OF_INT;
               matchAddress -= decrement64;
             } else {
-              UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+              ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
               matchAddress += SIZE_OF_LONG;
               output += SIZE_OF_LONG;
             }
@@ -292,17 +297,20 @@ public final class LzoRawDecompressor {
               }
 
               while (output < fastOutputLimit) {
-                UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+                ByteAccess.putLong(outputBase, output,
+                  ByteAccess.getLong(outputBase, matchAddress));
                 matchAddress += SIZE_OF_LONG;
                 output += SIZE_OF_LONG;
               }
 
               while (output < matchOutputLimit) {
-                UNSAFE.putByte(outputBase, output++, UNSAFE.getByte(outputBase, matchAddress++));
+                ByteAccess.putByte(outputBase, output++,
+                  ByteAccess.getByte(outputBase, matchAddress++));
               }
             } else {
               while (output < matchOutputLimit) {
-                UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+                ByteAccess.putLong(outputBase, output,
+                  ByteAccess.getLong(outputBase, matchAddress));
                 matchAddress += SIZE_OF_LONG;
                 output += SIZE_OF_LONG;
               }
@@ -324,14 +332,14 @@ public final class LzoRawDecompressor {
           }
 
           // slow, precise copy
-          UNSAFE.copyMemory(inputBase, input, outputBase, output, literalLength);
+          ByteAccess.copyMemory(inputBase, input, outputBase, output, literalLength);
           input += literalLength;
           output += literalLength;
         } else {
           // fast copy. We may over-copy but there's enough room in input and output to not overrun
           // them
           do {
-            UNSAFE.putLong(outputBase, output, UNSAFE.getLong(inputBase, input));
+            ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
             input += SIZE_OF_LONG;
             output += SIZE_OF_LONG;
           } while (output < literalOutputLimit);

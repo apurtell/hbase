@@ -15,11 +15,9 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.lzo;
 
 import static java.lang.String.format;
 import static java.util.Objects.requireNonNull;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.UnsafeUtil.getAddress;
-import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
 
-import java.nio.Buffer;
 import java.nio.ByteBuffer;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.yetus.audience.InterfaceAudience;
@@ -32,73 +30,37 @@ public class LzoDecompressor implements Decompressor {
     verifyRange(input, inputOffset, inputLength);
     verifyRange(output, outputOffset, maxOutputLength);
 
-    long inputAddress = ARRAY_BYTE_BASE_OFFSET + inputOffset;
+    long inputAddress = inputOffset;
     long inputLimit = inputAddress + inputLength;
-    long outputAddress = ARRAY_BYTE_BASE_OFFSET + outputOffset;
+    long outputAddress = outputOffset;
     long outputLimit = outputAddress + maxOutputLength;
 
-    return LzoRawDecompressor.decompress(input, inputAddress, inputLimit, output, outputAddress,
-      outputLimit);
+    try {
+      return LzoRawDecompressor.decompress(input, inputAddress, inputLimit, output, outputAddress,
+        outputLimit);
+    } catch (IndexOutOfBoundsException e) {
+      throw new MalformedInputException(inputAddress, e);
+    }
   }
 
   @Override
   public void decompress(ByteBuffer inputBuffer, ByteBuffer outputBuffer)
     throws MalformedInputException {
-    // Java 9+ added an overload of various methods in ByteBuffer. When compiling with Java 11+ and
-    // targeting Java 8 bytecode
-    // the resulting signatures are invalid for JDK 8, so accesses below result in
-    // NoSuchMethodError. Accessing the
-    // methods through the interface class works around the problem
-    // Sidenote: we can't target "javac --release 8" because Unsafe is not available in the
-    // signature data for that profile
-    Buffer input = inputBuffer;
-    Buffer output = outputBuffer;
+    Object inputBase = ByteAccess.base(inputBuffer);
+    long inputAddress = ByteAccess.baseOffset(inputBuffer) + inputBuffer.position();
+    long inputLimit = ByteAccess.baseOffset(inputBuffer) + inputBuffer.limit();
+    Object outputBase = ByteAccess.base(outputBuffer);
+    long outputAddress = ByteAccess.baseOffset(outputBuffer) + outputBuffer.position();
+    long outputLimit = ByteAccess.baseOffset(outputBuffer) + outputBuffer.limit();
 
-    Object inputBase;
-    long inputAddress;
-    long inputLimit;
-    if (input.isDirect()) {
-      inputBase = null;
-      long address = getAddress(input);
-      inputAddress = address + input.position();
-      inputLimit = address + input.limit();
-    } else if (input.hasArray()) {
-      inputBase = input.array();
-      inputAddress = ARRAY_BYTE_BASE_OFFSET + input.arrayOffset() + input.position();
-      inputLimit = ARRAY_BYTE_BASE_OFFSET + input.arrayOffset() + input.limit();
-    } else {
-      throw new IllegalArgumentException(
-        "Unsupported input ByteBuffer implementation " + input.getClass().getName());
+    int written;
+    try {
+      written = LzoRawDecompressor.decompress(inputBase, inputAddress, inputLimit, outputBase,
+        outputAddress, outputLimit);
+    } catch (IndexOutOfBoundsException e) {
+      throw new MalformedInputException(inputAddress, e);
     }
-
-    Object outputBase;
-    long outputAddress;
-    long outputLimit;
-    if (output.isDirect()) {
-      outputBase = null;
-      long address = getAddress(output);
-      outputAddress = address + output.position();
-      outputLimit = address + output.limit();
-    } else if (output.hasArray()) {
-      outputBase = output.array();
-      outputAddress = ARRAY_BYTE_BASE_OFFSET + output.arrayOffset() + output.position();
-      outputLimit = ARRAY_BYTE_BASE_OFFSET + output.arrayOffset() + output.limit();
-    } else {
-      throw new IllegalArgumentException(
-        "Unsupported output ByteBuffer implementation " + output.getClass().getName());
-    }
-
-    // HACK: Assure JVM does not collect Slice wrappers while decompressing, since the
-    // collection may trigger freeing of the underlying memory resulting in a segfault
-    // There is no other known way to signal to the JVM that an object should not be
-    // collected in a block, and technically, the JVM is allowed to eliminate these locks.
-    synchronized (input) {
-      synchronized (output) {
-        int written = LzoRawDecompressor.decompress(inputBase, inputAddress, inputLimit, outputBase,
-          outputAddress, outputLimit);
-        output.position(output.position() + written);
-      }
-    }
+    outputBuffer.position(outputBuffer.position() + written);
   }
 
   private static void verifyRange(byte[] data, int offset, int length) {

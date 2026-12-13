@@ -16,9 +16,9 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.lzo;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoConstants.SIZE_OF_INT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoConstants.SIZE_OF_LONG;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoConstants.SIZE_OF_SHORT;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.lzo.UnsafeUtil.UNSAFE;
 
 import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -105,10 +105,10 @@ public final class LzoRawCompressor {
 
     // First Byte
     // put position in hash
-    table[hash(UNSAFE.getLong(inputBase, input), mask)] = (int) (input - inputAddress);
+    table[hash(ByteAccess.getLong(inputBase, input), mask)] = (int) (input - inputAddress);
 
     input++;
-    int nextHash = hash(UNSAFE.getLong(inputBase, input), mask);
+    int nextHash = hash(ByteAccess.getLong(inputBase, input), mask);
 
     boolean done = false;
     boolean firstLiteral = true;
@@ -134,19 +134,20 @@ public final class LzoRawCompressor {
 
         // get position on hash
         matchIndex = inputAddress + table[hash];
-        nextHash = hash(UNSAFE.getLong(inputBase, nextInputIndex), mask);
+        nextHash = hash(ByteAccess.getLong(inputBase, nextInputIndex), mask);
 
         // put position on hash
         table[hash] = (int) (input - inputAddress);
       } while (
-        UNSAFE.getInt(inputBase, matchIndex) != UNSAFE.getInt(inputBase, input)
+        ByteAccess.getInt(inputBase, matchIndex) != ByteAccess.getInt(inputBase, input)
           || matchIndex + MAX_DISTANCE < input
       );
 
       // catch up
       while (
         (input > anchor) && (matchIndex > inputAddress)
-          && (UNSAFE.getByte(inputBase, input - 1) == UNSAFE.getByte(inputBase, matchIndex - 1))
+          && (ByteAccess.getByte(inputBase, input - 1)
+              == ByteAccess.getByte(inputBase, matchIndex - 1))
       ) {
         --input;
         --matchIndex;
@@ -177,19 +178,20 @@ public final class LzoRawCompressor {
         }
 
         long position = input - 2;
-        table[hash(UNSAFE.getLong(inputBase, position), mask)] = (int) (position - inputAddress);
+        table[hash(ByteAccess.getLong(inputBase, position), mask)] =
+          (int) (position - inputAddress);
 
         // Test next position
-        int hash = hash(UNSAFE.getLong(inputBase, input), mask);
+        int hash = hash(ByteAccess.getLong(inputBase, input), mask);
         matchIndex = inputAddress + table[hash];
         table[hash] = (int) (input - inputAddress);
 
         if (
           matchIndex + MAX_DISTANCE < input
-            || UNSAFE.getInt(inputBase, matchIndex) != UNSAFE.getInt(inputBase, input)
+            || ByteAccess.getInt(inputBase, matchIndex) != ByteAccess.getInt(inputBase, input)
         ) {
           input++;
-          nextHash = hash(UNSAFE.getLong(inputBase, input), mask);
+          nextHash = hash(ByteAccess.getLong(inputBase, input), mask);
           break;
         }
 
@@ -208,7 +210,8 @@ public final class LzoRawCompressor {
 
     // first, compare long at a time
     while (current < matchLimit - (SIZE_OF_LONG - 1)) {
-      long diff = UNSAFE.getLong(inputBase, matchStart) ^ UNSAFE.getLong(inputBase, current);
+      long diff =
+        ByteAccess.getLong(inputBase, matchStart) ^ ByteAccess.getLong(inputBase, current);
       if (diff != 0) {
         current += Long.numberOfTrailingZeros(diff) >> 3;
         return (int) (current - start);
@@ -220,7 +223,7 @@ public final class LzoRawCompressor {
 
     if (
       current < matchLimit - (SIZE_OF_INT - 1)
-        && UNSAFE.getInt(inputBase, matchStart) == UNSAFE.getInt(inputBase, current)
+        && ByteAccess.getInt(inputBase, matchStart) == ByteAccess.getInt(inputBase, current)
     ) {
       current += SIZE_OF_INT;
       matchStart += SIZE_OF_INT;
@@ -228,7 +231,7 @@ public final class LzoRawCompressor {
 
     if (
       current < matchLimit - (SIZE_OF_SHORT - 1)
-        && UNSAFE.getShort(inputBase, matchStart) == UNSAFE.getShort(inputBase, current)
+        && ByteAccess.getShort(inputBase, matchStart) == ByteAccess.getShort(inputBase, current)
     ) {
       current += SIZE_OF_SHORT;
       matchStart += SIZE_OF_SHORT;
@@ -236,7 +239,7 @@ public final class LzoRawCompressor {
 
     if (
       current < matchLimit
-        && UNSAFE.getByte(inputBase, matchStart) == UNSAFE.getByte(inputBase, current)
+        && ByteAccess.getByte(inputBase, matchStart) == ByteAccess.getByte(inputBase, current)
     ) {
       ++current;
     }
@@ -247,13 +250,13 @@ public final class LzoRawCompressor {
   private static long emitLastLiteral(boolean firstLiteral, final Object outputBase, long output,
     final Object inputBase, final long inputAddress, final long literalLength) {
     output = encodeLiteralLength(firstLiteral, outputBase, output, literalLength);
-    UNSAFE.copyMemory(inputBase, inputAddress, outputBase, output, literalLength);
+    ByteAccess.copyMemory(inputBase, inputAddress, outputBase, output, literalLength);
     output += literalLength;
 
     // write stop command
     // this is a 0b0001_HMMM command with a zero match offset
-    UNSAFE.putByte(outputBase, output++, (byte) 0b0001_0001);
-    UNSAFE.putShort(outputBase, output, (byte) 0);
+    ByteAccess.putByte(outputBase, output++, (byte) 0b0001_0001);
+    ByteAccess.putShort(outputBase, output, (byte) 0);
     output += SIZE_OF_SHORT;
 
     return output;
@@ -265,7 +268,7 @@ public final class LzoRawCompressor {
 
     final long outputLimit = output + literalLength;
     do {
-      UNSAFE.putLong(outputBase, output, UNSAFE.getLong(inputBase, input));
+      ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
       input += SIZE_OF_LONG;
       output += SIZE_OF_LONG;
     } while (output < outputLimit);
@@ -276,24 +279,25 @@ public final class LzoRawCompressor {
   private static long encodeLiteralLength(boolean firstLiteral, final Object outBase, long output,
     long length) {
     if (firstLiteral && length < (0xFF - 17)) {
-      UNSAFE.putByte(outBase, output++, (byte) (length + 17));
+      ByteAccess.putByte(outBase, output++, (byte) (length + 17));
     } else if (length < 4) {
       // Small literals are encoded in the low two bits trailer of the previous command. The
       // trailer is a little endian short, so we need to adjust the byte 2 back in the output.
-      UNSAFE.putByte(outBase, output - 2, (byte) (UNSAFE.getByte(outBase, output - 2) | length));
+      ByteAccess.putByte(outBase, output - 2,
+        (byte) (ByteAccess.getByte(outBase, output - 2) | length));
     } else {
       length -= 3;
       if (length > RUN_MASK) {
-        UNSAFE.putByte(outBase, output++, (byte) 0);
+        ByteAccess.putByte(outBase, output++, (byte) 0);
 
         long remaining = length - RUN_MASK;
         while (remaining > 255) {
-          UNSAFE.putByte(outBase, output++, (byte) 0);
+          ByteAccess.putByte(outBase, output++, (byte) 0);
           remaining -= 255;
         }
-        UNSAFE.putByte(outBase, output++, (byte) remaining);
+        ByteAccess.putByte(outBase, output++, (byte) remaining);
       } else {
-        UNSAFE.putByte(outBase, output++, (byte) length);
+        ByteAccess.putByte(outBase, output++, (byte) length);
       }
     }
     return output;
@@ -312,9 +316,9 @@ public final class LzoRawCompressor {
       matchLength--;
       matchOffset--;
 
-      UNSAFE.putByte(outputBase, output++,
+      ByteAccess.putByte(outputBase, output++,
         (byte) (((matchLength) << 5) | ((matchOffset & 0b111) << 2)));
-      UNSAFE.putByte(outputBase, output++, (byte) (matchOffset >>> 3));
+      ByteAccess.putByte(outputBase, output++, (byte) (matchOffset >>> 3));
 
       return output;
     }
@@ -342,27 +346,27 @@ public final class LzoRawCompressor {
 
   private static long encodeOffset(final Object outputBase, final long outputAddress,
     final int offset) {
-    UNSAFE.putShort(outputBase, outputAddress, (short) (offset << 2));
+    ByteAccess.putShort(outputBase, outputAddress, (short) (offset << 2));
     return outputAddress + 2;
   }
 
   private static long encodeMatchLength(Object outputBase, long output, int matchLength,
     int baseMatchLength, int command) {
     if (matchLength <= baseMatchLength) {
-      UNSAFE.putByte(outputBase, output++, (byte) (command | matchLength));
+      ByteAccess.putByte(outputBase, output++, (byte) (command | matchLength));
     } else {
-      UNSAFE.putByte(outputBase, output++, (byte) command);
+      ByteAccess.putByte(outputBase, output++, (byte) command);
       long remaining = matchLength - baseMatchLength;
       while (remaining > 510) {
-        UNSAFE.putShort(outputBase, output, (short) 0);
+        ByteAccess.putShort(outputBase, output, (short) 0);
         output += SIZE_OF_SHORT;
         remaining -= 510;
       }
       if (remaining > 255) {
-        UNSAFE.putByte(outputBase, output++, (byte) 0);
+        ByteAccess.putByte(outputBase, output++, (byte) 0);
         remaining -= 255;
       }
-      UNSAFE.putByte(outputBase, output++, (byte) remaining);
+      ByteAccess.putByte(outputBase, output++, (byte) remaining);
     }
     return output;
   }
