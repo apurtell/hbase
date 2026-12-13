@@ -39,12 +39,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * framing the block decompressor stream reads, and decoding it here gives the same result, without
  * the stream, its buffers, or the copies between them.
  * <p>
- * Each chunk is decompressed in one call to the codec's kernel, directly between the input and
- * output buffers when each is a single buffer. A chunk that spans more than one buffer of a
- * multi-buffer ByteBuff is copied into, or decompressed out of, a scratch array kept by this
- * instance, and so is a chunk in direct memory when the subclass asks for that because its kernel
- * is faster on arrays. The scratch arrays grow to the largest chunk seen and are only ever read
- * after being written in the same call.
+ * Each chunk is decompressed in one call to the codec's kernel on byte arrays. A chunk in a single
+ * heap buffer is decompressed in place. A chunk in direct memory, or spanning more than one buffer
+ * of a multi-buffer ByteBuff, is copied into, or decompressed out of, a scratch array kept by this
+ * instance: the kernels are faster on arrays by more than the cost of the copies. The scratch arrays
+ * grow to the largest chunk seen and are only ever read after being written in the same call.
  * <p>
  * The framing is validated as it is read: every length must be non-negative and consistent with the
  * remaining input and with the space left in the output, every chunk must decompress to at least
@@ -60,28 +59,20 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
 
   private final Decompressor decompressor;
   private final boolean allowByDefault;
-  private final boolean directViaArrays;
   private boolean allowByteBuffDecompression;
   private byte[] inputScratch = EMPTY;
   private byte[] outputScratch = EMPTY;
   private ByteBuff outputScratchBuff;
 
   /**
-   * @param decompressor    the codec's kernel
-   * @param allowByDefault  whether ByteBuff decompression is allowed when no HFile context says
-   *                        otherwise, from the codec's configuration
-   * @param directViaArrays whether chunks in direct memory are copied into a scratch array before
-   *                        decompression, and decompressed into a scratch array and copied out,
-   *                        instead of being passed to the kernel as direct buffers. Chosen per
-   *                        codec by measurement: some kernels are faster on arrays by more than the
-   *                        cost of the copies.
+   * @param decompressor   the codec's kernel
+   * @param allowByDefault whether ByteBuff decompression is allowed when no HFile context says
+   *                       otherwise, from the codec's configuration
    */
-  protected FramedByteBuffDecompressor(Decompressor decompressor, boolean allowByDefault,
-    boolean directViaArrays) {
+  protected FramedByteBuffDecompressor(Decompressor decompressor, boolean allowByDefault) {
     this.decompressor = decompressor;
     this.allowByDefault = allowByDefault;
     this.allowByteBuffDecompression = allowByDefault;
-    this.directViaArrays = directViaArrays;
   }
 
   @Override
@@ -151,51 +142,36 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
    */
   private int decompressChunk(ByteBuff input, int inOffset, int inLength, ByteBuff output,
     int outOffset, int maxOutput) throws IOException {
-    // Resolve the input to an array range or a buffer range
-    byte[] inArray = null;
-    int inArrayOffset = 0;
-    ByteBuffer inBuffer = null;
+    // The input, in place in a heap buffer, or copied to scratch
+    final byte[] inArray;
+    final int inArrayOffset;
     ByteBuffer in = singleBuffer(input);
     if (in != null && in.hasArray()) {
       inArray = in.array();
       inArrayOffset = in.arrayOffset() + inOffset;
-    } else if (in != null && !directViaArrays) {
-      inBuffer = range(in, inOffset, inLength);
     } else {
       inArray = inputScratch(inLength);
+      inArrayOffset = 0;
       input.get(inOffset, inArray, 0, inLength);
     }
-    // Resolve the output the same way. Scratch output is copied out after decompression.
-    byte[] outArray = null;
-    int outArrayOffset = 0;
-    ByteBuffer outBuffer = null;
-    boolean scratchOutput = false;
+    // The output, in place in a heap buffer, or decompressed to scratch and copied out
+    final byte[] outArray;
+    final int outArrayOffset;
+    final boolean scratchOutput;
     ByteBuffer out = singleBuffer(output);
     if (out != null && out.hasArray()) {
       outArray = out.array();
       outArrayOffset = out.arrayOffset() + outOffset;
-    } else if (out != null && !directViaArrays) {
-      outBuffer = range(out, outOffset, maxOutput);
+      scratchOutput = false;
     } else {
       outArray = outputScratch(maxOutput);
+      outArrayOffset = 0;
       scratchOutput = true;
     }
     int n;
     try {
-      if (inArray != null && outArray != null) {
-        n = decompressor.decompress(inArray, inArrayOffset, inLength, outArray, outArrayOffset,
-          maxOutput);
-      } else {
-        if (inBuffer == null) {
-          inBuffer = ByteBuffer.wrap(inArray, inArrayOffset, inLength);
-        }
-        if (outBuffer == null) {
-          outBuffer = ByteBuffer.wrap(outArray, outArrayOffset, maxOutput);
-        }
-        final int outBufferStart = outBuffer.position();
-        decompressor.decompress(inBuffer, outBuffer);
-        n = outBuffer.position() - outBufferStart;
-      }
+      n = decompressor.decompress(inArray, inArrayOffset, inLength, outArray, outArrayOffset,
+        maxOutput);
     } catch (RuntimeException e) {
       // The kernels report malformed input, including output that would not fit, with unchecked
       // exceptions
@@ -210,15 +186,6 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
   /** Returns the backing buffer of a single buffer ByteBuff, or null for any other ByteBuff. */
   private static ByteBuffer singleBuffer(ByteBuff buff) {
     return buff instanceof SingleByteBuff ? buff.nioByteBuffers()[0] : null;
-  }
-
-  /** A view of the given range of a buffer, by absolute index, not changing the buffer. */
-  private static ByteBuffer range(ByteBuffer buffer, int offset, int length) {
-    ByteBuffer view = buffer.duplicate();
-    view.clear();
-    view.position(offset);
-    view.limit(offset + length);
-    return view;
   }
 
   private byte[] inputScratch(int length) {

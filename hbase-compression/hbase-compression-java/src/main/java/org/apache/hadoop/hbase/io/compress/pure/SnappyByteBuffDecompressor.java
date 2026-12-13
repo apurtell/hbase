@@ -27,15 +27,8 @@ import org.apache.yetus.audience.InterfaceAudience;
 @InterfaceAudience.Private
 public class SnappyByteBuffDecompressor extends FramedByteBuffDecompressor {
 
-  /**
-   * Whether chunks in direct memory go through scratch arrays. Chosen by measuring the
-   * decompression of HFile blocks held in direct buffers: copying through arrays to use the byte
-   * array kernel is faster than running the kernel on the direct buffers themselves.
-   */
-  private static final boolean DIRECT_VIA_ARRAYS = true;
-
   SnappyByteBuffDecompressor(boolean allowByDefault) {
-    super(new SnappyDecompressor(), allowByDefault, DIRECT_VIA_ARRAYS);
+    super(new SnappyDecompressor(), allowByDefault);
   }
 
 }

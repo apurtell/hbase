@@ -27,15 +27,8 @@ import org.apache.yetus.audience.InterfaceAudience;
 @InterfaceAudience.Private
 public class ZstdByteBuffDecompressor extends FramedByteBuffDecompressor {
 
-  /**
-   * Whether chunks in direct memory go through scratch arrays. Chosen by measuring the
-   * decompression of HFile blocks held in direct buffers: this kernel is faster on arrays, by more
-   * than the cost of the copies.
-   */
-  private static final boolean DIRECT_VIA_ARRAYS = true;
-
   ZstdByteBuffDecompressor(boolean allowByDefault) {
-    super(new ZstdDecompressor(), allowByDefault, DIRECT_VIA_ARRAYS);
+    super(new ZstdDecompressor(), allowByDefault);
   }
 
 }
