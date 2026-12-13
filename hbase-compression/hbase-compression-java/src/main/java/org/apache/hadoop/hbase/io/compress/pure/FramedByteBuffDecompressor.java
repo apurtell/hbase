@@ -35,21 +35,25 @@ import org.apache.yetus.audience.InterfaceAudience;
  * sequence of blocks. Each block starts with its uncompressed length as a 4 byte big-endian
  * integer, followed by one or more chunks, each a 4 byte big-endian compressed length and that many
  * bytes of the codec's own format. The chunks of a block together decompress to the block's
- * uncompressed length. A block with an uncompressed length of zero has no chunks. This is the
- * framing the block decompressor stream reads, and decoding it here gives the same result, without
- * the stream, its buffers, or the copies between them.
+ * uncompressed length. This is the framing the block decompressor stream reads, and decoding it
+ * here gives the same result, without the stream, its buffers, or the copies between them. As in
+ * the stream, a chunk with a compressed length of zero is skipped, and a block with an uncompressed
+ * length of zero ends the data: anything after it is not read.
  * <p>
  * Each chunk is decompressed in one call to the codec's kernel on byte arrays. A chunk in a single
  * heap buffer is decompressed in place. A chunk in direct memory, or spanning more than one buffer
  * of a multi-buffer ByteBuff, is copied into, or decompressed out of, a scratch array kept by this
- * instance: the kernels are faster on arrays by more than the cost of the copies. The scratch arrays
- * grow to the largest chunk seen and are only ever read after being written in the same call.
+ * instance: the kernels are faster on arrays by more than the cost of the copies. The scratch
+ * arrays grow to the largest chunk seen and are only ever read after being written in the same
+ * call.
  * <p>
- * The framing is validated as it is read: every length must be non-negative and consistent with the
- * remaining input and with the space left in the output, every chunk must decompress to at least
- * one byte and no more than what remains of its block, and the input must end exactly at a block
- * boundary. Malformed input fails with an {@link IOException} and leaves the positions of both
- * buffers unchanged.
+ * As {@link ByteBuffDecompressor} requires, the data must fill the output buffer, from its position
+ * to its limit: for an HFile block, that is the block's uncompressed size. The framing is validated
+ * as it is read: every length must be consistent with the remaining input and with the space left
+ * in the output, every chunk must decompress to at least one byte and no more than what remains of
+ * its block, and the input must end at a block boundary or with a block of length zero. Data that
+ * does not fill the output, and malformed input, fail with an {@link IOException} and leave the
+ * positions of both buffers unchanged.
  */
 @InterfaceAudience.Private
 public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor {
@@ -110,6 +114,10 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
         throw new IOException("Invalid uncompressed block length " + blockLength + " with "
           + (outEnd - outPos) + " bytes of output space left");
       }
+      if (blockLength == 0) {
+        // the end of the data, as for the block decompressor stream
+        break;
+      }
       int remaining = blockLength;
       while (remaining > 0) {
         if (inEnd - inPos < INT_SIZE) {
@@ -117,9 +125,13 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
         }
         final int chunkLength = readInt(input, inPos);
         inPos += INT_SIZE;
-        if (chunkLength <= 0 || chunkLength > inEnd - inPos) {
+        if (chunkLength < 0 || chunkLength > inEnd - inPos) {
           throw new IOException("Invalid compressed chunk length " + chunkLength + " with "
             + (inEnd - inPos) + " bytes of input left");
+        }
+        if (chunkLength == 0) {
+          // skipped, as by the block decompressor stream
+          continue;
         }
         final int n = decompressChunk(input, inPos, chunkLength, output, outPos, remaining);
         if (n <= 0 || n > remaining) {
@@ -130,6 +142,10 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
         outPos += n;
         remaining -= n;
       }
+    }
+    if (outPos != outEnd) {
+      throw new IOException("Compressed data of " + inputLen + " bytes decompressed to "
+        + (outPos - outStart) + " bytes, expected " + (outEnd - outStart));
     }
     input.position(inEnd);
     output.position(outPos);

@@ -56,8 +56,8 @@ import org.junit.jupiter.api.Test;
  * Tests the ByteBuff decompressors of the Java codecs: data written by each codec's compressor
  * stream must decompress, through the ByteBuff decompressor, to the same bytes the codec's
  * decompressor stream returns, from and into single and multi-buffer ByteBuffs on the heap and in
- * direct memory; malformed framing must be rejected with an IOException; and the setting that
- * allows the ByteBuff path must be honored.
+ * direct memory; the data must fill the output; malformed framing must be rejected with an
+ * IOException; and the setting that allows the ByteBuff path must be honored.
  * <p>
  * All inputs are generated from fixed seeds.
  */
@@ -143,7 +143,8 @@ public class TestFramedByteBuffDecompressor {
 
   /**
    * Every codec, every input written in one write and in many small writes, read into every
-   * combination of buffer kinds, gives the stream decompressor's result.
+   * combination of buffer kinds, gives the stream decompressor's result, and fails if the output
+   * has room for more.
    */
   @Test
   public void testMatchesStreamDecompression() throws Exception {
@@ -161,7 +162,8 @@ public class TestFramedByteBuffDecompressor {
               String what = c + " length " + data.length + " write size " + writeSize + " from "
                 + in + " to " + out;
               checkDecompress(decompressor, compressed, expected, in, out, 0, split++, what);
-              checkDecompress(decompressor, compressed, expected, in, out, 13, split++, what);
+              assertNotFilledRejected(decompressor, compressed, expected.length, in, out, split++,
+                what);
             }
           }
         }
@@ -274,6 +276,23 @@ public class TestFramedByteBuffDecompressor {
     }
   }
 
+  /**
+   * Checks that decompression into an output with room for more than the data fails with an
+   * IOException and leaves the positions of both buffers unchanged.
+   */
+  private static void assertNotFilledRejected(ByteBuffDecompressor decompressor, byte[] compressed,
+    int length, Kind inKind, Kind outKind, int split, String what) {
+    for (int extra : new int[] { 1, 13 }) {
+      ByteBuff input = buff(inKind, compressed, INPUT_PAD, 5, split);
+      ByteBuff output = buff(outKind, new byte[length + extra], OUTPUT_PAD, 9, split + 1);
+      assertThrows(IOException.class,
+        () -> decompressor.decompress(output, input, compressed.length),
+        what + ": output " + extra + " bytes longer than the data");
+      assertEquals(INPUT_PAD, input.position(), what + ": input position");
+      assertEquals(OUTPUT_PAD, output.position(), what + ": output position");
+    }
+  }
+
   /** Writes the block framing: an uncompressed length followed by chunks. */
   private static final class Framing {
     private final ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -349,6 +368,27 @@ public class TestFramedByteBuffDecompressor {
       byte[] trailingEmpty = new Framing().block(data.length).chunk(chunk).block(0).bytes();
       checkDecompress(decompressor, trailingEmpty, data, Kind.HEAP, Kind.DIRECT, 0, 6,
         c + " trailing empty block");
+      // As for the stream, an empty block ends the data, and what follows it is not read
+      CompressionCodec codec = c.newCodec();
+      byte[] afterEnd =
+        new Framing().block(data.length).chunk(chunk).block(0).raw(random(50, SEED + 4)).bytes();
+      assertArrayEquals(data, streamDecompress(codec, afterEnd, data.length),
+        c + " stream: bytes after an empty block");
+      for (Kind kind : Kind.values()) {
+        checkDecompress(decompressor, afterEnd, data, kind, kind, 0, 8,
+          c + " bytes after an empty block " + kind);
+        checkDecompress(decompressor, new Framing().block(0).raw(chunk).bytes(), new byte[0], kind,
+          kind, 0, 9, c + " empty block first " + kind);
+      }
+      // As for the stream, a chunk of length zero is skipped
+      byte[] emptyChunks = new Framing().block(data.length).chunk(0, new byte[0]).chunk(chunk)
+        .chunk(0, new byte[0]).block(0).bytes();
+      assertArrayEquals(data, streamDecompress(codec, emptyChunks, data.length),
+        c + " stream: chunks of length zero");
+      for (Kind kind : Kind.values()) {
+        checkDecompress(decompressor, emptyChunks, data, kind, kind, 0, 10,
+          c + " chunks of length zero " + kind);
+      }
       // Two blocks
       byte[] twoBlocks =
         new Framing().block(data.length).chunk(chunk).block(data.length).chunk(chunk).bytes();
@@ -380,6 +420,13 @@ public class TestFramedByteBuffDecompressor {
         valid.length, data.length, p + "negative block length");
       assertRejected(decompressor, valid, valid.length, data.length - 1,
         p + "block larger than the output space");
+      // The data must fill the output
+      assertRejected(decompressor, valid, valid.length, data.length + 1,
+        p + "data shorter than the output space");
+      assertRejected(decompressor, new Framing().block(0).raw(chunk).bytes(), valid.length,
+        data.length, p + "empty block first");
+      assertRejected(decompressor, new Framing().block(data.length).chunk(chunk).block(0).bytes(),
+        valid.length + 4, 2 * data.length, p + "empty block before the data fills the output");
       assertRejected(decompressor, new Framing().block(Integer.MAX_VALUE).chunk(chunk).bytes(),
         valid.length, data.length, p + "block larger than the output space");
       assertRejected(decompressor, new Framing().block(data.length - 1).chunk(chunk).bytes(),
@@ -388,7 +435,7 @@ public class TestFramedByteBuffDecompressor {
         valid.length, data.length + 100, p + "block longer than its chunks");
       // Chunk lengths
       assertRejected(decompressor, new Framing().block(data.length).chunk(0, new byte[0]).bytes(),
-        8, data.length, p + "empty chunk");
+        8, data.length, p + "only a chunk of length zero");
       assertRejected(decompressor, new Framing().block(data.length).chunk(-1, chunk).bytes(),
         valid.length, data.length, p + "negative chunk length");
       assertRejected(decompressor,
@@ -415,7 +462,7 @@ public class TestFramedByteBuffDecompressor {
 
   /**
    * Random corruption of the framing and of the chunks: decompression either fails with an
-   * IOException or succeeds within the output space, never anything else.
+   * IOException or fills the output, never anything else.
    */
   @Test
   public void testCorruptedInput() throws Exception {
@@ -441,7 +488,7 @@ public class TestFramedByteBuffDecompressor {
         ByteBuff output = buff(outKind, new byte[data.length], OUTPUT_PAD, 0, trial + 1);
         try {
           int n = decompressor.decompress(output, input, corrupt.length);
-          assertTrue(n >= 0 && n <= data.length, c + " trial " + trial + ": " + n);
+          assertEquals(data.length, n, c + " trial " + trial);
           assertEquals(OUTPUT_PAD + n, output.position());
         } catch (IOException e) {
           assertEquals(INPUT_PAD, input.position());
