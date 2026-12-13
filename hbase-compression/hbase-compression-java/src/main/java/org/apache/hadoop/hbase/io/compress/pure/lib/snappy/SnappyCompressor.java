@@ -36,17 +36,21 @@ public class SnappyCompressor implements Compressor {
     verifyRange(input, inputOffset, inputLength);
     verifyRange(output, outputOffset, maxOutputLength);
 
-    long inputAddress = inputOffset;
-    long inputLimit = inputAddress + inputLength;
-    long outputAddress = outputOffset;
-    long outputLimit = outputAddress + maxOutputLength;
-
-    return SnappyRawCompressor.compress(input, inputAddress, inputLimit, output, outputAddress,
-      outputLimit, table);
+    return SnappyRawArrayCompressor.compress(input, inputOffset, inputOffset + inputLength, output,
+      outputOffset, outputOffset + maxOutputLength, table);
   }
 
   @Override
   public void compress(ByteBuffer inputBuffer, ByteBuffer outputBuffer) {
+    if (inputBuffer.hasArray() && outputBuffer.hasArray()) {
+      int inputOffset = inputBuffer.arrayOffset() + inputBuffer.position();
+      int outputOffset = outputBuffer.arrayOffset() + outputBuffer.position();
+      int written = SnappyRawArrayCompressor.compress(inputBuffer.array(), inputOffset,
+        inputOffset + inputBuffer.remaining(), outputBuffer.array(), outputOffset,
+        outputOffset + outputBuffer.remaining(), table);
+      outputBuffer.position(outputBuffer.position() + written);
+      return;
+    }
     Object inputBase = ByteAccess.base(inputBuffer);
     long inputAddress = ByteAccess.baseOffset(inputBuffer) + inputBuffer.position();
     long inputLimit = ByteAccess.baseOffset(inputBuffer) + inputBuffer.limit();

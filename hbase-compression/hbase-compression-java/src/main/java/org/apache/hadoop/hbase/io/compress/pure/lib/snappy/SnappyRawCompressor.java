@@ -346,7 +346,7 @@ public final class SnappyRawCompressor {
   }
 
   @SuppressWarnings("IllegalToken")
-  private static int getHashTableSize(int inputSize) {
+  static int getHashTableSize(int inputSize) {
     // Use smaller hash table when input.size() is smaller, since we
     // fill the table, incurring O(hash table size) overhead for
     // compression, and if the input is short, we won't need that
@@ -365,7 +365,7 @@ public final class SnappyRawCompressor {
   // compression for compressible input, and more speed for incompressible
   // input. Of course, it doesn't hurt if the hash function is reasonably fast
   // either, as it gets called a lot.
-  private static int hashBytes(int value, int shift) {
+  static int hashBytes(int value, int shift) {
     return (value * 0x1e35a7bd) >>> shift;
   }
 
