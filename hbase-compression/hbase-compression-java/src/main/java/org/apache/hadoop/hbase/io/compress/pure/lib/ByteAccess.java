@@ -39,9 +39,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * <p>
  * The accessors delegate to the {@link MemoryAccess} implementation of the tier {@link Tier}
  * selects, which is held in a static final field, so the JIT compiler inlines it into the caller.
- * The kernels touch memory only through this class. Offsets are long so that the kernels' own
- * arithmetic needs no overflow handling; every offset that reaches an access has passed the
- * kernel's checks against limits that are themselves valid int indexes.
+ * The generic kernels touch memory only through this class. The kernels specialized for byte arrays
+ * exist in one implementation per tier and keep {@link #memoryAccess()} in a static final field of
+ * their own. Offsets are long so that the kernels' own arithmetic needs no overflow handling; every
+ * offset that reaches an access has passed the kernel's checks against limits that are themselves
+ * valid int indexes.
  */
 @InterfaceAudience.Private
 public final class ByteAccess {

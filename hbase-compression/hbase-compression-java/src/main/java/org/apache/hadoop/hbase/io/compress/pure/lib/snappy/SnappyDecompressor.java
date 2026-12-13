@@ -43,8 +43,8 @@ public class SnappyDecompressor implements Decompressor {
     verifyRange(output, outputOffset, maxOutputLength);
 
     try {
-      return SnappyRawArrayDecompressor.decompress(input, inputOffset, inputOffset + inputLength,
-        output, outputOffset, outputOffset + maxOutputLength);
+      return SnappyRawArrayDecompressor.INSTANCE.decompress(input, inputOffset,
+        inputOffset + inputLength, output, outputOffset, outputOffset + maxOutputLength);
     } catch (IndexOutOfBoundsException e) {
       throw new MalformedInputException(inputOffset, e);
     }
@@ -58,7 +58,7 @@ public class SnappyDecompressor implements Decompressor {
       int outputOffset = outputBuffer.arrayOffset() + outputBuffer.position();
       int written;
       try {
-        written = SnappyRawArrayDecompressor.decompress(inputBuffer.array(), inputOffset,
+        written = SnappyRawArrayDecompressor.INSTANCE.decompress(inputBuffer.array(), inputOffset,
           inputOffset + inputBuffer.remaining(), outputBuffer.array(), outputOffset,
           outputOffset + outputBuffer.remaining());
       } catch (IndexOutOfBoundsException e) {

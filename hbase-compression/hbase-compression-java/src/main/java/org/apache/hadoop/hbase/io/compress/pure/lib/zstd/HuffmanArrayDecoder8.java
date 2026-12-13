@@ -1,0 +1,426 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
+
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_INT;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
+
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
+import org.apache.yetus.audience.InterfaceAudience;
+
+/**
+ * Huffman decoding of Zstandard literals, specialized for byte arrays.
+ * <p>
+ * It decodes exactly as {@link Huffman#decodeSingleStream} and {@link Huffman#decode4Streams} do,
+ * which serve every kind of memory, and accepts and rejects the same inputs. Memory is addressed
+ * with int indexes into the arrays, so the JIT compiles plain array accesses with no dispatch on
+ * the kind of memory, and four decoded symbols are written with one four byte store.
+ * <p>
+ * Each bit stream is read backwards from its end, eight bytes at a time, as {@link BitInputStream}
+ * describes. Its state is three local variables: the index of the eight bytes last loaded, the bits
+ * loaded, and the number of those bits consumed. Reloading the stream is written out where it is
+ * needed so that the state stays in registers; {@link #reloadNearStart} handles the last bytes.
+ * <p>
+ * This is the tier 8 implementation of {@link HuffmanArrayDecoder}.
+ */
+@InterfaceAudience.Private
+final class HuffmanArrayDecoder8 implements HuffmanArrayDecoder {
+
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
+  /** Decodes {@code input[inputOffset, inputLimit)}, one stream, into the whole output range. */
+  @Override
+  public void decodeSingleStream(short[] table, int tableLog, byte[] input, int inputOffset,
+    int inputLimit, byte[] output, int outputOffset, int outputLimit) {
+    final int start = inputOffset;
+    verify(inputLimit - start >= 1, start, "Bitstream is empty");
+    int lastByte = input[inputLimit - 1] & 0xFF;
+    verify(lastByte != 0, inputLimit, "Bitstream end mark not present");
+    int consumed = SIZE_OF_LONG - Util.highestBit(lastByte);
+    int current;
+    long bits;
+    int inputSize = inputLimit - start;
+    if (inputSize >= SIZE_OF_LONG) {
+      current = inputLimit - SIZE_OF_LONG;
+      bits = MEM.getLong(input, current);
+    } else {
+      current = start;
+      bits = readTail(input, start, inputSize);
+      consumed += (SIZE_OF_LONG - inputSize) * 8;
+    }
+
+    final int shift = 64 - tableLog;
+    int op = outputOffset;
+    final int fastOutputLimit = outputLimit - SIZE_OF_INT;
+    while (op < fastOutputLimit) {
+      // reload
+      if (consumed > 64 || current == start) {
+        break;
+      }
+      if (current - start >= SIZE_OF_LONG) {
+        current -= consumed >>> 3;
+        bits = MEM.getLong(input, current);
+        consumed &= 0b111;
+      } else {
+        long state = reloadNearStart(start, current, consumed);
+        current = (int) (state >>> 32);
+        consumed = ((int) state) >>> 1;
+        bits = MEM.getLong(input, current);
+        if ((state & 1) != 0) {
+          break;
+        }
+      }
+
+      int entry = table[(int) ((bits << consumed) >>> shift)];
+      int value = entry & 0xFF;
+      consumed += entry >>> 8;
+      entry = table[(int) ((bits << consumed) >>> shift)];
+      value |= (entry & 0xFF) << 8;
+      consumed += entry >>> 8;
+      entry = table[(int) ((bits << consumed) >>> shift)];
+      value |= (entry & 0xFF) << 16;
+      consumed += entry >>> 8;
+      entry = table[(int) ((bits << consumed) >>> shift)];
+      value |= entry << 24;
+      consumed += entry >>> 8;
+      MEM.putInt(output, op, value);
+      op += SIZE_OF_INT;
+    }
+
+    decodeTail(table, shift, input, start, current, consumed, bits, output, op, outputLimit);
+  }
+
+  /**
+   * Decodes {@code input[inputOffset, inputLimit)}, a jump table and four streams, into the whole
+   * output range, each stream into its quarter.
+   */
+  @SuppressWarnings("checkstyle:MethodLength")
+  @Override
+  public void decode4Streams(short[] table, int tableLog, byte[] input, int inputOffset,
+    int inputLimit, byte[] output, int outputOffset, int outputLimit) {
+    // jump table + 1 byte per stream
+    verify(inputLimit - inputOffset >= 10, inputOffset, "Input is corrupted");
+
+    int size1 = MEM.getShort(input, inputOffset) & 0xFFFF;
+    int size2 = MEM.getShort(input, inputOffset + 2) & 0xFFFF;
+    int size3 = MEM.getShort(input, inputOffset + 4) & 0xFFFF;
+    // the sum cannot overflow: each size is at most 65535
+    verify(size2 > 0 && size3 > 0 && 6 + size1 + size2 + size3 < inputLimit - inputOffset,
+      inputOffset, "Input is corrupted");
+    final int start1 = inputOffset + 6;
+    final int start2 = start1 + size1;
+    final int start3 = start2 + size2;
+    final int start4 = start3 + size3;
+
+    // initialize the four streams, each ending where the next starts
+    verify(start2 - start1 >= 1, start1, "Bitstream is empty");
+    int lastByte = input[start2 - 1] & 0xFF;
+    verify(lastByte != 0, start2, "Bitstream end mark not present");
+    int consumed1 = SIZE_OF_LONG - Util.highestBit(lastByte);
+    int current1;
+    long bits1;
+    if (start2 - start1 >= SIZE_OF_LONG) {
+      current1 = start2 - SIZE_OF_LONG;
+      bits1 = MEM.getLong(input, current1);
+    } else {
+      current1 = start1;
+      bits1 = readTail(input, start1, start2 - start1);
+      consumed1 += (SIZE_OF_LONG - (start2 - start1)) * 8;
+    }
+
+    lastByte = input[start3 - 1] & 0xFF;
+    verify(lastByte != 0, start3, "Bitstream end mark not present");
+    int consumed2 = SIZE_OF_LONG - Util.highestBit(lastByte);
+    int current2;
+    long bits2;
+    if (start3 - start2 >= SIZE_OF_LONG) {
+      current2 = start3 - SIZE_OF_LONG;
+      bits2 = MEM.getLong(input, current2);
+    } else {
+      current2 = start2;
+      bits2 = readTail(input, start2, start3 - start2);
+      consumed2 += (SIZE_OF_LONG - (start3 - start2)) * 8;
+    }
+
+    lastByte = input[start4 - 1] & 0xFF;
+    verify(lastByte != 0, start4, "Bitstream end mark not present");
+    int consumed3 = SIZE_OF_LONG - Util.highestBit(lastByte);
+    int current3;
+    long bits3;
+    if (start4 - start3 >= SIZE_OF_LONG) {
+      current3 = start4 - SIZE_OF_LONG;
+      bits3 = MEM.getLong(input, current3);
+    } else {
+      current3 = start3;
+      bits3 = readTail(input, start3, start4 - start3);
+      consumed3 += (SIZE_OF_LONG - (start4 - start3)) * 8;
+    }
+
+    lastByte = input[inputLimit - 1] & 0xFF;
+    verify(lastByte != 0, inputLimit, "Bitstream end mark not present");
+    int consumed4 = SIZE_OF_LONG - Util.highestBit(lastByte);
+    int current4;
+    long bits4;
+    if (inputLimit - start4 >= SIZE_OF_LONG) {
+      current4 = inputLimit - SIZE_OF_LONG;
+      bits4 = MEM.getLong(input, current4);
+    } else {
+      current4 = start4;
+      bits4 = readTail(input, start4, inputLimit - start4);
+      consumed4 += (SIZE_OF_LONG - (inputLimit - start4)) * 8;
+    }
+
+    final int segmentSize = (outputLimit - outputOffset + 3) / 4;
+    final int outputStart2 = outputOffset + segmentSize;
+    final int outputStart3 = outputStart2 + segmentSize;
+    final int outputStart4 = outputStart3 + segmentSize;
+
+    int output1 = outputOffset;
+    int output2 = outputStart2;
+    int output3 = outputStart3;
+    int output4 = outputStart4;
+
+    final int shift = 64 - tableLog;
+    final int fastOutputLimit = outputLimit - 7;
+    while (output4 < fastOutputLimit) {
+      // four symbols from each stream, interleaved
+      int entry1 = table[(int) ((bits1 << consumed1) >>> shift)];
+      int entry2 = table[(int) ((bits2 << consumed2) >>> shift)];
+      int entry3 = table[(int) ((bits3 << consumed3) >>> shift)];
+      int entry4 = table[(int) ((bits4 << consumed4) >>> shift)];
+      int value1 = entry1 & 0xFF;
+      int value2 = entry2 & 0xFF;
+      int value3 = entry3 & 0xFF;
+      int value4 = entry4 & 0xFF;
+      consumed1 += entry1 >>> 8;
+      consumed2 += entry2 >>> 8;
+      consumed3 += entry3 >>> 8;
+      consumed4 += entry4 >>> 8;
+
+      entry1 = table[(int) ((bits1 << consumed1) >>> shift)];
+      entry2 = table[(int) ((bits2 << consumed2) >>> shift)];
+      entry3 = table[(int) ((bits3 << consumed3) >>> shift)];
+      entry4 = table[(int) ((bits4 << consumed4) >>> shift)];
+      value1 |= (entry1 & 0xFF) << 8;
+      value2 |= (entry2 & 0xFF) << 8;
+      value3 |= (entry3 & 0xFF) << 8;
+      value4 |= (entry4 & 0xFF) << 8;
+      consumed1 += entry1 >>> 8;
+      consumed2 += entry2 >>> 8;
+      consumed3 += entry3 >>> 8;
+      consumed4 += entry4 >>> 8;
+
+      entry1 = table[(int) ((bits1 << consumed1) >>> shift)];
+      entry2 = table[(int) ((bits2 << consumed2) >>> shift)];
+      entry3 = table[(int) ((bits3 << consumed3) >>> shift)];
+      entry4 = table[(int) ((bits4 << consumed4) >>> shift)];
+      value1 |= (entry1 & 0xFF) << 16;
+      value2 |= (entry2 & 0xFF) << 16;
+      value3 |= (entry3 & 0xFF) << 16;
+      value4 |= (entry4 & 0xFF) << 16;
+      consumed1 += entry1 >>> 8;
+      consumed2 += entry2 >>> 8;
+      consumed3 += entry3 >>> 8;
+      consumed4 += entry4 >>> 8;
+
+      entry1 = table[(int) ((bits1 << consumed1) >>> shift)];
+      entry2 = table[(int) ((bits2 << consumed2) >>> shift)];
+      entry3 = table[(int) ((bits3 << consumed3) >>> shift)];
+      entry4 = table[(int) ((bits4 << consumed4) >>> shift)];
+      value1 |= entry1 << 24;
+      value2 |= entry2 << 24;
+      value3 |= entry3 << 24;
+      value4 |= entry4 << 24;
+      consumed1 += entry1 >>> 8;
+      consumed2 += entry2 >>> 8;
+      consumed3 += entry3 >>> 8;
+      consumed4 += entry4 >>> 8;
+
+      MEM.putInt(output, output1, value1);
+      MEM.putInt(output, output2, value2);
+      MEM.putInt(output, output3, value3);
+      MEM.putInt(output, output4, value4);
+      output1 += SIZE_OF_INT;
+      output2 += SIZE_OF_INT;
+      output3 += SIZE_OF_INT;
+      output4 += SIZE_OF_INT;
+
+      // reload the streams in order, stopping at the first that is near its start
+      if (consumed1 > 64 || current1 == start1) {
+        break;
+      }
+      if (current1 - start1 >= SIZE_OF_LONG) {
+        current1 -= consumed1 >>> 3;
+        bits1 = MEM.getLong(input, current1);
+        consumed1 &= 0b111;
+      } else {
+        long state = reloadNearStart(start1, current1, consumed1);
+        current1 = (int) (state >>> 32);
+        consumed1 = ((int) state) >>> 1;
+        bits1 = MEM.getLong(input, current1);
+        if ((state & 1) != 0) {
+          break;
+        }
+      }
+
+      if (consumed2 > 64 || current2 == start2) {
+        break;
+      }
+      if (current2 - start2 >= SIZE_OF_LONG) {
+        current2 -= consumed2 >>> 3;
+        bits2 = MEM.getLong(input, current2);
+        consumed2 &= 0b111;
+      } else {
+        long state = reloadNearStart(start2, current2, consumed2);
+        current2 = (int) (state >>> 32);
+        consumed2 = ((int) state) >>> 1;
+        bits2 = MEM.getLong(input, current2);
+        if ((state & 1) != 0) {
+          break;
+        }
+      }
+
+      if (consumed3 > 64 || current3 == start3) {
+        break;
+      }
+      if (current3 - start3 >= SIZE_OF_LONG) {
+        current3 -= consumed3 >>> 3;
+        bits3 = MEM.getLong(input, current3);
+        consumed3 &= 0b111;
+      } else {
+        long state = reloadNearStart(start3, current3, consumed3);
+        current3 = (int) (state >>> 32);
+        consumed3 = ((int) state) >>> 1;
+        bits3 = MEM.getLong(input, current3);
+        if ((state & 1) != 0) {
+          break;
+        }
+      }
+
+      if (consumed4 > 64 || current4 == start4) {
+        break;
+      }
+      if (current4 - start4 >= SIZE_OF_LONG) {
+        current4 -= consumed4 >>> 3;
+        bits4 = MEM.getLong(input, current4);
+        consumed4 &= 0b111;
+      } else {
+        long state = reloadNearStart(start4, current4, consumed4);
+        current4 = (int) (state >>> 32);
+        consumed4 = ((int) state) >>> 1;
+        bits4 = MEM.getLong(input, current4);
+        if ((state & 1) != 0) {
+          break;
+        }
+      }
+    }
+
+    verify(output1 <= outputStart2 && output2 <= outputStart3 && output3 <= outputStart4,
+      inputOffset, "Input is corrupted");
+
+    // finish the streams one by one
+    decodeTail(table, shift, input, start1, current1, consumed1, bits1, output, output1,
+      outputStart2);
+    decodeTail(table, shift, input, start2, current2, consumed2, bits2, output, output2,
+      outputStart3);
+    decodeTail(table, shift, input, start3, current3, consumed3, bits3, output, output3,
+      outputStart4);
+    decodeTail(table, shift, input, start4, current4, consumed4, bits4, output, output4,
+      outputLimit);
+  }
+
+  private static void decodeTail(short[] table, int shift, byte[] input, int start, int current,
+    int consumed, long bits, byte[] output, int op, int outputLimit) {
+    // closer to the end
+    while (op < outputLimit) {
+      if (consumed > 64 || current == start) {
+        break;
+      }
+      if (current - start >= SIZE_OF_LONG) {
+        current -= consumed >>> 3;
+        bits = MEM.getLong(input, current);
+        consumed &= 0b111;
+      } else {
+        long state = reloadNearStart(start, current, consumed);
+        current = (int) (state >>> 32);
+        consumed = ((int) state) >>> 1;
+        bits = MEM.getLong(input, current);
+        if ((state & 1) != 0) {
+          break;
+        }
+      }
+      int entry = table[(int) ((bits << consumed) >>> shift)];
+      output[op++] = (byte) entry;
+      consumed += entry >>> 8;
+    }
+
+    // no more data in the bit stream, so no need to reload
+    while (op < outputLimit) {
+      int entry = table[(int) ((bits << consumed) >>> shift)];
+      output[op++] = (byte) entry;
+      consumed += entry >>> 8;
+    }
+
+    verify(current == start && consumed == Long.SIZE, start, "Bit stream is not fully consumed");
+  }
+
+  /**
+   * Reloads a stream whose eight loaded bytes start fewer than eight bytes after the start of the
+   * stream, as {@link BitInputStream.Loader#load} does. Returns the new index of the loaded bytes
+   * in the high 32 bits, the new number of bits consumed shifted left by one, and in the lowest bit
+   * whether the stream has reached its start. The caller loads the eight bytes at the new index.
+   */
+  static long reloadNearStart(int start, int current, int consumed) {
+    int bytes = consumed >>> 3;
+    boolean atStart;
+    if (current - bytes < start) {
+      bytes = current - start;
+      current = start;
+      atStart = true;
+    } else {
+      current -= bytes;
+      atStart = false;
+    }
+    consumed -= bytes * SIZE_OF_LONG;
+    return ((long) current << 32) | ((long) consumed << 1) | (atStart ? 1 : 0);
+  }
+
+  /** Reads the first {@code inputSize} bytes, fewer than eight, as a little-endian value. */
+  static long readTail(byte[] input, int offset, int inputSize) {
+    long bits = input[offset] & 0xFF;
+    switch (inputSize) {
+      case 7:
+        bits |= (input[offset + 6] & 0xFFL) << 48;
+      case 6:
+        bits |= (input[offset + 5] & 0xFFL) << 40;
+      case 5:
+        bits |= (input[offset + 4] & 0xFFL) << 32;
+      case 4:
+        bits |= (input[offset + 3] & 0xFFL) << 24;
+      case 3:
+        bits |= (input[offset + 2] & 0xFFL) << 16;
+      case 2:
+        bits |= (input[offset + 1] & 0xFFL) << 8;
+      default:
+        // nothing more to read
+    }
+    return bits;
+  }
+}

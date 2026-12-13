@@ -36,8 +36,8 @@ public class SnappyCompressor implements Compressor {
     verifyRange(input, inputOffset, inputLength);
     verifyRange(output, outputOffset, maxOutputLength);
 
-    return SnappyRawArrayCompressor.compress(input, inputOffset, inputOffset + inputLength, output,
-      outputOffset, outputOffset + maxOutputLength, table);
+    return SnappyRawArrayCompressor.INSTANCE.compress(input, inputOffset, inputOffset + inputLength,
+      output, outputOffset, outputOffset + maxOutputLength, table);
   }
 
   @Override
@@ -45,7 +45,7 @@ public class SnappyCompressor implements Compressor {
     if (inputBuffer.hasArray() && outputBuffer.hasArray()) {
       int inputOffset = inputBuffer.arrayOffset() + inputBuffer.position();
       int outputOffset = outputBuffer.arrayOffset() + outputBuffer.position();
-      int written = SnappyRawArrayCompressor.compress(inputBuffer.array(), inputOffset,
+      int written = SnappyRawArrayCompressor.INSTANCE.compress(inputBuffer.array(), inputOffset,
         inputOffset + inputBuffer.remaining(), outputBuffer.array(), outputOffset,
         outputOffset + outputBuffer.remaining(), table);
       outputBuffer.position(outputBuffer.position() + written);

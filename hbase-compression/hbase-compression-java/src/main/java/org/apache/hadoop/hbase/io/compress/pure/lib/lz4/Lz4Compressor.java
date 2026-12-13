@@ -40,14 +40,14 @@ public class Lz4Compressor implements Compressor {
     verifyRange(input, inputOffset, inputLength);
     verifyRange(output, outputOffset, maxOutputLength);
 
-    return Lz4RawArrayCompressor.compress(input, inputOffset, inputLength, output, outputOffset,
-      maxOutputLength, table);
+    return Lz4RawArrayCompressor.INSTANCE.compress(input, inputOffset, inputLength, output,
+      outputOffset, maxOutputLength, table);
   }
 
   @Override
   public void compress(ByteBuffer inputBuffer, ByteBuffer outputBuffer) {
     if (inputBuffer.hasArray() && outputBuffer.hasArray()) {
-      int written = Lz4RawArrayCompressor.compress(inputBuffer.array(),
+      int written = Lz4RawArrayCompressor.INSTANCE.compress(inputBuffer.array(),
         inputBuffer.arrayOffset() + inputBuffer.position(), inputBuffer.remaining(),
         outputBuffer.array(), outputBuffer.arrayOffset() + outputBuffer.position(),
         outputBuffer.remaining(), table);

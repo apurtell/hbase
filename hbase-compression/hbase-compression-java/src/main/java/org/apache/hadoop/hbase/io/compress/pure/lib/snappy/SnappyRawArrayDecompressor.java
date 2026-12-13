@@ -17,213 +17,28 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.snappy;
 
-import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
-import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
+import java.lang.invoke.MethodHandles;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Snappy block decoder specialized for byte arrays.
+ * Snappy block decoding specialized for byte arrays.
  * <p>
- * It decodes the same format as {@link SnappyRawDecompressor}, which serves every kind of memory,
- * and accepts and rejects the same inputs, but addresses memory with int indexes into the arrays,
- * so the JIT compiles plain array accesses with no dispatch on the kind of memory.
- * <p>
- * Copies are made eight bytes at a time. Short literals and copies, which are most of the elements
- * of typical data, are copied with two unconditional eight byte moves when at least {@link #SLOP}
- * bytes of input and output remain, so their common case needs no loop. A copy may write past its
- * own end, but never past the end of the decoded data recorded in the block header, and never reads
- * input past the end of the block; elements close to either end take a careful, exact path.
- * <p>
- * Format validation: every element is checked against the remaining input and output before it is
- * copied, and every copy offset against the data decoded so far. Malformed input is rejected with
- * {@link MalformedInputException}; a recorded length larger than the output is rejected with
- * {@link IllegalArgumentException}, as by {@link SnappyRawDecompressor}.
+ * It exists in one implementation per tier, see {@link Tier}, named after this interface plus the
+ * tier number. {@link #INSTANCE} is the implementation of the selected tier.
  */
 @InterfaceAudience.Private
-final class SnappyRawArrayDecompressor {
+interface SnappyRawArrayDecompressor {
 
-  /** Bytes of input and output that must remain for the unconditional sixteen byte copies. */
-  private static final int SLOP = 16;
-
-  // For a copy at a distance shorter than eight bytes, how far to move the source after the first
-  // four bytes, and back after the next four, so that the distance becomes a multiple of the
-  // pattern length of at least eight
-  private static final int[] INCREMENT_32 = { 4, 1, 2, 1, 4, 4, 4, 4 };
-  private static final int[] DECREMENT_64 = { 0, 0, 0, -1, 0, 1, 2, 3 };
-
-  private SnappyRawArrayDecompressor() {
-  }
+  /** The implementation of the selected tier. */
+  SnappyRawArrayDecompressor INSTANCE =
+    Tier.load(MethodHandles.lookup(), SnappyRawArrayDecompressor.class);
 
   /**
    * Decodes the block in {@code input[inputOffset, inputLimit)} into {@code output} starting at
    * {@code outputOffset}, writing nothing at or after {@code outputLimit}, and returns the decoded
    * length. The caller has checked that both ranges lie within their arrays.
    */
-  static int decompress(byte[] input, int inputOffset, int inputLimit, byte[] output,
-    int outputOffset, int outputLimit) {
-    // The uncompressed length, a little-endian base 128 varint of at most five bytes
-    int ip = inputOffset;
-    int expected = 0;
-    for (int shift = 0;; shift += 7) {
-      if (ip >= inputLimit) {
-        throw new MalformedInputException(ip - inputOffset, "Input is truncated");
-      }
-      int b = input[ip++];
-      if (shift == 28 && (b & 0x80) != 0) {
-        throw new MalformedInputException(ip - inputOffset,
-          "last byte of compressed length int has high bit set");
-      }
-      expected |= (b & 0x7f) << shift;
-      if ((b & 0x80) == 0) {
-        break;
-      }
-    }
-    if (expected < 0) {
-      throw new MalformedInputException(inputOffset, "negative compressed length");
-    }
-    if (expected > outputLimit - outputOffset) {
-      throw new IllegalArgumentException(String.format(
-        "Uncompressed length %s must be less than %s", expected, outputLimit - outputOffset));
-    }
-    int decoded = decodeElements(input, ip, inputLimit, output, outputOffset,
-      outputOffset + expected, inputOffset);
-    if (decoded != expected) {
-      throw new MalformedInputException(0,
-        String.format(
-          "Recorded length is %s bytes but actual length after decompression is %s bytes ",
-          expected, decoded));
-    }
-    return expected;
-  }
-
-  /**
-   * Decodes elements from {@code input[inputStart, inputLimit)} into
-   * {@code output[outputStart, outputLimit)} and returns the number of bytes decoded.
-   * {@code inputBase} is only used to report offsets.
-   */
-  @SuppressWarnings("checkstyle:MethodLength")
-  private static int decodeElements(byte[] input, int inputStart, int inputLimit, byte[] output,
-    int outputStart, int outputLimit, int inputBase) {
-    int ip = inputStart;
-    int op = outputStart;
-    while (ip < inputLimit) {
-      int tag = input[ip++] & 0xFF;
-      int kind = tag & 3;
-      if (kind == SnappyConstants.LITERAL) {
-        int length = (tag >>> 2) + 1;
-        if (length <= SLOP) {
-          if (inputLimit - ip >= SLOP && outputLimit - op >= SLOP) {
-            ByteAccess.putLong(output, op, ByteAccess.getLong(input, ip));
-            ByteAccess.putLong(output, op + 8, ByteAccess.getLong(input, ip + 8));
-            ip += length;
-            op += length;
-            continue;
-          }
-        } else if (length > 60) {
-          // The length minus one follows the tag in one to four little-endian bytes
-          int extra = length - 60;
-          if (inputLimit - ip < extra) {
-            throw new MalformedInputException(ip - inputBase);
-          }
-          int value = input[ip] & 0xFF;
-          for (int i = 1; i < extra; i++) {
-            value |= (input[ip + i] & 0xFF) << (i << 3);
-          }
-          ip += extra;
-          length = value + 1;
-          if (length <= 0) {
-            throw new MalformedInputException(ip - inputBase);
-          }
-        }
-        if (length > inputLimit - ip || length > outputLimit - op) {
-          throw new MalformedInputException(ip - inputBase);
-        }
-        if (length <= 64 && inputLimit - ip >= length + 8 && outputLimit - op >= length + 8) {
-          int i = 0;
-          do {
-            ByteAccess.putLong(output, op + i, ByteAccess.getLong(input, ip + i));
-            i += 8;
-          } while (i < length);
-        } else {
-          System.arraycopy(input, ip, output, op, length);
-        }
-        ip += length;
-        op += length;
-        continue;
-      }
-
-      int length;
-      int offset;
-      if (kind == SnappyConstants.COPY_1_BYTE_OFFSET) {
-        if (ip >= inputLimit) {
-          throw new MalformedInputException(ip - inputBase);
-        }
-        length = ((tag >>> 2) & 7) + 4;
-        offset = ((tag & 0xE0) << 3) | (input[ip++] & 0xFF);
-      } else if (kind == SnappyConstants.COPY_2_BYTE_OFFSET) {
-        if (inputLimit - ip < 2) {
-          throw new MalformedInputException(ip - inputBase);
-        }
-        length = (tag >>> 2) + 1;
-        offset = ByteAccess.getShort(input, ip) & 0xFFFF;
-        ip += 2;
-      } else {
-        if (inputLimit - ip < 4) {
-          throw new MalformedInputException(ip - inputBase);
-        }
-        length = (tag >>> 2) + 1;
-        offset = ByteAccess.getInt(input, ip);
-        ip += 4;
-      }
-      // A negative four byte offset is out of range too
-      if (offset <= 0 || offset > op - outputStart || length > outputLimit - op) {
-        throw new MalformedInputException(ip - inputBase);
-      }
-      int match = op - offset;
-      if (offset >= 8) {
-        // Eight byte moves in order are correct for any overlap at this distance
-        if (length <= SLOP && outputLimit - op >= SLOP) {
-          ByteAccess.putLong(output, op, ByteAccess.getLong(output, match));
-          ByteAccess.putLong(output, op + 8, ByteAccess.getLong(output, match + 8));
-          op += length;
-          continue;
-        }
-        if (outputLimit - op >= length + 8) {
-          int i = 0;
-          do {
-            ByteAccess.putLong(output, op + i, ByteAccess.getLong(output, match + i));
-            i += 8;
-          } while (i < length);
-          op += length;
-          continue;
-        }
-      } else if (outputLimit - op >= length + 8) {
-        // A pattern shorter than eight bytes: write its first eight bytes, after which the
-        // distance to the source is a multiple of the pattern length of at least eight bytes, and
-        // continue eight bytes at a time
-        int end = op + length;
-        output[op] = output[match];
-        output[op + 1] = output[match + 1];
-        output[op + 2] = output[match + 2];
-        output[op + 3] = output[match + 3];
-        match += INCREMENT_32[offset];
-        ByteAccess.putInt(output, op + 4, ByteAccess.getInt(output, match));
-        op += 8;
-        match -= DECREMENT_64[offset];
-        while (op < end) {
-          ByteAccess.putLong(output, op, ByteAccess.getLong(output, match));
-          op += 8;
-          match += 8;
-        }
-        op = end;
-        continue;
-      }
-      // Close to the end of the output: copy exactly, byte by byte
-      int end = op + length;
-      while (op < end) {
-        output[op++] = output[match++];
-      }
-    }
-    return op - outputStart;
-  }
+  int decompress(byte[] input, int inputOffset, int inputLimit, byte[] output, int outputOffset,
+    int outputLimit);
 }

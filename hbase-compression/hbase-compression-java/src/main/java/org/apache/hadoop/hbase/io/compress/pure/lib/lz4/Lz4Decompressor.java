@@ -31,8 +31,8 @@ public class Lz4Decompressor implements Decompressor {
     verifyRange(output, outputOffset, maxOutputLength);
 
     try {
-      return Lz4RawArrayDecompressor.decompress(input, inputOffset, inputOffset + inputLength,
-        output, outputOffset, outputOffset + maxOutputLength);
+      return Lz4RawArrayDecompressor.INSTANCE.decompress(input, inputOffset,
+        inputOffset + inputLength, output, outputOffset, outputOffset + maxOutputLength);
     } catch (IndexOutOfBoundsException e) {
       throw new MalformedInputException(inputOffset, e);
     }
@@ -46,7 +46,7 @@ public class Lz4Decompressor implements Decompressor {
       int outputOffset = outputBuffer.arrayOffset() + outputBuffer.position();
       int written;
       try {
-        written = Lz4RawArrayDecompressor.decompress(inputBuffer.array(), inputOffset,
+        written = Lz4RawArrayDecompressor.INSTANCE.decompress(inputBuffer.array(), inputOffset,
           inputOffset + inputBuffer.remaining(), outputBuffer.array(), outputOffset,
           outputOffset + outputBuffer.remaining());
       } catch (IndexOutOfBoundsException e) {

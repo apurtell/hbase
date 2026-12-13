@@ -355,24 +355,24 @@ class ZstdFrameDecompressor {
           && literalsBase instanceof byte[]
       ) {
         if (literalsLengthDecodeSource != currentLiteralsLengthTable) {
-          ZstdArraySequenceDecoder.buildDecodeTable(currentLiteralsLengthTable,
+          ZstdArraySequenceDecoder.INSTANCE.buildDecodeTable(currentLiteralsLengthTable,
             LITERALS_LENGTH_BASE, LITERALS_LENGTH_BITS, literalsLengthDecode);
           literalsLengthDecodeSource = currentLiteralsLengthTable;
         }
         if (offsetCodesDecodeSource != currentOffsetCodesTable) {
-          ZstdArraySequenceDecoder.buildDecodeTable(currentOffsetCodesTable, OFFSET_CODES_BASE,
-            OFFSET_CODES_BITS, offsetCodesDecode);
+          ZstdArraySequenceDecoder.INSTANCE.buildDecodeTable(currentOffsetCodesTable,
+            OFFSET_CODES_BASE, OFFSET_CODES_BITS, offsetCodesDecode);
           offsetCodesDecodeSource = currentOffsetCodesTable;
         }
         if (matchLengthDecodeSource != currentMatchLengthTable) {
-          ZstdArraySequenceDecoder.buildDecodeTable(currentMatchLengthTable, MATCH_LENGTH_BASE,
-            MATCH_LENGTH_BITS, matchLengthDecode);
+          ZstdArraySequenceDecoder.INSTANCE.buildDecodeTable(currentMatchLengthTable,
+            MATCH_LENGTH_BASE, MATCH_LENGTH_BITS, matchLengthDecode);
           matchLengthDecodeSource = currentMatchLengthTable;
         }
-        return ZstdArraySequenceDecoder.decode((byte[]) inputBase, (int) input, (int) inputLimit,
-          sequenceCount, literalsLengthDecode, currentLiteralsLengthTable.log2Size,
-          offsetCodesDecode, currentOffsetCodesTable.log2Size, matchLengthDecode,
-          currentMatchLengthTable.log2Size, previousOffsets, (byte[]) outputBase,
+        return ZstdArraySequenceDecoder.INSTANCE.decode((byte[]) inputBase, (int) input,
+          (int) inputLimit, sequenceCount, literalsLengthDecode,
+          currentLiteralsLengthTable.log2Size, offsetCodesDecode, currentOffsetCodesTable.log2Size,
+          matchLengthDecode, currentMatchLengthTable.log2Size, previousOffsets, (byte[]) outputBase,
           (int) outputAddress, (int) outputLimit, (int) outputAbsoluteBaseAddress,
           (byte[]) literalsBase, (int) literalsAddress, (int) literalsLimit);
       }
@@ -820,10 +820,10 @@ class ZstdFrameDecompressor {
 
     if (inputBase instanceof byte[]) {
       if (singleStream) {
-        HuffmanArrayDecoder.decodeSingleStream(huffman.getTable(), huffman.getTableLog(),
+        HuffmanArrayDecoder.INSTANCE.decodeSingleStream(huffman.getTable(), huffman.getTableLog(),
           (byte[]) inputBase, (int) input, (int) inputLimit, literals, 0, uncompressedSize);
       } else {
-        HuffmanArrayDecoder.decode4Streams(huffman.getTable(), huffman.getTableLog(),
+        HuffmanArrayDecoder.INSTANCE.decode4Streams(huffman.getTable(), huffman.getTableLog(),
           (byte[]) inputBase, (int) input, (int) inputLimit, literals, 0, uncompressedSize);
       }
     } else if (singleStream) {
