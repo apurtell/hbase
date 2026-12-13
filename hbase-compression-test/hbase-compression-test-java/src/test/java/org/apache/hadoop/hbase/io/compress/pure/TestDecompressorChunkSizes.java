@@ -20,6 +20,7 @@ package org.apache.hadoop.hbase.io.compress.pure;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -134,8 +135,9 @@ public class TestDecompressorChunkSizes {
     }
 
     // Through the compression algorithm with a pooled decompressor, as the HFile reader reads a
-    // block. A decompressor that has grown for a large chunk still reads small chunks. The
-    // algorithm is left using the Java codec, as the other tests in this module leave it.
+    // block. A decompressor that has grown for a large chunk still reads small chunks, and its
+    // buffers return to the configured size when it is reset. The algorithm is left using the
+    // Java codec, as the other tests in this module leave it.
     Configuration conf = new Configuration();
     conf.set(codecKey, codecClass.getName());
     algo.reload(conf);
@@ -143,9 +145,17 @@ public class TestDecompressorChunkSizes {
     byte[] small = text(1000);
     Decompressor decompressor = algo.getDecompressor();
     try {
+      HadoopDecompressor<?> hadoopDecompressor = (HadoopDecompressor<?>) decompressor;
+      final int configured = hadoopDecompressor.outBuf.capacity();
       assertArrayEquals(large, readAlgorithm(algo, decompressor,
         frame(compressor.get(), large, large.length, 1024 * 1024), large.length));
+      assertTrue(hadoopDecompressor.outBuf.capacity() >= 1024 * 1024,
+        "output buffer grew for a large chunk");
       decompressor.reset();
+      assertEquals(configured, hadoopDecompressor.outBuf.capacity(),
+        "output buffer size after reset");
+      assertEquals(configured, hadoopDecompressor.inBuf.capacity(),
+        "input buffer size after reset");
       assertArrayEquals(small, readAlgorithm(algo, decompressor,
         frame(compressor.get(), small, small.length, small.length), small.length));
       decompressor.reset();

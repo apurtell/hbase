@@ -34,9 +34,12 @@ public class HadoopDecompressor<T extends Decompressor>
   protected ByteBuffer inBuf, outBuf;
   protected int inLen;
   protected boolean finished;
+  /** The configured buffer size, to which buffers grown for a large chunk return on reset. */
+  private final int bufferSize;
 
   HadoopDecompressor(T decompressor, int bufferSize) {
     this.decompressor = decompressor;
+    this.bufferSize = bufferSize;
     this.inBuf = ByteBuffer.allocate(bufferSize);
     this.outBuf = ByteBuffer.allocate(bufferSize);
     this.outBuf.position(bufferSize);
@@ -73,7 +76,9 @@ public class HadoopDecompressor<T extends Decompressor>
    * configured with a larger buffer, for example by another implementation of the same format with
    * a larger default. If the chunk does not fit, the decompressed length is computed from the
    * chunk's format, the output buffer grows to hold it, and the chunk is decompressed again. The
-   * larger buffer is kept for later chunks. Malformed input fails with an IOException.
+   * larger buffer is kept for later chunks of the same stream and returns to the configured size on
+   * {@link #reset()}, so the memory a pooled decompressor holds stays in proportion to the input it
+   * is given. Malformed input fails with an IOException.
    */
   private void decompressInput() throws IOException {
     outBuf.clear();
@@ -124,8 +129,17 @@ public class HadoopDecompressor<T extends Decompressor>
     return false;
   }
 
+  /**
+   * Prepares for a new stream. Buffers that grew for large input return to the configured size.
+   */
   @Override
   public void reset() {
+    if (inBuf.capacity() != bufferSize) {
+      inBuf = ByteBuffer.allocate(bufferSize);
+    }
+    if (outBuf.capacity() != bufferSize) {
+      outBuf = ByteBuffer.allocate(bufferSize);
+    }
     inBuf.rewind();
     inBuf.limit(inBuf.capacity());
     inLen = 0;

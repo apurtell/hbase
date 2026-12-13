@@ -244,11 +244,15 @@ final class DecompressedLength {
   }
 
   /**
-   * Returns the decompressed length of a chunk of one or more Zstandard frames. Where a frame
-   * records its content size that size is used. Otherwise the frame's blocks are walked: raw and
-   * RLE blocks give their sizes, and a compressed block counts as the largest size a block may
-   * have, so the result is never less than what the frame decompresses to. A recorded content size
-   * must be consistent with the frame's blocks.
+   * Returns the decompressed length of a chunk of one or more Zstandard frames.
+   * <p>
+   * A frame that records its content size, as every frame HBase's Zstandard codecs write does,
+   * contributes exactly that size. Its block headers are still read, to find where the frame ends
+   * and to check that its blocks can hold the content size, but their contents are not examined.
+   * <p>
+   * Only for a frame without a content size, which other writers may produce, are the blocks
+   * counted instead: raw and RLE blocks give their sizes, and a compressed block counts as the
+   * largest size a block may have, so the result is never less than what the frame decompresses to.
    */
   static int zstd(ByteBuffer in) throws IOException {
     int pos = in.position();
@@ -300,6 +304,8 @@ final class DecompressedLength {
           throw malformed("Zstandard", "invalid content size");
         }
       }
+      // The most the frame's blocks can decompress to. This is the frame's length when it records
+      // no content size, and otherwise a check of the content size it records.
       long blocksSize = 0;
       boolean lastBlock;
       do {
@@ -339,11 +345,17 @@ final class DecompressedLength {
         require(pos, 4, limit, "Zstandard");
         pos += 4;
       }
-      if (contentSize > blocksSize) {
-        throw malformed("Zstandard",
-          "frame content size " + contentSize + " is more than its blocks can hold");
+      final long frameSize;
+      if (contentSize >= 0) {
+        if (contentSize > blocksSize) {
+          throw malformed("Zstandard",
+            "frame content size " + contentSize + " is more than its blocks can hold");
+        }
+        frameSize = contentSize;
+      } else {
+        frameSize = blocksSize;
       }
-      total = add(total, contentSize >= 0 ? contentSize : blocksSize, "Zstandard");
+      total = add(total, frameSize, "Zstandard");
     }
     return (int) total;
   }
