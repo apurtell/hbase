@@ -34,14 +34,18 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Decompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoCompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyDecompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Checks the Snappy and LZ4 encoders and decoders in
+ * Checks the LZ4, LZO, Snappy and Zstandard encoders and decoders in
  * {@code org.apache.hadoop.hbase.io.compress.pure.lib} at the edges of their buffers.
  * <p>
  * The kernels copy in wide moves that may run past the end of the element being copied, relying on
@@ -68,7 +72,9 @@ public class TestAircompressorKernelBounds {
 
   enum Codec {
     LZ4(Lz4Compressor::new, Lz4Decompressor::new),
-    SNAPPY(SnappyCompressor::new, SnappyDecompressor::new);
+    LZO(LzoCompressor::new, LzoDecompressor::new),
+    SNAPPY(SnappyCompressor::new, SnappyDecompressor::new),
+    ZSTD(ZstdCompressor::new, ZstdDecompressor::new);
 
     final Supplier<Compressor> compressor;
     final Supplier<Decompressor> decompressor;
@@ -455,6 +461,14 @@ public class TestAircompressorKernelBounds {
         if (codec == Codec.SNAPPY && rand.nextBoolean()) {
           // A small recorded length, so that decoding gets past the header more often
           input[0] = (byte) rand.nextInt(128);
+        }
+        if (codec == Codec.ZSTD && input.length > 6 && rand.nextBoolean()) {
+          // The magic number and a single segment frame header, so that decoding gets past them
+          input[0] = (byte) 0x28;
+          input[1] = (byte) 0xB5;
+          input[2] = (byte) 0x2F;
+          input[3] = (byte) 0xFD;
+          input[4] = (byte) 0x20;
         }
         decodeEverywhere(codec, input, rand.nextInt(200), codec + " random trial " + trial);
       }
