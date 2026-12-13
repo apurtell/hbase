@@ -18,9 +18,7 @@
 package org.apache.hbase.shaded;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import java.nio.ByteOrder;
 import org.apache.hadoop.hbase.HBaseTestingUtil;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.client.ColumnFamilyDescriptorBuilder;
@@ -82,12 +80,9 @@ public class TestShadedHBaseTestingUtility {
 
   /**
    * A table compressed with the default codec for the algorithm can be written, flushed to an
-   * HFile, and read back. The Java codecs currently run only on little-endian platforms and are not
-   * the defaults elsewhere.
+   * HFile, and read back.
    */
   private void compressedTableTest(Compression.Algorithm algo) throws Exception {
-    assumeTrue(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN,
-      "The Java codecs are the defaults only on little-endian platforms");
     TableName tableName = TableName.valueOf("test_" + algo.getName());
     byte[] family = Bytes.toBytes("cf");
     TEST_UTIL.getAdmin()

@@ -26,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.ByteOrder;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.testclassification.MiscTests;
@@ -74,12 +73,9 @@ public class TestCompressionTest {
   public void testTestCompression() {
     assertTrue(CompressionTest.testCompression("NONE"));
     assertTrue(CompressionTest.testCompression("GZ"));
-    // The default SNAPPY and LZ4 codecs are HBase's Java codecs, which hbase-server depends on.
-    // They currently run only on little-endian platforms and are not the defaults elsewhere.
-    if (ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) {
-      assertTrue(CompressionTest.testCompression("SNAPPY"));
-      assertTrue(CompressionTest.testCompression("LZ4"));
-    }
+    // The default SNAPPY and LZ4 codecs are HBase's Java codecs, which hbase-server depends on
+    assertTrue(CompressionTest.testCompression("SNAPPY"));
+    assertTrue(CompressionTest.testCompression("LZ4"));
 
     if (NativeCodeLoader.isNativeCodeLoaded()) {
       // LZO is GPL so not included in hadoop install. You need to do an extra install to pick

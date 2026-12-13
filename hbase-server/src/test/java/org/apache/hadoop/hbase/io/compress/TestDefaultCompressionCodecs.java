@@ -18,9 +18,7 @@
 package org.apache.hadoop.hbase.io.compress;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.hadoop.fs.Path;
@@ -45,10 +43,6 @@ public class TestDefaultCompressionCodecs extends HFileTestBase {
 
   @BeforeAll
   public static void setUpBeforeClass() throws Exception {
-    // The Java codecs currently run only on little-endian platforms and are not the defaults
-    // elsewhere
-    assumeTrue(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN,
-      "The Java codecs are the defaults only on little-endian platforms");
     HFileTestBase.setUpBeforeClass();
   }
 

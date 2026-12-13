@@ -18,6 +18,7 @@
 package org.apache.hadoop.hbase.io.compress.pure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -25,11 +26,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Random;
 import org.apache.hadoop.hbase.testclassification.MediumTests;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +49,9 @@ import org.junit.jupiter.api.Test;
  * checks continue to apply.
  * <p>
  * Inputs are generated deterministically from fixed seeds.
+ * <p>
+ * The upstream library runs only on little-endian platforms, so this comparison is skipped
+ * elsewhere. The HBase copy has no such restriction, and its other tests run on every platform.
  */
 @Tag(MediumTests.TAG)
 public class TestAircompressorUpstreamEquivalence {
@@ -54,6 +60,12 @@ public class TestAircompressorUpstreamEquivalence {
   private static final boolean COMPRESSED_BYTES_IDENTICAL = true;
 
   private static final long SEED = 0x48426173654c6962L;
+
+  @BeforeAll
+  public static void requireLittleEndian() {
+    assumeTrue(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN,
+      "The upstream aircompressor library requires a little-endian platform");
+  }
 
   private static final int[] BLOCK_SIZES = { 0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 100, 1000,
     4095, 4096, 4097, 65535, 65536, 65537, 131072 + 7, 262144, (1 << 20) + 13 };

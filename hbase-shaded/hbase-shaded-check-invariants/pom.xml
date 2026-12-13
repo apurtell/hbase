@@ -27,9 +27,7 @@
   classes that are in particular packages. Does the enforcement through
   the maven-enforcer-plugin and integration test.</description>
 
-  <properties>
-    <codec-check.skip>false</codec-check.skip>
-  </properties>
+  <properties/>
 
   <dependencies>
     <!-- Include here any client facing artifacts that presume
@@ -295,7 +293,6 @@
             </goals>
             <phase>integration-test</phase>
             <configuration>
-              <skip>${codec-check.skip}</skip>
               <executable>${java.home}/bin/java</executable>
               <workingDirectory>${project.build.testOutputDirectory}</workingDirectory>
               <requiresOnline>false</requiresOnline>
@@ -314,7 +311,6 @@
             </goals>
             <phase>integration-test</phase>
             <configuration>
-              <skip>${codec-check.skip}</skip>
               <executable>${java.home}/bin/java</executable>
               <workingDirectory>${project.build.testOutputDirectory}</workingDirectory>
               <requiresOnline>false</requiresOnline>
@@ -331,19 +327,6 @@
     </plugins>
   </build>
   <profiles>
-    <profile>
-      <!-- HBase's Java SNAPPY and LZ4 codecs currently run only on little-endian platforms and are
-           not the defaults elsewhere, so skip the compression codec check there. -->
-      <id>s390x-skip-codec-check</id>
-      <activation>
-        <os>
-          <arch>s390x</arch>
-        </os>
-      </activation>
-      <properties>
-        <codec-check.skip>true</codec-check.skip>
-      </properties>
-    </profile>
     <!-- Profile for building against Hadoop 3.0.0. Activate by default -->
     <profile>
       <id>hadoop-3.0</id>

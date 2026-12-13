@@ -24,11 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
-import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -1048,20 +1046,15 @@ public class TestHFileOutputFormat2 extends HFileOutputFormat2TestBase {
 
   /**
    * SNAPPY and LZ4 use HBase's Java codecs by default. Check that HFileOutputFormat2 writes HFiles
-   * with them that read back. The Java codecs currently run only on little-endian platforms and are
-   * not the defaults elsewhere.
+   * with them that read back.
    */
   @Test
   public void testConfigureCompressionSnappy() throws Exception {
-    assumeTrue(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN,
-      "The Java codecs are the defaults only on little-endian platforms");
     configureCompressionTest("snappy");
   }
 
   @Test
   public void testConfigureCompressionLz4() throws Exception {
-    assumeTrue(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN,
-      "The Java codecs are the defaults only on little-endian platforms");
     configureCompressionTest("lz4");
   }
 
