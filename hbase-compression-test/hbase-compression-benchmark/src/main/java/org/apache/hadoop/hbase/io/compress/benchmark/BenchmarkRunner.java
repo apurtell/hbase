@@ -56,6 +56,8 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * all)</li>
  * <li>--inputs: the {@link InputClass} names (default all)</li>
  * <li>--directions: COMPRESS, DECOMPRESS (default both)</li>
+ * <li>--tiers: tiers of the Java codecs, 8, 17 or 21, each measured in its own forks (default the
+ * highest the JVM supports)</li>
  * <li>--forks, --warmup-iterations, --iterations: counts (defaults 2, 4, 5)</li>
  * <li>--warmup-time, --time: milliseconds per iteration (defaults 1000, 1000)</li>
  * <li>--jvm-args: arguments for the forked JVMs (default -Xms1g,-Xmx1g)</li>
@@ -97,6 +99,7 @@ public final class BenchmarkRunner {
   private final List<Impl> impls;
   private final List<InputClass> inputs;
   private final List<Direction> directions;
+  private final String[] tiers;
   private final File outputDir;
 
   /** What loaded, keyed by suite and algorithm and implementation; value is a description. */
@@ -123,6 +126,7 @@ public final class BenchmarkRunner {
     impls = list("impls", Impl.class);
     inputs = list("inputs", InputClass.class);
     directions = list("directions", Direction.class);
+    tiers = options.getOrDefault("tiers", Tiers.DEFAULT).split(",");
     outputDir = new File(options.getOrDefault("output", "target/benchmark-results"));
   }
 
@@ -299,7 +303,8 @@ public final class BenchmarkRunner {
           + Pattern.quote(run.suite.benchmarkClass.getName() + "." + run.direction.method()) + "$")
         .param("algorithm", run.algo.name()).param("impl", run.impl.name())
         .param("input", run.inputs.stream().map(Enum::name).toArray(String[]::new))
-        .forks(intOption("forks", 2)).warmupIterations(intOption("warmup-iterations", 4))
+        .param("tier", tiers).forks(intOption("forks", 2))
+        .warmupIterations(intOption("warmup-iterations", 4))
         .warmupTime(TimeValue.milliseconds(intOption("warmup-time", 1000)))
         .measurementIterations(intOption("iterations", 5))
         .measurementTime(TimeValue.milliseconds(intOption("time", 1000))).jvmArgs(jvmArgs)
@@ -314,6 +319,7 @@ public final class BenchmarkRunner {
 
   /** One measured row, in MB/s of uncompressed data. */
   private static final class Row {
+    final String tier;
     final Suite suite;
     final Algo algo;
     final Impl impl;
@@ -322,8 +328,9 @@ public final class BenchmarkRunner {
     final double mbps;
     final double errorMbps;
 
-    Row(Suite suite, Algo algo, Impl impl, InputClass input, Direction direction, double mbps,
-      double errorMbps) {
+    Row(String tier, Suite suite, Algo algo, Impl impl, InputClass input, Direction direction,
+      double mbps, double errorMbps) {
+      this.tier = tier;
       this.suite = suite;
       this.algo = algo;
       this.impl = impl;
@@ -351,8 +358,8 @@ public final class BenchmarkRunner {
       if (Double.isNaN(error)) {
         error = 0;
       }
-      rows.add(
-        new Row(suite, algo, impl, input, direction, score * bytes / 1e6, error * bytes / 1e6));
+      rows.add(new Row(r.getParams().getParam("tier"), suite, algo, impl, input, direction,
+        score * bytes / 1e6, error * bytes / 1e6));
     }
     return rows;
   }
@@ -366,12 +373,12 @@ public final class BenchmarkRunner {
   }
 
   private String csv(List<Row> rows) {
-    StringBuilder sb = new StringBuilder(
-      "suite,algorithm,impl,input,direction,mb_per_s,error_mb_per_s,uncompressed_bytes,ratio\n");
+    StringBuilder sb = new StringBuilder("tier,suite,algorithm,impl,input,direction,mb_per_s,"
+      + "error_mb_per_s,uncompressed_bytes,ratio\n");
     for (Row r : rows) {
-      sb.append(String.format(Locale.ROOT, "%s,%s,%s,%s,%s,%.1f,%.1f,%d,%s%n", r.suite, r.algo,
-        r.impl, r.input, r.direction, r.mbps, r.errorMbps, Inputs.get(r.input).getData().length,
-        ratio(r.suite, r.algo, r.impl, r.input)));
+      sb.append(String.format(Locale.ROOT, "%s,%s,%s,%s,%s,%s,%.1f,%.1f,%d,%s%n", r.tier, r.suite,
+        r.algo, r.impl, r.input, r.direction, r.mbps, r.errorMbps,
+        Inputs.get(r.input).getData().length, ratio(r.suite, r.algo, r.impl, r.input)));
     }
     return sb.toString();
   }
@@ -409,12 +416,22 @@ public final class BenchmarkRunner {
       sb.append("- ").append(input).append(": ").append(Inputs.get(input).getData().length)
         .append(" bytes, ").append(Inputs.get(input).getRecordCount()).append(" record(s)\n");
     }
+    for (String tier : tiers) {
+      List<Row> tierRows =
+        rows.stream().filter(r -> tier.equals(r.tier)).collect(Collectors.toList());
+      suiteTables(sb, tierRows, Tiers.DEFAULT.equals(tier) ? "" : " (tier " + tier + ")");
+    }
+    return sb.toString();
+  }
+
+  private void suiteTables(StringBuilder sb, List<Row> rows, String heading) {
     Map<String, Row> index = new HashMap<>();
     for (Row r : rows) {
       index.put(key(r.suite, r.algo, r.impl, r.input, r.direction), r);
     }
     for (Suite suite : suites) {
-      sb.append("\n## ").append(suite == Suite.KERNEL ? "Kernel" : "HBase path").append("\n");
+      sb.append("\n## ").append(suite == Suite.KERNEL ? "Kernel" : "HBase path").append(heading)
+        .append("\n");
       for (Algo algo : algos) {
         List<Impl> present = new ArrayList<>();
         for (Impl impl : impls) {
@@ -479,7 +496,6 @@ public final class BenchmarkRunner {
         }
       }
     }
-    return sb.toString();
   }
 
   private String availabilityReport() {

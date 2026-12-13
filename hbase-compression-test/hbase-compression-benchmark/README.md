@@ -66,6 +66,7 @@ Options are passed as `--name=value`, lists separated by commas:
 | `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM` |
 | `--inputs` | all | input classes, see below |
 | `--directions` | both | `COMPRESS,DECOMPRESS` |
+| `--tiers` | the JVM's highest | tiers of the Java codecs to measure, `8,17,21`, each in its own forks |
 | `--forks` | 2 | JMH forks per benchmark |
 | `--warmup-iterations`, `--warmup-time` | 4, 1000 ms | JMH warmup |
 | `--iterations`, `--time` | 5, 1000 ms | JMH measurement |

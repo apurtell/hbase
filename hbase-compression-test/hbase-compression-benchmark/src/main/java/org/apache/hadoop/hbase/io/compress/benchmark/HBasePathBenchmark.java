@@ -52,11 +52,16 @@ public class HBasePathBenchmark {
   @Param({ "BLOCK_KV" })
   public String input;
 
+  /** The tier of the Java codecs, or {@link Tiers#DEFAULT}. */
+  @Param({ Tiers.DEFAULT })
+  public String tier;
+
   private HBasePath path;
   private boolean canCompress;
 
   @Setup(Level.Trial)
   public void setup() throws Exception {
+    Tiers.force(tier);
     Algo algo = Algo.valueOf(algorithm);
     Impl i = Impl.valueOf(impl);
     path = HBasePath.open(algo, i, InputClass.valueOf(input));
