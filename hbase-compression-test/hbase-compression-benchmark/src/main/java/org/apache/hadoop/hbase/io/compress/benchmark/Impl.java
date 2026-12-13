@@ -33,7 +33,23 @@ public enum Impl {
    * decompressed through the stream path. Only meaningful for the HBase path of codecs that have a
    * ByteBuff decompressor.
    */
-  JNI_STREAM;
+  JNI_STREAM,
+  /**
+   * HBase's Java code through its ByteBuffer API with direct buffers on both sides. Kernel suite
+   * only.
+   */
+  JAVA_DIRECT,
+  /**
+   * HBase's Java code through its byte array API, measured after the same code has also been run
+   * through its ByteBuffer API with direct buffers in the same JVM, as a server that uses both
+   * would. Kernel suite only.
+   */
+  JAVA_MIXED;
+
+  /** Whether this is one of the ways of calling HBase's Java code. */
+  public boolean isJava() {
+    return this == JAVA || this == JAVA_DIRECT || this == JAVA_MIXED;
+  }
 
   /** The codec class configured for an algorithm when measuring through Compression.Algorithm. */
   public String codecClassName(Algo algo) {

@@ -52,7 +52,7 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * <ul>
  * <li>--suites: KERNEL, HBASE (default both)</li>
  * <li>--algorithms: SNAPPY, LZ4, LZO, ZSTD_1, ZSTD_3, ZSTD_9 (default all)</li>
- * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM (default all)</li>
+ * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM, JAVA_DIRECT, JAVA_MIXED (default all)</li>
  * <li>--inputs: the {@link InputClass} names (default all)</li>
  * <li>--directions: COMPRESS, DECOMPRESS (default both)</li>
  * <li>--forks, --warmup-iterations, --iterations: counts (defaults 2, 4, 5)</li>
@@ -154,6 +154,9 @@ public final class BenchmarkRunner {
     }
     if (impl == Impl.JNI) {
       return algo != Algo.LZO;
+    }
+    if (impl == Impl.JAVA_DIRECT || impl == Impl.JAVA_MIXED) {
+      return suite == Suite.KERNEL;
     }
     return true;
   }
@@ -455,7 +458,7 @@ public final class BenchmarkRunner {
             if (mbps.isEmpty()) {
               continue;
             }
-            Double fastestOther = mbps.entrySet().stream().filter(e -> e.getKey() != Impl.JAVA)
+            Double fastestOther = mbps.entrySet().stream().filter(e -> !e.getKey().isJava())
               .map(Map.Entry::getValue).max(Double::compare).orElse(null);
             line.append(' ').append(pct(mbps.get(Impl.JAVA), mbps.get(Impl.JNI))).append(" | ")
               .append(pct(mbps.get(Impl.JAVA), fastestOther)).append(" |");

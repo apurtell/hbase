@@ -21,6 +21,7 @@ import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdCompressCtx;
 import com.github.luben.zstd.ZstdDecompressCtx;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
@@ -42,7 +43,8 @@ import org.xerial.snappy.Snappy;
 
 /**
  * A compression kernel: one buffer in, one buffer out, called as directly as each implementation
- * allows. All implementations work on heap byte arrays.
+ * allows. All implementations work on heap byte arrays, except {@link Impl#JAVA_DIRECT}, which the
+ * benchmark calls through {@link DirectJavaKernel}'s direct buffer methods.
  */
 @InterfaceAudience.Private
 public abstract class KernelCodec {
@@ -73,22 +75,20 @@ public abstract class KernelCodec {
   public static KernelCodec create(Algo algo, Impl impl) throws Exception {
     switch (impl) {
       case JAVA:
-        switch (algo.getAlgorithm()) {
-          case SNAPPY:
-            return new JavaKernel(new SnappyCompressor(), new SnappyDecompressor(), true);
-          case LZ4:
-            return new JavaKernel(new Lz4Compressor(), new Lz4Decompressor(), true);
-          case LZO:
-            return new JavaKernel(new LzoCompressor(), new LzoDecompressor(), true);
-          case ZSTD:
-            // The Java Zstandard compressor implements only the double-fast strategy and offers
-            // only the default level. It decompresses frames written at any level.
-            return new JavaKernel(new ZstdCompressor(), new ZstdDecompressor(),
-              algo.getLevel() == Algo.ZSTD_DEFAULT_LEVEL);
-          default:
-            break;
+      case JAVA_MIXED: {
+        JavaKernel kernel = javaKernel(algo);
+        if (kernel != null) {
+          return kernel;
         }
         break;
+      }
+      case JAVA_DIRECT: {
+        JavaKernel kernel = javaKernel(algo);
+        if (kernel != null) {
+          return new DirectJavaKernel(kernel);
+        }
+        break;
+      }
       case JNI:
         switch (algo.getAlgorithm()) {
           case SNAPPY:
@@ -117,6 +117,24 @@ public abstract class KernelCodec {
         break;
     }
     throw new UnsupportedOperationException("No " + impl + " kernel for " + algo);
+  }
+
+  private static JavaKernel javaKernel(Algo algo) {
+    switch (algo.getAlgorithm()) {
+      case SNAPPY:
+        return new JavaKernel(new SnappyCompressor(), new SnappyDecompressor(), true);
+      case LZ4:
+        return new JavaKernel(new Lz4Compressor(), new Lz4Decompressor(), true);
+      case LZO:
+        return new JavaKernel(new LzoCompressor(), new LzoDecompressor(), true);
+      case ZSTD:
+        // The Java Zstandard compressor implements only the double-fast strategy and offers
+        // only the default level. It decompresses frames written at any level.
+        return new JavaKernel(new ZstdCompressor(), new ZstdDecompressor(),
+          algo.getLevel() == Algo.ZSTD_DEFAULT_LEVEL);
+      default:
+        return null;
+    }
   }
 
   /** HBase's Java code, through its byte array API. */
@@ -155,6 +173,74 @@ public abstract class KernelCodec {
     public String describe() {
       return compressor.getClass().getSimpleName() + "/" + decompressor.getClass().getSimpleName()
         + (canCompress ? "" : " (decompression only at this level)");
+    }
+  }
+
+  /**
+   * HBase's Java code, through its ByteBuffer API with direct buffers. The byte array methods copy
+   * through direct buffers and are only for checks; the benchmark calls the ByteBuffer methods.
+   */
+  static final class DirectJavaKernel extends KernelCodec {
+    private final JavaKernel kernel;
+
+    DirectJavaKernel(JavaKernel kernel) {
+      this.kernel = kernel;
+    }
+
+    /** A direct buffer holding a copy of {@code src[0, length)}, positioned at zero. */
+    static ByteBuffer direct(byte[] src, int length) {
+      ByteBuffer buffer = ByteBuffer.allocateDirect(length);
+      buffer.put(src, 0, length).flip();
+      return buffer;
+    }
+
+    /** Compresses src (from zero to its limit) into dst, and returns the compressed length. */
+    public int compress(ByteBuffer src, ByteBuffer dst) {
+      src.rewind();
+      dst.clear();
+      kernel.compressor.compress(src, dst);
+      return dst.position();
+    }
+
+    /** Decompresses src (from zero to its limit) into dst, and returns the length written. */
+    public int decompress(ByteBuffer src, ByteBuffer dst) {
+      src.rewind();
+      dst.clear();
+      kernel.decompressor.decompress(src, dst);
+      return dst.position();
+    }
+
+    @Override
+    public int maxCompressedLength(int length) {
+      return kernel.maxCompressedLength(length);
+    }
+
+    @Override
+    public int compress(byte[] src, int srcLength, byte[] dst) {
+      ByteBuffer out = ByteBuffer.allocateDirect(dst.length);
+      int n = compress(direct(src, srcLength), out);
+      out.flip();
+      out.get(dst, 0, n);
+      return n;
+    }
+
+    @Override
+    public int decompress(byte[] src, int srcLength, byte[] dst, int dstLength) {
+      ByteBuffer out = ByteBuffer.allocateDirect(dstLength);
+      int n = decompress(direct(src, srcLength), out);
+      out.flip();
+      out.get(dst, 0, n);
+      return n;
+    }
+
+    @Override
+    public boolean canCompress() {
+      return kernel.canCompress();
+    }
+
+    @Override
+    public String describe() {
+      return kernel.describe() + " (direct ByteBuffers)";
     }
   }
 

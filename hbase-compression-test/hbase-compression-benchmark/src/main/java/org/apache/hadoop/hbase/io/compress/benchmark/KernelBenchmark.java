@@ -18,6 +18,7 @@
 package org.apache.hadoop.hbase.io.compress.benchmark;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import org.apache.yetus.audience.InterfaceAudience;
@@ -39,6 +40,11 @@ import org.openjdk.jmh.annotations.State;
  * {@link Algo#getReferenceImpl()}), so all decoders of an algorithm do the same work. Setup checks
  * that each implementation reproduces the input from that data, and that the reference
  * implementation reproduces the input from this implementation's compressed output.
+ * <p>
+ * {@link Impl#JAVA_DIRECT} is measured on direct buffers holding the same bytes. For
+ * {@link Impl#JAVA_MIXED}, setup first runs the Java code alternately through its byte array API
+ * and through its ByteBuffer API with direct buffers, so that the code measured afterwards on byte
+ * arrays has been compiled for both kinds of memory.
  */
 @InterfaceAudience.Private
 @State(Scope.Thread)
@@ -62,10 +68,20 @@ public class KernelBenchmark {
   private byte[] referenceCompressed;
   private byte[] decompressBuffer;
 
+  private KernelCodec.DirectJavaKernel direct;
+  private ByteBuffer directData;
+  private ByteBuffer directCompressBuffer;
+  private ByteBuffer directReferenceCompressed;
+  private ByteBuffer directDecompressBuffer;
+
+  /** How long JAVA_MIXED setup runs both APIs before measuring. */
+  private static final long MIXED_SETUP_NANOS = TimeUnit.SECONDS.toNanos(3);
+
   @Setup(Level.Trial)
   public void setup() throws Exception {
     Algo algo = Algo.valueOf(algorithm);
-    codec = KernelCodec.create(algo, Impl.valueOf(impl));
+    Impl theImpl = Impl.valueOf(impl);
+    codec = KernelCodec.create(algo, theImpl);
     data = Inputs.get(InputClass.valueOf(input)).getData();
     referenceCompressed = referenceCompress(algo, data);
     decompressBuffer = new byte[data.length];
@@ -81,6 +97,47 @@ public class KernelBenchmark {
       int m = reference.decompress(compressBuffer, c, check, check.length);
       check(m == data.length && Arrays.equals(data, check),
         "reference decompression of this output");
+    }
+    if (theImpl == Impl.JAVA_DIRECT) {
+      direct = (KernelCodec.DirectJavaKernel) codec;
+      setupDirect(direct);
+    } else if (theImpl == Impl.JAVA_MIXED) {
+      KernelCodec.DirectJavaKernel other =
+        (KernelCodec.DirectJavaKernel) KernelCodec.create(algo, Impl.JAVA_DIRECT);
+      setupDirect(other);
+      long end = System.nanoTime() + MIXED_SETUP_NANOS;
+      while (System.nanoTime() < end) {
+        if (compressBuffer != null) {
+          other.compress(directData, directCompressBuffer);
+          compress();
+        }
+        other.decompress(directReferenceCompressed, directDecompressBuffer);
+        decompress();
+      }
+    }
+  }
+
+  /** Direct buffers with the same contents as the arrays, checked through the kernel. */
+  private void setupDirect(KernelCodec.DirectJavaKernel kernel) throws IOException {
+    directData = KernelCodec.DirectJavaKernel.direct(data, data.length);
+    directReferenceCompressed =
+      KernelCodec.DirectJavaKernel.direct(referenceCompressed, referenceCompressed.length);
+    directDecompressBuffer = ByteBuffer.allocateDirect(data.length);
+    int n = kernel.decompress(directReferenceCompressed, directDecompressBuffer);
+    byte[] out = new byte[n];
+    directDecompressBuffer.flip();
+    directDecompressBuffer.get(out);
+    check(Arrays.equals(data, out), "direct buffer decompression of the reference output");
+    if (compressBuffer != null) {
+      directCompressBuffer = ByteBuffer.allocateDirect(compressBuffer.length);
+      int c = kernel.compress(directData, directCompressBuffer);
+      byte[] compressed = new byte[c];
+      directCompressBuffer.flip();
+      directCompressBuffer.get(compressed);
+      byte[] arrayCompressed =
+        Arrays.copyOf(compressBuffer, codec.compress(data, data.length, compressBuffer));
+      check(Arrays.equals(arrayCompressed, compressed),
+        "direct buffer compression matches byte array compression");
     }
   }
 
@@ -104,11 +161,17 @@ public class KernelBenchmark {
     if (compressBuffer == null) {
       throw new UnsupportedOperationException(codec.describe());
     }
+    if (direct != null) {
+      return direct.compress(directData, directCompressBuffer);
+    }
     return codec.compress(data, data.length, compressBuffer);
   }
 
   @Benchmark
   public int decompress() throws IOException {
+    if (direct != null) {
+      return direct.decompress(directReferenceCompressed, directDecompressBuffer);
+    }
     return codec.decompress(referenceCompressed, referenceCompressed.length, decompressBuffer,
       decompressBuffer.length);
   }
