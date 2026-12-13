@@ -1,0 +1,251 @@
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
+# Compression codec conformance suite
+
+This module checks that the pure Java codecs in `hbase-compression-java` interoperate
+with the codecs HBase deployments use today. It holds tests only and is not shipped.
+
+## The claim
+
+For each algorithm (SNAPPY, LZ4, LZO, ZSTD, BZIP2), the Java codec reads what every existing
+codec of the same format writes, and every existing codec reads what the Java codec writes,
+wherever the existing codecs interoperate with each other. This holds on every surface through
+which HBase uses a codec, for every item of the test corpus.
+
+"Wherever the existing codecs interoperate with each other" matters. The suite does not assume
+how the existing codecs relate to each other. It measures it in the same run. Where existing codecs
+fail with each other, the failure is reported as a fact about them, with the reason, and is not
+counted against the Java codec. The Java readers get no such allowance: they must read every
+item from every writer of their format.
+
+## The codecs
+
+"Today's codecs" are the codecs that HBase as of commit 84030cd235a, with Hadoop 3.4.3, uses or
+offers for each `Compression.Algorithm`:
+
+| Algorithm | Java codec under test | Existing codecs |
+|---|---|---|
+| SNAPPY | `pure.SnappyCodec` | HBase's earlier aircompressor codec on upstream aircompressor 2.0.3 (`airlift`); `xerial.SnappyCodec` (snappy-java); Hadoop `SnappyCodec` |
+| LZ4 | `pure.Lz4Codec` | `airlift`; `lz4.Lz4Codec` (lz4-java); Hadoop `Lz4Codec`, plain and with LZ4 HC |
+| LZO | `pure.LzoCodec` | `airlift` only (see below) |
+| ZSTD | `pure.ZstdCodec`, at level 3 and as writer at levels -5 to 22 | `airlift`; `zstd.ZstdCodec` (zstd-jni) at level 3 and at levels -5 to 22; Hadoop `ZStandardCodec` (native) |
+| BZIP2 | `pure.BZip2Codec`, at block size 9 and as writer at block size 1 | Hadoop `BZip2Codec` in pure Java mode, and in native mode at block sizes 9 and 1 |
+
+Notes on the existing codecs, all established by running them, not by reading their
+documentation:
+
+- `airlift` is a copy, under `src/test/java/.../conformance/airlift`, of the HBase aircompressor
+  codec classes as they were before `hbase-compression-java` carried its own copy of the
+  codec library. The copy runs on the upstream `io.airlift:aircompressor` 2.0.3 artifact. Only the
+  package differs, plus one change: the reference compressor no longer implements HBase's
+  `CanReinit`, which this branch removed. Its `reinit(Configuration)`, required by Hadoop's
+  `Compressor` interface, only resets the compressor.
+- In Hadoop 3.4.3, `SnappyCodec` is built on snappy-java and `Lz4Codec` on lz4-java. Neither uses
+  libhadoop, so both always run.
+- Hadoop `ZStandardCodec` needs libhadoop. It writes one plain Zstandard stream, not the block
+  stream framing HBase's ZSTD codecs use, so it is listed as a different format. Its pairs with the
+  block stream codecs are tested as expected-incompatible on a few small items.
+- Hadoop `BZip2Codec` in pure Java mode cannot be used through `Compression.Algorithm`. Its
+  placeholder compressor and decompressor throw `UnsupportedOperationException` from `finished()`
+  and `reset()`, which `Compression.Algorithm` calls on everything it takes from the pool. So on
+  the HFile block and WAL value surfaces it is reported as n/a, with that reason, and
+  `TestBZip2Conformance` checks that the reason still holds. It is tested on the codec stream
+  and RPC surfaces.
+- Block stream readers need a buffer at least as large as the writer's chunks. With a 64 KiB
+  reader buffer and a 256 KiB writer buffer, every existing reader fails on chunks larger than its
+  buffer, including chunks written by its own codec. The Java readers read those chunks too.
+- `hadoop-lzo` is not included. It is licensed under the GPL, so it cannot be a dependency of an
+  Apache project, even at test scope. The Java LZO codec is tested against the earlier HBase
+  aircompressor LZO codec, which writes the same format.
+
+## The surfaces
+
+Each surface goes through the classes HBase itself uses:
+
+| Surface | What it exercises |
+|---|---|
+| `STREAM` | the codec's block compression stream and decompression stream, as created by the codec, with the default buffer of 256 KiB |
+| `STREAM_PIECEWISE` | the same, with writes and reads of 1 to 8191 bytes |
+| `STREAM_BUFFER_64K` | the same, with a non-default 64 KiB buffer on both sides |
+| `STREAM_W64K_R256K`, `STREAM_W256K_R64K` | the same, with different writer and reader buffers |
+| `HFILE_BLOCK` | HFile blocks, through `HFileBlockDefaultEncodingContext` and `HFileBlockDefaultDecodingContext`, decompressing through the stream |
+| `HFILE_BLOCK_BYTEBUFF` | the same, decompressing through the codec's `ByteBuffDecompressor` into direct buffers |
+| `HFILE_BLOCK_BYTEBUFF_MULTI` | the same, with input and output split over several direct buffers |
+| `WAL_VALUE` | WAL value compression, through the WAL `CompressionContext` value compressor |
+| `RPC_CELL_BLOCK` | RPC cell blocks, through the RPC `CellBlockBuilder` with `KeyValueCodec` |
+
+The block stream and ByteBuff surfaces do not apply to bzip2. Writer variants that differ only in
+settings, such as Zstandard levels, run only on the codec stream surfaces. The other surfaces take
+compressors from HBase's codec pool, which is shared by every configuration of a codec class.
+
+## The corpus
+
+`Corpus` generates about 16.5 MB in 97 items. Generation is deterministic: fixed seeds, no clock,
+nothing that depends on the host. Each item has a stable name. Its length and SHA-256 are recorded
+in `src/test/resources/conformance/corpus-manifest.tsv`, and `TestCorpus` checks them. The items:
+
+- sizes around every framing and buffer boundary: empty, one byte, powers of two, and one less
+  and one more than each block stream maximum (B/6+32 overhead, Hadoop LZ4's B/255+16, zstd-jni's
+  compressBound) at 64 KiB and 256 KiB buffers, plus multiples of them and 1,000,000 bytes;
+- zeros, one repeated byte, short and long period repeats, random data, low entropy symbols,
+  skewed distributions;
+- text: a byte-for-byte copy of `hbase-default.xml` from this repository as of commit
+  028de4a4366, kept under `src/test/resources/conformance/text/`, and tiled text;
+- HBase data: HFile data blocks with and without tags, with FAST_DIFF and PREFIX encoding, and
+  with cells larger than a chunk; WAL values and WAL edit cells; RPC cell blocks;
+- format probes: matches at the maximum offset and length, incompressible data around 64 KiB, and
+  inputs that select Zstandard raw, RLE and compressed blocks, repeated offsets and literal-heavy
+  sequences;
+- bzip2: long runs, repetitive input, and sizes one below, at and one above the block limit for
+  block sizes 1 and 9.
+
+## Golden vectors
+
+The live matrix runs only the codecs that load on the test host. The golden vectors cover the
+rest. They are output written by today's codecs, committed under
+`src/test/resources/conformance/golden/`:
+
+- stream vectors: a few corpus items, compressed by every existing codec of the Java codec's format
+  (plus zstd-jni at levels 1 and 19), and one item written with a 64 KiB buffer;
+- one small complete HFile per algorithm with tags and no encoding, and one without tags with
+  FAST_DIFF, written by the HFile writer;
+- one small WAL per algorithm, with WAL compression and value compression, written by the WAL
+  writer.
+
+The HFiles and WALs are written by the codec that HBase used by default for the algorithm, where
+that codec writes the block stream format. Otherwise they are written by the existing codec HBase
+provides: Hadoop's codecs for SNAPPY and LZ4, `airlift` for LZO, zstd-jni for ZSTD, and Hadoop's
+native bzip2 for BZIP2.
+
+`TestGoldenVectors` reads every vector with the Java codec: stream vectors through the stream,
+HFiles through `HFile.createReader` with ByteBuff decompression on and off, and WALs through
+`WALFactory.createStreamReader`. Their plain content is regenerated and compared, by SHA-256, with
+the manifest.
+
+`golden/manifest.tsv` records, for each vector: the algorithm, the producing codec and its class,
+the library and version, the framing and the surface it went through, the parameters, the plain
+content, and the length and SHA-256 of both the plain and the compressed bytes. It also records
+the environment the vectors were generated in.
+
+The vectors were generated with the Hadoop native library loaded, so they include Hadoop's
+native bzip2 output. To regenerate them:
+
+```
+M=hbase-compression-test/hbase-compression-test-conformance
+mvn test -pl $M -Dtest=GoldenVectorGenerator -Dconformance.golden.generate=true \
+  -Dconformance.export.dir=$PWD/$M/src/test/resources/conformance
+```
+
+Run this with libhadoop on `LD_LIBRARY_PATH`, as described below. Vectors whose producer cannot
+load are not written, and the run logs which. Production is deterministic: the HFile creation time
+and the WAL write times are fixed. `TestGoldenVectorsReproducible` produces every vector again
+with whatever producers are available and requires byte-identical output.
+
+## Negative controls
+
+`TestNegativeControl` checks that the suite would notice a problem. A golden vector with one byte
+changed, or truncated, must be reported. In the live matrix, a reader that returns one wrong byte
+and a writer that writes one must fail their cells.
+
+## Running
+
+Default run, without the Hadoop native library:
+
+```
+mvn test -pl hbase-compression-test/hbase-compression-test-conformance
+```
+
+The Hadoop native codecs (Hadoop's native Zstandard and bzip2) cannot load, so their cells are
+reported as skipped, never as passed. `testAllCodecsLoaded` is also skipped in the test results,
+with the list of missing codecs.
+
+With the Hadoop native library, put the directory that holds libhadoop and its dependencies on
+the library path. For example, with a Hadoop 3.4.3 distribution:
+
+```
+LD_LIBRARY_PATH=$HADOOP_HOME/lib/native \
+  mvn test -pl hbase-compression-test/hbase-compression-test-conformance
+```
+
+The report then shows the Hadoop native library as loaded, with the codecs it provides.
+
+The system property `hbase.io.compress.pure.tier` (8, 17 or 21) is set in one place, the
+surefire configuration of this module, from `-Dconformance.tier=<tier>`. It is recorded in the
+report, and its name is part of the report's name, so runs for different tiers do not overwrite
+each other. The suite itself does not depend on it.
+
+## Reading the report
+
+Each run writes `target/conformance/report-tier-<tier>.md`, where `<tier>` is `unset` when no
+tier is given. The report starts with the environment: JVM, OS, the Hadoop version and whether
+libhadoop and its codecs loaded, and the versions of snappy-java, lz4-java, zstd-jni and
+aircompressor. Then come the totals and one section per algorithm. Each section has:
+
+- a table of the codecs: role (new or existing), class, settings, format, library, and why it did
+  not load, if it did not;
+- one row per cell, that is per writer, reader and surface, with the number of items and bytes,
+  the result, and details;
+- notes, including every reduction of the item set and every established incompatibility among
+  the existing codecs.
+
+The results are:
+
+- `pass`: every item decompressed to its original bytes;
+- `FAIL`: at least one item did not, and the detail names up to three of them with the error;
+- `skipped`: the writer or reader could not be loaded here, with the reason;
+- `expected-incompatible`: either the two codecs write different formats and every item tried
+  failed, or, for an existing reader, the items listed also fail with the existing writers of its
+  format. In a cell where only some items are expected to fail, those items are reported in a
+  separate row.
+- `n/a`: the surface does not apply to the codec, with the reason.
+
+A golden vector section follows, with one row per producer and kind of vector.
+
+## Byte identity
+
+Interoperability is about reading. The suite does not require that the Java codecs write the same
+bytes as the existing codecs. For Snappy, LZ4 and LZO, encoders legitimately differ, and the suite
+never compares their output.
+
+For Zstandard, byte identity with the reference implementation is a property of the level
+compressor. `TestZstdLevelCompressor`, in `hbase-compression-test-java`, checks every
+level against zstd-jni 1.5.7, and this suite does not repeat that check. The exception is level 3,
+the default. At level 3 the codec uses the original aircompressor compressor, whose output is valid
+but not byte-identical to the reference, so codec output at level 3 is not identical to zstd-jni's.
+
+For bzip2, `TestBZip2Conformance` measures, for a set of items, whether the Java codec writes the
+same bytes as Hadoop's pure Java codec and, with libhadoop, its native codec. It records the result
+in the report and asserts nothing.
+
+## Not covered
+
+- `hadoop-lzo`, which is GPL licensed (see above).
+- Brotli: there is no new Java Brotli codec, so there is nothing to compare.
+- Zstandard dictionaries: zstd-jni's codec supports a dictionary
+  (`hbase.io.compress.zstd.dictionary`), and the Java codec does not. Data written with a
+  dictionary is not readable by the Java codec.
+- Hadoop's `ZStandardCodec` format, which differs from HBase's block stream format (see above).
+- Other operating systems and architectures, other Hadoop versions, and other versions of the
+  native libraries than the ones recorded in the report.
+
+## Run time
+
+A run takes about a minute on a recent aarch64 machine, with or without the native library. To bound run time, Zstandard writers at levels 6 and 9 compress only items of
+up to 256 KiB + 1, and those at levels 13 and above only items of up to 64 KiB + 1. bzip2 skips
+the larger block stream boundary items. Each reduction is listed in the report.
