@@ -113,9 +113,6 @@ final class ZstdMatchState {
   final int[] curRep = new int[ZSTD_REP_NUM];
   final int[] newReps = new int[ZSTD_REP_NUM];
   final int[] tmpRep = new int[ZSTD_REP_NUM];
-  /** matches of the binary tree search of btlazy2, created on first use */
-  int[] btMatchOff;
-  int[] btMatchLen;
 
   /** first index of the next frame: above every index the current frame can write */
   private int nextFrameIndex = ZSTD_WINDOW_START_INDEX;

@@ -56,17 +56,13 @@ import org.apache.yetus.audience.InterfaceAudience;
  * The lazy family of block compressors (greedy, lazy, lazy2 and btlazy2) for a single segment
  * without dictionary, with their match finders: the row-based match finder (ZSTD_RowFindBestMatch),
  * the hash chain (ZSTD_HcFindBestMatch), and the binary tree of the optimal parser (ZSTD_insertBt1,
- * ZSTD_insertBtAndGetAllMatches), which is also used by {@link ZstdOptParser}.
+ * ZSTD_insertBtAndGetAllMatches), which is used by {@link ZstdOptParser}. btlazy2 uses the
+ * deferred-sort binary tree of {@link ZstdDubtMatchFinder}, as the reference does.
  * <p>
  * As in the reference, greedy, lazy and lazy2 use the row-based match finder when windowLog is
  * above 14 and the hash chain otherwise. Tags in a row are compared eight at a time within a long,
  * the portable form of the reference's SIMD comparison, which gives the same candidates. The hash
  * salt is the one of a newly created reference context.
- * <p>
- * One match finder choice differs from the reference: btlazy2 uses the binary tree of the optimal
- * parser in place of the reference's deferred-sort binary tree. Both are binary trees over the same
- * window and give similar candidates, but output for btlazy2 is not byte-identical with the
- * reference.
  */
 @InterfaceAudience.Private
 final class ZstdLazyMatchFinders {
@@ -581,23 +577,6 @@ final class ZstdLazyMatchFinders {
       rep, ll0, lengthToBeat, mls);
   }
 
-  /** Binary tree best match for btlazy2: the longest match found at ip, without repcodes. */
-  private static int btFindBestMatch(ZstdMatchState ms, int ip, int iLimit, int[] offBasePtr,
-    int[] matchOff, int[] matchLen) {
-    final int mls = Math.max(4, Math.min(ms.cParams.minMatch, 6));
-    if (ip < ms.base + ms.nextToUpdate) {
-      return 0;
-    }
-    updateTree(ms, ip, iLimit, mls);
-    int n =
-      insertBtAndGetAllMatches(matchOff, matchLen, ms, null, ip, iLimit, false, null, 0, 4, mls);
-    if (n == 0) {
-      return 0;
-    }
-    offBasePtr[0] = matchOff[n - 1];
-    return matchLen[n - 1];
-  }
-
   // ------------------------------------------------------------------------------------------
   // Lazy parser (ZSTD_compressBlock_lazy_generic, noDict)
   // ------------------------------------------------------------------------------------------
@@ -617,13 +596,6 @@ final class ZstdLazyMatchFinders {
     final int prefixLowest = base + prefixLowestIndex;
     final int mls = Math.max(4, Math.min(ms.cParams.minMatch, 6));
     final int rowLog = Math.max(4, Math.min(ms.cParams.searchLog, 6));
-    final boolean bt = searchMethod == SEARCH_BT;
-    if (bt && ms.btMatchOff == null) {
-      ms.btMatchOff = new int[ZstdOptParser.ZSTD_OPT_NUM + 3];
-      ms.btMatchLen = new int[ZstdOptParser.ZSTD_OPT_NUM + 3];
-    }
-    final int[] matchOff = ms.btMatchOff;
-    final int[] matchLen = ms.btMatchLen;
     final int[] found = ms.offBaseFound;
 
     int ip = istart;
@@ -667,7 +639,7 @@ final class ZstdLazyMatchFinders {
 
       if (!storeNow) {
         found[0] = 999999999;
-        int ml2 = searchMax(ms, ip, iend, found, searchMethod, mls, rowLog, matchOff, matchLen);
+        int ml2 = searchMax(ms, ip, iend, found, searchMethod, mls, rowLog);
         if (ml2 > matchLength) {
           matchLength = ml2;
           start = ip;
@@ -696,8 +668,7 @@ final class ZstdLazyMatchFinders {
             }
             {
               found[0] = 999999999;
-              int ml2b =
-                searchMax(ms, ip, iend, found, searchMethod, mls, rowLog, matchOff, matchLen);
+              int ml2b = searchMax(ms, ip, iend, found, searchMethod, mls, rowLog);
               int gain2 = ml2b * 4 - highbit32(found[0]);
               int gain1 = matchLength * 4 - highbit32(offBase) + 4;
               if (ml2b >= 4 && gain2 > gain1) {
@@ -721,8 +692,7 @@ final class ZstdLazyMatchFinders {
               }
               {
                 found[0] = 999999999;
-                int ml2c =
-                  searchMax(ms, ip, iend, found, searchMethod, mls, rowLog, matchOff, matchLen);
+                int ml2c = searchMax(ms, ip, iend, found, searchMethod, mls, rowLog);
                 int gain2 = ml2c * 4 - highbit32(found[0]);
                 int gain1 = matchLength * 4 - highbit32(offBase) + 7;
                 if (ml2c >= 4 && gain2 > gain1) {
@@ -783,12 +753,12 @@ final class ZstdLazyMatchFinders {
 
   /** ZSTD_searchMax (noDict) */
   private static int searchMax(ZstdMatchState ms, int ip, int iend, int[] offBasePtr,
-    int searchMethod, int mls, int rowLog, int[] matchOff, int[] matchLen) {
+    int searchMethod, int mls, int rowLog) {
     if (searchMethod == SEARCH_ROW) {
       return rowFindBestMatch(ms, ip, iend, offBasePtr, mls, rowLog);
     }
     if (searchMethod == SEARCH_BT) {
-      return btFindBestMatch(ms, ip, iend, offBasePtr, matchOff, matchLen);
+      return ZstdDubtMatchFinder.btFindBestMatch(ms, ip, iend, offBasePtr, mls);
     }
     return hcFindBestMatch(ms, ip, iend, offBasePtr);
   }
