@@ -152,6 +152,12 @@
       <groupId>org.apache.hbase</groupId>
       <artifactId>hbase-replication</artifactId>
     </dependency>
+    <!-- The Java compression codecs, also a runtime dependency of hbase-server.
+         TableMapReduceUtil#addHBaseDependencyJars ships this jar with jobs. -->
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-compression-java</artifactId>
+    </dependency>
     <!-- General dependencies -->
     <dependency>
       <groupId>com.github.stephenc.findbugs</groupId>

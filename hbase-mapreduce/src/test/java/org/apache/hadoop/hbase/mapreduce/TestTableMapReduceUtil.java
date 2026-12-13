@@ -24,9 +24,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.Closeable;
 import java.io.File;
+import java.io.IOException;
 import java.net.URI;
 import java.util.Collection;
+import java.util.zip.ZipFile;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.hbase.HBaseTestingUtil;
 import org.apache.hadoop.hbase.client.Scan;
 import org.apache.hadoop.hbase.security.token.AuthenticationTokenIdentifier;
@@ -113,6 +116,24 @@ public class TestTableMapReduceUtil {
     assertEquals(Text.class, job.getOutputValueClass());
     assertNull(job.getCombinerClass());
     assertEquals("Table", job.getConfiguration().get(TableInputFormat.INPUT_TABLE));
+  }
+
+  @Test
+  public void testAddHBaseDependencyJarsShipsJavaCodecs() throws Exception {
+    Configuration conf = new Configuration();
+    TableMapReduceUtil.addHBaseDependencyJars(conf);
+    Collection<String> jars = conf.getStringCollection("tmpjars");
+    String entry = "org/apache/hadoop/hbase/io/compress/pure/SnappyCodec.class";
+    assertTrue(jars.stream().anyMatch(jar -> containsEntry(jar, entry)),
+      "No shipped jar contains " + entry + ": " + jars);
+  }
+
+  private static boolean containsEntry(String jar, String entry) {
+    try (ZipFile zip = new ZipFile(new Path(jar).toUri().getPath())) {
+      return zip.getEntry(entry) != null;
+    } catch (IOException e) {
+      return false;
+    }
   }
 
   @Test
