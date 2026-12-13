@@ -2123,15 +2123,19 @@
               <!-- BSD 3-clause: Vega, Vega-Lite, Vega-Embed -->
               <exclude>**/hbase-webapps/static/js/vega*.min.js</exclude>
               <!-- BSD 3-clause: the Java port of the Zstandard compressor -->
+              <exclude>**/pure/lib/zstd/ZstdBlockSplitter.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdCParams.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdCompressInternal.java</exclude>
+              <exclude>**/pure/lib/zstd/ZstdDubtMatchFinder.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdEntropyStage.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdFastMatchFinders.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdFrameWriter.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdFseHuf.java</exclude>
+              <exclude>**/pure/lib/zstd/ZstdHufTreeBuilder.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdLazyMatchFinders.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdMatchState.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdOptParser.java</exclude>
+              <exclude>**/pure/lib/zstd/ZstdPreSplit.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdSeqStore.java</exclude>
               <!-- MIT: https://github.com/rubychan/coderay/blob/master/MIT-LICENSE -->
               <exclude>**/public/old-book-static-files/coderay-asciidoctor.css</exclude>
