@@ -38,8 +38,9 @@ import org.apache.yetus.audience.InterfaceAudience;
  * is bounds checked by the JVM against the whole array or buffer; an access outside it throws
  * {@link IndexOutOfBoundsException}.
  * <p>
- * This class is the only place the codec library touches memory, so that a runtime that offers
- * faster access can be given an alternative implementation of this one class (for example in a
+ * The generic kernels touch memory only through this class (the dedicated byte array kernels and
+ * the Zstandard compressor keep their own array accessors), so that a runtime that offers faster
+ * access can be given an alternative implementation of this one class (for example in a
  * multi-release jar) without any change to the kernels. Offsets are long so that the kernels' own
  * arithmetic needs no overflow handling; every offset that reaches an access has passed the
  * kernel's checks against limits that are themselves valid int indexes.
