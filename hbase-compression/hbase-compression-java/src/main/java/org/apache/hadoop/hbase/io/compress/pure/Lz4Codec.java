@@ -20,6 +20,7 @@ package org.apache.hadoop.hbase.io.compress.pure;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CommonConfigurationKeys;
@@ -167,6 +168,11 @@ public class Lz4Codec implements Configurable, CompressionCodec, ByteBuffDecompr
 
     HadoopLz4Decompressor() {
       this(new Lz4Decompressor());
+    }
+
+    @Override
+    int getDecompressedLength(ByteBuffer input) throws IOException {
+      return DecompressedLength.lz4(input);
     }
 
   }

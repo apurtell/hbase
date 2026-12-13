@@ -53,9 +53,7 @@ public class HadoopDecompressor<T extends Decompressor>
       inBuf.flip();
       int remaining = inBuf.remaining();
       inLen -= remaining;
-      outBuf.rewind();
-      outBuf.limit(outBuf.capacity());
-      decompressor.decompress(inBuf, outBuf);
+      decompressInput();
       inBuf.rewind();
       inBuf.limit(inBuf.capacity());
       final int written = outBuf.position();
@@ -66,6 +64,45 @@ public class HadoopDecompressor<T extends Decompressor>
     }
     finished = true;
     return 0;
+  }
+
+  /**
+   * Decompresses the accumulated input, one compressed chunk, into the output buffer.
+   * <p>
+   * A chunk can decompress to more than the configured buffer size when it was written by a codec
+   * configured with a larger buffer, for example by another implementation of the same format with
+   * a larger default. If the chunk does not fit, the decompressed length is computed from the
+   * chunk's format, the output buffer grows to hold it, and the chunk is decompressed again. The
+   * larger buffer is kept for later chunks. Malformed input fails with an IOException.
+   */
+  private void decompressInput() throws IOException {
+    outBuf.clear();
+    try {
+      decompressor.decompress(inBuf, outBuf);
+      return;
+    } catch (RuntimeException e) {
+      // The decompressors report malformed input, and output that does not fit, with unchecked
+      // exceptions. Find out whether the chunk needs a larger output buffer.
+      int length = getDecompressedLength(inBuf);
+      if (length <= outBuf.capacity()) {
+        throw new IOException("Malformed compressed input", e);
+      }
+      outBuf = ByteBuffer.allocate(length < (1 << 30) ? CompressionUtil.roundInt2(length) : length);
+    }
+    try {
+      decompressor.decompress(inBuf, outBuf);
+    } catch (RuntimeException e) {
+      throw new IOException("Malformed compressed input", e);
+    }
+  }
+
+  /**
+   * Returns the number of bytes the compressed chunk between the position and limit of the given
+   * buffer decompresses to, or -1 if the format does not allow it to be computed. Must not change
+   * the buffer. Throws an IOException if the chunk is malformed.
+   */
+  int getDecompressedLength(ByteBuffer input) throws IOException {
+    return -1;
   }
 
   @Override
