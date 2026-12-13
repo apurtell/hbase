@@ -21,7 +21,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CommonConfigurationKeys;
 import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.HadoopCodecCompatibilityTestBase;
-import org.apache.hadoop.hbase.testclassification.SmallTests;
+import org.apache.hadoop.hbase.testclassification.MediumTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Test;
  * The two codecs use different compressor implementations, so their compressed bytes differ even
  * where the input fits in one chunk. The block format is the same.
  */
-@Tag(SmallTests.TAG)
+@Tag(MediumTests.TAG)
 public class TestLz4HadoopCompatibility extends HadoopCodecCompatibilityTestBase {
 
   private static final String HADOOP_CODEC = "org.apache.hadoop.io.compress.Lz4Codec";

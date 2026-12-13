@@ -29,7 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Random;
-import org.apache.hadoop.hbase.testclassification.SmallTests;
+import org.apache.hadoop.hbase.testclassification.MediumTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +47,7 @@ import org.junit.jupiter.api.Test;
  * <p>
  * Inputs are generated deterministically from fixed seeds.
  */
-@Tag(SmallTests.TAG)
+@Tag(MediumTests.TAG)
 public class TestAircompressorUpstreamEquivalence {
 
   /** Whether compressed output must be byte-for-byte identical to upstream. */
