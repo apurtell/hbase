@@ -51,7 +51,10 @@ public final class Compression {
   // LZO
 
   public static final String LZO_CODEC_CLASS_KEY = "hbase.io.compress.lzo.codec";
-  public static final String LZO_CODEC_CLASS_DEFAULT = "com.hadoop.compression.lzo.LzoCodec";
+  // HBase's Java LZO codec, in hbase-compression-java, which hbase-server depends on.
+  // It uses the same block framing and LZO1X format as hadoop-lzo's LzoCodec, the default before.
+  public static final String LZO_CODEC_CLASS_DEFAULT =
+    "org.apache.hadoop.hbase.io.compress.pure.LzoCodec";
 
   // GZ
 
@@ -152,8 +155,6 @@ public final class Compression {
   @SuppressWarnings("ImmutableEnumChecker")
   @InterfaceAudience.Public
   public static enum Algorithm {
-    // LZO is GPL and requires extra install to setup. See
-    // https://stackoverflow.com/questions/23441142/class-com-hadoop-compression-lzo-lzocodec-not-found-for-spark-on-cdh-5
     LZO("lzo", LZO_CODEC_CLASS_KEY, LZO_CODEC_CLASS_DEFAULT) {
       // Use base type to avoid compile-time dependencies.
       private volatile transient CompressionCodec lzoCodec;

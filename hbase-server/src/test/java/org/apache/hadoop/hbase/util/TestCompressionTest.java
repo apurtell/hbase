@@ -48,9 +48,10 @@ public class TestCompressionTest {
 
   @Test
   public void testExceptionCaching() {
-    // This test will fail if you run the tests with LZO compression available.
+    // LZMA's default codec class is not part of HBase, so the test fails.
+    // This test will fail if you run the tests with an LZMA codec available.
     try {
-      CompressionTest.testCompression(Compression.Algorithm.LZO);
+      CompressionTest.testCompression(Compression.Algorithm.LZMA);
       fail(); // always throws
     } catch (IOException e) {
       // there should be a 'cause'.
@@ -59,30 +60,26 @@ public class TestCompressionTest {
 
     // this is testing the caching of the test results.
     try {
-      CompressionTest.testCompression(Compression.Algorithm.LZO);
+      CompressionTest.testCompression(Compression.Algorithm.LZMA);
       fail(); // always throws
     } catch (IOException e) {
       // there should be NO cause because it's a direct exception not wrapped
       assertNull(e.getCause());
     }
 
-    assertFalse(CompressionTest.testCompression("LZO"));
+    assertFalse(CompressionTest.testCompression("LZMA"));
   }
 
   @Test
   public void testTestCompression() {
     assertTrue(CompressionTest.testCompression("NONE"));
     assertTrue(CompressionTest.testCompression("GZ"));
-    // The default SNAPPY and LZ4 codecs are HBase's Java codecs, which hbase-server depends on
+    // The defaults for these are HBase's Java codecs, which hbase-server depends on
     assertTrue(CompressionTest.testCompression("SNAPPY"));
     assertTrue(CompressionTest.testCompression("LZ4"));
+    assertTrue(CompressionTest.testCompression("LZO"));
 
     if (NativeCodeLoader.isNativeCodeLoaded()) {
-      // LZO is GPL so not included in hadoop install. You need to do an extra install to pick
-      // up the needed support. This article is good on the steps needed to add LZO support:
-      // https://stackoverflow.com/questions/23441142/class-com-hadoop-compression-lzo-lzocodec-not-found-for-spark-on-cdh-5
-      // Its unlikely at test time that the extras are installed so this test is useless.
-      // nativeCodecTest("LZO", "lzo2", "com.hadoop.compression.lzo.LzoCodec");
       nativeCodecTest("BZIP2", "bzip2", "org.apache.hadoop.io.compress.BZip2Codec");
       nativeCodecTest("ZSTD", "zstd", "org.apache.hadoop.io.compress.ZStandardCodec");
     } else {
