@@ -336,6 +336,15 @@ is not added to an application's dependencies. An application that uses Hadoop's
 with one of them must provide snappy-java itself. hbase-shaded-testing-util depends on snappy-java,
 which the ZooKeeper server of its mini cluster needs.
 
+The pure Java SNAPPY, LZ4, LZO and ZSTD codecs, like the zstd-jni ZSTD codec, decompress HFile
+blocks directly from one buffer into another, on or off heap, without a decompressor stream and its
+copies. Both ways read the same data. This is enabled by default and can be disabled per algorithm
+by setting `hbase.io.compress.snappy.allowByteBuffDecompression`,
+`hbase.io.compress.lz4.allowByteBuffDecompression`,
+`hbase.io.compress.lzo.allowByteBuffDecompression` or
+`hbase.io.compress.zstd.allowByteBuffDecompression` to `false`. The ZSTD setting applies to both
+ZSTD codecs.
+
 #### Compressor Microbenchmarks
 
 See https://github.com/apurtell/jmh-compression-tests
