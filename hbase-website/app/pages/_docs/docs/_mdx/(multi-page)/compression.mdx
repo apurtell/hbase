@@ -509,10 +509,13 @@ it stays small when the inputs are small, such as HFile blocks, WAL values and R
 bzip2 compresses well but is much slower than the other algorithms, especially when compressing.
 It is best suited to data that is written once and rarely read.
 
-HBase's Java codec is slower than Hadoop's codec with Hadoop's native library, and much slower
-when compressing many small inputs, each its own bzip2 stream, as WAL value compression and RPC
-compression do. If you use BZIP2 today with Hadoop's native library, and especially if you use it
-for WAL value compression, consider keeping Hadoop's codec as shown above.
+HBase's Java codec decompresses at about the speed of Hadoop's codec with Hadoop's native library,
+for HFile blocks, WAL values and RPC cell blocks alike. It compresses at about three quarters of the
+speed of Hadoop's native codec, and at about half its speed for highly repetitive data. These are
+relative results on one host from the compression benchmarks in the source tree, under
+hbase-compression-test/hbase-compression-benchmark; run them on your own hardware if compression
+speed matters to you. If it matters more than not depending on native libraries, Hadoop's codec
+remains available as shown above.
 
 #### CompressionTest
 
