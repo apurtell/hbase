@@ -1,0 +1,199 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.apache.hadoop.hbase.io.compress.conformance;
+
+import static org.apache.hadoop.hbase.io.compress.conformance.CodecSpec.Role.EXISTING;
+import static org.apache.hadoop.hbase.io.compress.conformance.CodecSpec.Role.NEW;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
+
+/**
+ * The codecs of each algorithm: the Java codec under test, and every existing codec that occupies
+ * the same {@code Compression.Algorithm} slot or the same Hadoop codec role, as of Apache HBase
+ * commit 84030cd235a with Hadoop 3.4.3.
+ */
+public final class Codecs {
+
+  /** The package of the Java codecs under test. */
+  static final String JAVA = "org.apache.hadoop.hbase.io.compress.pure.";
+  /** The package of the reference copies of HBase's earlier aircompressor codecs. */
+  static final String AIRLIFT = "org.apache.hadoop.hbase.io.compress.conformance.airlift.";
+
+  /** The Zstandard levels of the writer variants: one or more from each strategy family. */
+  static final int[] ZSTD_LEVELS = { -5, 1, 4, 6, 9, 13, 16, 19, 22 };
+
+  private static final String BLOCK = "hadoop-block-stream";
+
+  /**
+   * Why Hadoop's pure Java bzip2 cannot be used where HBase takes codecs through
+   * {@code Compression.Algorithm}. Checked by {@code TestBZip2Conformance}.
+   */
+  static final String HADOOP_JAVA_BZIP2_POOL = "in pure Java mode Hadoop's BZip2Codec returns"
+    + " placeholder compressors and decompressors whose finished() and reset() throw"
+    + " UnsupportedOperationException, and Compression.Algorithm calls them on every compressor"
+    + " and decompressor it takes from the pool, so this codec cannot be used for HFile blocks or"
+    + " WAL values";
+
+  private Codecs() {
+  }
+
+  /** The codecs of an algorithm, the Java codec first. */
+  public static List<CodecSpec> of(Algo algo) {
+    List<CodecSpec> list = new ArrayList<>();
+    switch (algo) {
+      case SNAPPY:
+        list.add(java(algo, "SnappyCodec").build());
+        list.add(airlift(algo, "SnappyCodec").build());
+        list.add(CodecSpec
+          .builder(algo, "xerial", EXISTING,
+            "org.apache.hadoop.hbase.io.compress.xerial.SnappyCodec")
+          .format(BLOCK + "/snappy").library(Environment.snappyJava())
+          .unavailableWhen(Codecs::snappyJavaUnavailable).build());
+        list.add(
+          CodecSpec.builder(algo, "hadoop", EXISTING, "org.apache.hadoop.io.compress.SnappyCodec")
+            .format(BLOCK + "/snappy")
+            .library(Environment.hadoop() + " SnappyCodec, which uses " + Environment.snappyJava())
+            .unavailableWhen(Codecs::snappyJavaUnavailable)
+            .note("In Hadoop 3.4.3 SnappyCodec is built on snappy-java and does not use libhadoop")
+            .build());
+        break;
+      case LZ4:
+        list.add(java(algo, "Lz4Codec").build());
+        list.add(airlift(algo, "Lz4Codec").build());
+        list.add(CodecSpec
+          .builder(algo, "lz4-java", EXISTING, "org.apache.hadoop.hbase.io.compress.lz4.Lz4Codec")
+          .format(BLOCK + "/lz4").library(Environment.lz4Java()).build());
+        list
+          .add(CodecSpec.builder(algo, "hadoop", EXISTING, "org.apache.hadoop.io.compress.Lz4Codec")
+            .format(BLOCK + "/lz4")
+            .library(Environment.hadoop() + " Lz4Codec, which uses " + Environment.lz4Java())
+            .note("In Hadoop 3.4.3 Lz4Codec is built on lz4-java and does not use libhadoop")
+            .build());
+        list.add(
+          CodecSpec.builder(algo, "hadoop-hc", EXISTING, "org.apache.hadoop.io.compress.Lz4Codec")
+            .set("io.compression.codec.lz4.use.lz4hc", "true").variant().format(BLOCK + "/lz4")
+            .library(
+              Environment.hadoop() + " Lz4Codec with LZ4 HC, which uses " + Environment.lz4Java())
+            .build());
+        break;
+      case LZO:
+        list.add(java(algo, "LzoCodec").build());
+        list.add(airlift(algo, "LzoCodec").build());
+        break;
+      case ZSTD:
+        list.add(java(algo, "ZstdCodec").set("hbase.io.compress.zstd.level", "3").build());
+        for (int level : ZSTD_LEVELS) {
+          list.add(CodecSpec.builder(algo, "java@" + level, NEW, JAVA + "ZstdCodec")
+            .set("hbase.io.compress.zstd.level", Integer.toString(level)).variant()
+            .format(BLOCK + "/zstd").library("Java codec under test, level " + level).build());
+        }
+        list.add(airlift(algo, "ZstdCodec").build());
+        list.add(zstdJni(algo, "zstd-jni", 3).build());
+        for (int level : ZSTD_LEVELS) {
+          list.add(zstdJni(algo, "zstd-jni@" + level, level).variant().build());
+        }
+        list.add(CodecSpec
+          .builder(algo, "hadoop", EXISTING, "org.apache.hadoop.io.compress.ZStandardCodec")
+          .set("io.compression.codec.zstd.level", "3").format("zstd-stream")
+          .library(Environment.hadoop() + " ZStandardCodec (libhadoop)")
+          .unavailableWhen(
+            () -> Environment.hadoopZstdLoaded() ? null : "Hadoop native Zstandard is not loaded")
+          .note("Writes one plain Zstandard stream, not the block stream framing").build());
+        break;
+      case BZIP2:
+        list.add(java(algo, "BZip2Codec").build());
+        list.add(CodecSpec.builder(algo, "java-bs1", NEW, JAVA + "BZip2Codec")
+          .set("hbase.io.compress.bzip2.blocksize", "1").variant().format("bzip2")
+          .library("Java codec under test, block size 1 (100 KB)").build());
+        list.add(CodecSpec
+          .builder(algo, "hadoop-java", EXISTING, "org.apache.hadoop.io.compress.BZip2Codec")
+          .set("io.compression.codec.bzip2.library", "java-builtin").format("bzip2")
+          .library(Environment.hadoop() + " BZip2Codec, pure Java")
+          .limitation(Surface.HFILE_BLOCK, HADOOP_JAVA_BZIP2_POOL)
+          .limitation(Surface.WAL_VALUE, HADOOP_JAVA_BZIP2_POOL).build());
+        Supplier<String> noNative =
+          () -> Environment.hadoopNativeBzip2Loaded() ? null : "Hadoop native bzip2 is not loaded";
+        list.add(CodecSpec
+          .builder(algo, "hadoop-native", EXISTING, "org.apache.hadoop.io.compress.BZip2Codec")
+          .set("io.compression.codec.bzip2.library", "system-native").format("bzip2")
+          .library(Environment.hadoop() + " BZip2Codec, native (libhadoop and libbz2)")
+          .unavailableWhen(noNative).build());
+        list.add(CodecSpec
+          .builder(algo, "hadoop-native-bs1", EXISTING, "org.apache.hadoop.io.compress.BZip2Codec")
+          .set("io.compression.codec.bzip2.library", "system-native")
+          .set("bzip2.compress.blocksize", "1").variant().format("bzip2")
+          .library(Environment.hadoop() + " BZip2Codec, native, block size 1 (100 KB)")
+          .unavailableWhen(noNative).build());
+        break;
+      default:
+        throw new IllegalArgumentException(algo.toString());
+    }
+    return list;
+  }
+
+  /** The codec of the algorithm with the given id. */
+  static CodecSpec get(Algo algo, String id) {
+    for (CodecSpec c : of(algo)) {
+      if (c.getId().equals(id)) {
+        return c;
+      }
+    }
+    throw new IllegalArgumentException(algo + "/" + id);
+  }
+
+  private static CodecSpec.Builder java(Algo algo, String simpleName) {
+    return CodecSpec.builder(algo, "java", NEW, JAVA + simpleName)
+      .format(algo == Algo.BZIP2 ? "bzip2" : BLOCK + "/" + algo.name().toLowerCase())
+      .library("Java codec under test (hbase-compression-java)");
+  }
+
+  private static CodecSpec.Builder airlift(Algo algo, String simpleName) {
+    return CodecSpec.builder(algo, "airlift", EXISTING, AIRLIFT + simpleName)
+      .format(BLOCK + "/" + algo.name().toLowerCase())
+      .library("HBase aircompressor codec as of 84030cd235a, on " + Environment.aircompressor());
+  }
+
+  private static CodecSpec.Builder zstdJni(Algo algo, String id, int level) {
+    return CodecSpec
+      .builder(algo, id, EXISTING, "org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec")
+      .set("hbase.io.compress.zstd.level", Integer.toString(level)).format(BLOCK + "/zstd")
+      .library(Environment.zstdJni() + (level == 3 ? "" : ", level " + level))
+      .unavailableWhen(Codecs::zstdJniUnavailable);
+  }
+
+  private static String snappyJavaUnavailable() {
+    try {
+      org.xerial.snappy.Snappy.getNativeLibraryVersion();
+      org.xerial.snappy.Snappy.maxCompressedLength(1);
+      return null;
+    } catch (Throwable t) {
+      return "snappy-java native library not loaded: " + t;
+    }
+  }
+
+  private static String zstdJniUnavailable() {
+    try {
+      com.github.luben.zstd.Zstd.defaultCompressionLevel();
+      return null;
+    } catch (Throwable t) {
+      return "zstd-jni native library not loaded: " + t;
+    }
+  }
+}
