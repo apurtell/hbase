@@ -1041,11 +1041,28 @@ public class TestHFileOutputFormat2 extends HFileOutputFormat2TestBase {
 
   @Test
   public void TestConfigureCompression() throws Exception {
+    configureCompressionTest("gz");
+  }
+
+  /**
+   * SNAPPY and LZ4 use HBase's Java codecs by default. Check that HFileOutputFormat2 writes HFiles
+   * with them that read back.
+   */
+  @Test
+  public void testConfigureCompressionSnappy() throws Exception {
+    configureCompressionTest("snappy");
+  }
+
+  @Test
+  public void testConfigureCompressionLz4() throws Exception {
+    configureCompressionTest("lz4");
+  }
+
+  private void configureCompressionTest(String hfileoutputformatCompression) throws Exception {
     Configuration conf = new Configuration(this.UTIL.getConfiguration());
     RecordWriter<ImmutableBytesWritable, Cell> writer = null;
     TaskAttemptContext context = null;
-    Path dir = UTIL.getDataTestDir("TestConfigureCompression");
-    String hfileoutputformatCompression = "gz";
+    Path dir = UTIL.getDataTestDir("TestConfigureCompression-" + hfileoutputformatCompression);
 
     try {
       conf.set(HFileOutputFormat2.OUTPUT_TABLE_NAME_CONF_KEY, TABLE_NAMES[0].getNameAsString());
@@ -1066,13 +1083,20 @@ public class TestHFileOutputFormat2 extends HFileOutputFormat2TestBase {
       writer = null;
       FileSystem fs = dir.getFileSystem(conf);
       RemoteIterator<LocatedFileStatus> iterator = fs.listFiles(dir, true);
+      int files = 0;
       while (iterator.hasNext()) {
         LocatedFileStatus keyFileStatus = iterator.next();
-        HFile.Reader reader =
-          HFile.createReader(fs, keyFileStatus.getPath(), new CacheConfig(conf), true, conf);
-        assertEquals(hfileoutputformatCompression,
-          reader.getTrailer().getCompressionCodec().getName());
+        files++;
+        try (HFile.Reader reader =
+          HFile.createReader(fs, keyFileStatus.getPath(), new CacheConfig(conf), true, conf)) {
+          assertEquals(hfileoutputformatCompression,
+            reader.getTrailer().getCompressionCodec().getName());
+          HFileScanner scanner = reader.getScanner(conf, false, false);
+          assertTrue(scanner.seekTo());
+          assertTrue(CellUtil.equals(kv, scanner.getCell()));
+        }
       }
+      assertEquals(1, files);
     } finally {
       if (writer != null && context != null) {
         writer.close(context);
