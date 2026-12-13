@@ -52,7 +52,8 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * <ul>
  * <li>--suites: KERNEL, HBASE (default both)</li>
  * <li>--algorithms: SNAPPY, LZ4, LZO, ZSTD_1, ZSTD_3, ZSTD_9 (default all)</li>
- * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM, JAVA_DIRECT, JAVA_MIXED (default all)</li>
+ * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM, JAVA_DIRECT, JAVA_MIXED, JAVA_STREAM (default
+ * all)</li>
  * <li>--inputs: the {@link InputClass} names (default all)</li>
  * <li>--directions: COMPRESS, DECOMPRESS (default both)</li>
  * <li>--forks, --warmup-iterations, --iterations: counts (defaults 2, 4, 5)</li>
@@ -152,6 +153,10 @@ public final class BenchmarkRunner {
       // Only zstd-jni has a ByteBuff decompressor, and only the HBase path can turn it off
       return suite == Suite.HBASE && algo.isZstd();
     }
+    if (impl == Impl.JAVA_STREAM) {
+      // Every Java codec has a ByteBuff decompressor
+      return suite == Suite.HBASE;
+    }
     if (impl == Impl.JNI) {
       return algo != Algo.LZO;
     }
@@ -162,7 +167,7 @@ public final class BenchmarkRunner {
   }
 
   private static boolean canCompress(Suite suite, Algo algo, Impl impl, Object handle) {
-    if (impl == Impl.JNI_STREAM) {
+    if (impl.isStream()) {
       return false;
     }
     if (suite == Suite.KERNEL) {
@@ -172,7 +177,7 @@ public final class BenchmarkRunner {
   }
 
   private static boolean inputApplies(Impl impl, InputClass input) {
-    return impl != Impl.JNI_STREAM || input.getPath() == InputClass.Path.HFILE_BLOCK;
+    return !impl.isStream() || input.getPath() == InputClass.Path.HFILE_BLOCK;
   }
 
   private static String reason(Throwable t) {
@@ -426,7 +431,7 @@ public final class BenchmarkRunner {
         }
         sb.append(" JAVA vs JNI | JAVA vs fastest other |");
         for (Impl impl : present) {
-          if (impl != Impl.JNI_STREAM) {
+          if (!impl.isStream()) {
             sb.append(" ratio ").append(impl).append(" |");
           }
         }
@@ -436,7 +441,7 @@ public final class BenchmarkRunner {
         }
         sb.append("---:|---:|");
         for (Impl impl : present) {
-          if (impl != Impl.JNI_STREAM) {
+          if (!impl.isStream()) {
             sb.append("---:|");
           }
         }
@@ -463,7 +468,7 @@ public final class BenchmarkRunner {
             line.append(' ').append(pct(mbps.get(Impl.JAVA), mbps.get(Impl.JNI))).append(" | ")
               .append(pct(mbps.get(Impl.JAVA), fastestOther)).append(" |");
             for (Impl impl : present) {
-              if (impl != Impl.JNI_STREAM) {
+              if (!impl.isStream()) {
                 line.append(' ')
                   .append(direction == Direction.COMPRESS ? ratio(suite, algo, impl, input) : "")
                   .append(" |");

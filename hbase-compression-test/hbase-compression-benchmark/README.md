@@ -63,7 +63,7 @@ Options are passed as `--name=value`, lists separated by commas:
 |---|---|---|
 | `--suites` | `KERNEL,HBASE` | which benchmark classes to run |
 | `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_1,ZSTD_3,ZSTD_9` |
-| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED` |
+| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM` |
 | `--inputs` | all | input classes, see below |
 | `--directions` | both | `COMPRESS,DECOMPRESS` |
 | `--forks` | 2 | JMH forks per benchmark |
@@ -91,6 +91,7 @@ Implementations:
 | JNI | the library-backed codecs: snappy-java, lz4-java, zstd-jni |
 | HADOOP | Apache Hadoop's codec for the algorithm, where it loads |
 | JNI_STREAM | the zstd-jni codec with its ByteBuff decompression turned off (HBase path only) |
+| JAVA_STREAM | the Java codec with its ByteBuff decompression turned off, so HFile blocks go through the stream path (HBase path only) |
 | JAVA_DIRECT | JAVA through its ByteBuffer API, with direct buffers on both sides (kernel only) |
 | JAVA_MIXED | JAVA through its byte array API, after setup has run it through both its byte array API and its direct buffer API for three seconds, so the measured code is compiled for both kinds of memory, as in a server that uses both (kernel only) |
 

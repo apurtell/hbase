@@ -98,8 +98,10 @@ public abstract class HBasePath {
       conf.setInt("hbase.io.compress.zstd.level", algo.getLevel());
       conf.setInt("io.compression.codec.zstd.level", algo.getLevel());
     }
-    if (impl == Impl.JNI_STREAM) {
-      conf.setBoolean("hbase.io.compress.zstd.allowByteBuffDecompression", false);
+    if (impl.isStream()) {
+      for (String name : new String[] { "snappy", "lz4", "lzo", "zstd" }) {
+        conf.setBoolean("hbase.io.compress." + name + ".allowByteBuffDecompression", false);
+      }
     }
     return conf;
   }
@@ -122,7 +124,7 @@ public abstract class HBasePath {
   /** Whether the implementation's codec compresses at the algorithm's level. */
   static boolean canCompress(Algo algo, Impl impl) {
     // HBase's Java Zstandard codec has no level setting and always compresses at the default
-    return !(impl == Impl.JAVA && algo.isZstd() && algo.getLevel() != Algo.ZSTD_DEFAULT_LEVEL);
+    return !(impl.isJava() && algo.isZstd() && algo.getLevel() != Algo.ZSTD_DEFAULT_LEVEL);
   }
 
   /**

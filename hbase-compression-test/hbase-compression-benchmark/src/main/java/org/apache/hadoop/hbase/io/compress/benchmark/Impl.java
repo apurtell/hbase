@@ -44,17 +44,28 @@ public enum Impl {
    * through its ByteBuffer API with direct buffers in the same JVM, as a server that uses both
    * would. Kernel suite only.
    */
-  JAVA_MIXED;
+  JAVA_MIXED,
+  /**
+   * HBase's Java codec with its ByteBuff decompression turned off, so that HFile blocks are
+   * decompressed through the stream path. HBase path only.
+   */
+  JAVA_STREAM;
 
   /** Whether this is one of the ways of calling HBase's Java code. */
   public boolean isJava() {
-    return this == JAVA || this == JAVA_DIRECT || this == JAVA_MIXED;
+    return this == JAVA || this == JAVA_DIRECT || this == JAVA_MIXED || this == JAVA_STREAM;
+  }
+
+  /** Whether this is a codec with its ByteBuff decompression turned off. */
+  public boolean isStream() {
+    return this == JNI_STREAM || this == JAVA_STREAM;
   }
 
   /** The codec class configured for an algorithm when measuring through Compression.Algorithm. */
   public String codecClassName(Algo algo) {
     switch (this) {
       case JAVA:
+      case JAVA_STREAM:
         switch (algo.getAlgorithm()) {
           case SNAPPY:
             return "org.apache.hadoop.hbase.io.compress.pure.SnappyCodec";
