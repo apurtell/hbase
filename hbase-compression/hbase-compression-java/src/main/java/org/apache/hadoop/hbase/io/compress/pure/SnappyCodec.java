@@ -23,6 +23,9 @@ import java.io.OutputStream;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CommonConfigurationKeys;
+import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressionCodec;
+import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
+import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyDecompressor;
@@ -41,9 +44,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * This is data format compatible with Hadoop's native snappy codec.
  */
 @InterfaceAudience.Private
-public class SnappyCodec implements Configurable, CompressionCodec {
+public class SnappyCodec implements Configurable, CompressionCodec, ByteBuffDecompressionCodec {
 
   public static final String SNAPPY_BUFFER_SIZE_KEY = "hbase.io.compress.snappy.buffersize";
+  public static final String SNAPPY_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY =
+    "hbase.io.compress.snappy.allowByteBuffDecompression";
 
   private Configuration conf;
   private int bufferSize;
@@ -110,6 +115,24 @@ public class SnappyCodec implements Configurable, CompressionCodec {
   @Override
   public String getDefaultExtension() {
     return ".snappy";
+  }
+
+  @Override
+  public Class<? extends ByteBuffDecompressor> getByteBuffDecompressorType() {
+    return SnappyByteBuffDecompressor.class;
+  }
+
+  @Override
+  public ByteBuffDecompressor createByteBuffDecompressor() {
+    return new SnappyByteBuffDecompressor(AircompressorHFileDecompressionContext
+      .isAllowByteBuffDecompression(conf, SNAPPY_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY));
+  }
+
+  @Override
+  public Compression.HFileDecompressionContext
+    getDecompressionContextFromConfiguration(Configuration conf) {
+    return AircompressorHFileDecompressionContext.fromConfiguration(conf,
+      SNAPPY_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY);
   }
 
   @InterfaceAudience.Private

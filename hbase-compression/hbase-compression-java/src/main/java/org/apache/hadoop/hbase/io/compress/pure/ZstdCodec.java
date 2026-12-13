@@ -23,6 +23,9 @@ import java.io.OutputStream;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CommonConfigurationKeys;
+import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressionCodec;
+import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
+import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
@@ -48,9 +51,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * anticipated requirements). Once you begin using this alternative you will be locked into it.
  */
 @InterfaceAudience.Private
-public class ZstdCodec implements Configurable, CompressionCodec {
+public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecompressionCodec {
 
   public static final String ZSTD_BUFFER_SIZE_KEY = "hbase.io.compress.zstd.buffersize";
+  public static final String ZSTD_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY =
+    "hbase.io.compress.zstd.allowByteBuffDecompression";
   public static final int ZSTD_BUFFER_SIZE_DEFAULT = 256 * 1024;
 
   private Configuration conf;
@@ -118,6 +123,24 @@ public class ZstdCodec implements Configurable, CompressionCodec {
   @Override
   public String getDefaultExtension() {
     return ".zst";
+  }
+
+  @Override
+  public Class<? extends ByteBuffDecompressor> getByteBuffDecompressorType() {
+    return ZstdByteBuffDecompressor.class;
+  }
+
+  @Override
+  public ByteBuffDecompressor createByteBuffDecompressor() {
+    return new ZstdByteBuffDecompressor(AircompressorHFileDecompressionContext
+      .isAllowByteBuffDecompression(conf, ZSTD_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY));
+  }
+
+  @Override
+  public Compression.HFileDecompressionContext
+    getDecompressionContextFromConfiguration(Configuration conf) {
+    return AircompressorHFileDecompressionContext.fromConfiguration(conf,
+      ZSTD_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY);
   }
 
   @InterfaceAudience.Private

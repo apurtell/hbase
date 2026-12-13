@@ -23,6 +23,9 @@ import java.io.OutputStream;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CommonConfigurationKeys;
+import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressionCodec;
+import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
+import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Decompressor;
@@ -41,9 +44,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * This is data format compatible with Hadoop's native lz4 codec.
  */
 @InterfaceAudience.Private
-public class Lz4Codec implements Configurable, CompressionCodec {
+public class Lz4Codec implements Configurable, CompressionCodec, ByteBuffDecompressionCodec {
 
   public static final String LZ4_BUFFER_SIZE_KEY = "hbase.io.compress.lz4.buffersize";
+  public static final String LZ4_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY =
+    "hbase.io.compress.lz4.allowByteBuffDecompression";
 
   private Configuration conf;
   private int bufferSize;
@@ -110,6 +115,24 @@ public class Lz4Codec implements Configurable, CompressionCodec {
   @Override
   public String getDefaultExtension() {
     return ".lz4";
+  }
+
+  @Override
+  public Class<? extends ByteBuffDecompressor> getByteBuffDecompressorType() {
+    return Lz4ByteBuffDecompressor.class;
+  }
+
+  @Override
+  public ByteBuffDecompressor createByteBuffDecompressor() {
+    return new Lz4ByteBuffDecompressor(AircompressorHFileDecompressionContext
+      .isAllowByteBuffDecompression(conf, LZ4_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY));
+  }
+
+  @Override
+  public Compression.HFileDecompressionContext
+    getDecompressionContextFromConfiguration(Configuration conf) {
+    return AircompressorHFileDecompressionContext.fromConfiguration(conf,
+      LZ4_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY);
   }
 
   @InterfaceAudience.Private
