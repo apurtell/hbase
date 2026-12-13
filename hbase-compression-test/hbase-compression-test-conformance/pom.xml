@@ -31,8 +31,16 @@
   <description>Interoperability of the Java codecs with the other codecs for each algorithm</description>
 
   <properties>
+    <!--
+      Passed to the test JVMs as hbase.io.compress.pure.tier, which selects the
+      implementation tier of the Java codecs where that is supported. Empty means not set. Run the
+      suite once per tier with, for example, -Dconformance.tier=8. This is the only place the
+      property is set.
+    -->
+    <conformance.tier/>
     <!-- Where tests write regenerated manifests and golden vectors. Empty means under target. -->
     <conformance.export.dir/>
+    <maven.build.timestamp.format>yyyyMMdd-HHmmss</maven.build.timestamp.format>
   </properties>
 
   <dependencies>
@@ -196,8 +204,15 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
           <systemPropertyVariables>
+            <hbase.io.compress.pure.tier>${conformance.tier}</hbase.io.compress.pure.tier>
+            <conformance.run.id>${maven.build.timestamp}</conformance.run.id>
             <conformance.report.dir>${project.build.directory}/conformance</conformance.report.dir>
             <conformance.export.dir>${conformance.export.dir}</conformance.export.dir>
+            <conformance.version.hadoop>${hadoop.version}</conformance.version.hadoop>
+            <conformance.version.aircompressor>${aircompressor.version}</conformance.version.aircompressor>
+            <conformance.version.snappy-java>${snappy.version}</conformance.version.snappy-java>
+            <conformance.version.lz4-java>${lz4.version}</conformance.version.lz4-java>
+            <conformance.version.zstd-jni>${zstd-jni.version}</conformance.version.zstd-jni>
           </systemPropertyVariables>
         </configuration>
       </plugin>
