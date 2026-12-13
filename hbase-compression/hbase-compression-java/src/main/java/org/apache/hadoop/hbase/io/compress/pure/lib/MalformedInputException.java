@@ -28,6 +28,15 @@ public class MalformedInputException extends RuntimeException {
     this.offset = offset;
   }
 
+  /**
+   * Creates an exception for input whose decoding ran outside the bounds of the input, the output
+   * or an internal table, which only malformed input can cause.
+   */
+  public MalformedInputException(long offset, IndexOutOfBoundsException cause) {
+    super("Malformed input: offset=" + offset, cause);
+    this.offset = offset;
+  }
+
   public long getOffset() {
     return offset;
   }
