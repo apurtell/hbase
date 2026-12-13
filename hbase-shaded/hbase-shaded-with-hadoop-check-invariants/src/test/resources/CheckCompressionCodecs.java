@@ -35,9 +35,9 @@ import org.apache.hadoop.io.compress.Compressor;
 import org.apache.hadoop.io.compress.Decompressor;
 
 /**
- * Checks that the default SNAPPY and LZ4 codecs, HBase's Java codecs, work when loaded from a
- * shaded artifact, with no other HBase jar and no snappy-java or lz4-java on the classpath, and
- * that the artifact carries no library-backed codec or native codec library. Run with the
+ * Checks that the default SNAPPY, LZ4, LZO and BZIP2 codecs, HBase's Java codecs, work when loaded
+ * from a shaded artifact, with no other HBase jar and no snappy-java or lz4-java on the classpath,
+ * and that the artifact carries no library-backed codec or native codec library. Run with the
  * single-file source launcher in a fresh JVM:
  * {@code java -cp <shaded jar>:<other jars> CheckCompressionCodecs.java <shaded jar>}
  */
@@ -50,8 +50,12 @@ public class CheckCompressionCodecs {
   private static final List<String> REQUIRED_ENTRIES =
     Arrays.asList("org/apache/hadoop/hbase/io/compress/pure/SnappyCodec.class",
       "org/apache/hadoop/hbase/io/compress/pure/Lz4Codec.class",
+      "org/apache/hadoop/hbase/io/compress/pure/LzoCodec.class",
+      "org/apache/hadoop/hbase/io/compress/pure/BZip2Codec.class",
       "org/apache/hadoop/hbase/io/compress/pure/lib/snappy/SnappyRawCompressor.class",
-      "org/apache/hadoop/hbase/io/compress/pure/lib/lz4/Lz4RawCompressor.class");
+      "org/apache/hadoop/hbase/io/compress/pure/lib/lz4/Lz4RawCompressor.class",
+      "org/apache/hadoop/hbase/io/compress/pure/lib/lzo/LzoRawCompressor.class",
+      "org/apache/hadoop/hbase/io/compress/pure/lib/bzip2/CBZip2OutputStream.class");
 
   /**
    * Entries the shaded artifact must not contain: the library-backed codec modules, the libraries
@@ -85,6 +89,10 @@ public class CheckCompressionCodecs {
       JAVA_CODEC_PACKAGE + ".SnappyCodec", shadedJar);
     check(Compression.Algorithm.LZ4, Compression.LZ4_CODEC_CLASS_DEFAULT,
       JAVA_CODEC_PACKAGE + ".Lz4Codec", shadedJar);
+    check(Compression.Algorithm.LZO, Compression.LZO_CODEC_CLASS_DEFAULT,
+      JAVA_CODEC_PACKAGE + ".LzoCodec", shadedJar);
+    check(Compression.Algorithm.BZIP2, Compression.BZIP2_CODEC_CLASS_DEFAULT,
+      JAVA_CODEC_PACKAGE + ".BZip2Codec", shadedJar);
     System.out.println(
       "Default compression codecs in " + new File(shadedJar).getName() + " are good");
   }
