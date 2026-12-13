@@ -174,6 +174,44 @@
       <!-- Testing plugins -->
       <plugin>
         <artifactId>maven-surefire-plugin</artifactId>
+        <executions>
+          <!--
+            The default executions test the codec library at the highest tier the JVM supports. These
+            run the same tests again with tier 8 forced; profile test-tier-17 adds tier 17 on JDK 21
+            or later. See the Tier class in hbase-compression-java.
+          -->
+          <execution>
+            <id>tier-8-first-part</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipFirstPart}</skip>
+              <groups>${surefire.firstPartGroups}</groups>
+              <reportNameSuffix>tier8</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>tier-8-second-part</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipSecondPart}</skip>
+              <forkCount>${surefire.secondPartForkCount}</forkCount>
+              <groups>${surefire.secondPartGroups}</groups>
+              <reportNameSuffix>tier8</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>net.revelc.code</groupId>
@@ -181,4 +219,132 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <profile>
+      <id>test-tier-17</id>
+      <activation>
+        <jdk>[21,)</jdk>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>tier-17-first-part</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${surefire.skipFirstPart}</skip>
+                  <groups>${surefire.firstPartGroups}</groups>
+                  <reportNameSuffix>tier17</reportNameSuffix>
+                  <systemPropertyVariables>
+                    <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                  </systemPropertyVariables>
+                </configuration>
+              </execution>
+              <execution>
+                <id>tier-17-second-part</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${surefire.skipSecondPart}</skip>
+                  <forkCount>${surefire.secondPartForkCount}</forkCount>
+                  <groups>${surefire.secondPartGroups}</groups>
+                  <reportNameSuffix>tier17</reportNameSuffix>
+                  <systemPropertyVariables>
+                    <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                  </systemPropertyVariables>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <!--
+      Runs KernelTierCheck, which exercises the tier 8 codec kernels, on a real Java 8 runtime:
+      mvn install -Djava8.home=/path/to/jdk8. The output is written to
+      target/surefire-reports/jdk8-tier-check.txt.
+    -->
+    <profile>
+      <id>jdk8-tier-check</id>
+      <activation>
+        <property>
+          <name>java8.home</name>
+        </property>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <artifactId>maven-dependency-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>jdk8-tier-check-classpath</id>
+                <goals>
+                  <goal>build-classpath</goal>
+                </goals>
+                <phase>pre-integration-test</phase>
+                <configuration>
+                  <includeScope>test</includeScope>
+                  <includeArtifactIds>hbase-compression-java,hbase-unsafe,slf4j-api</includeArtifactIds>
+                  <outputProperty>jdk8.tier.check.classpath</outputProperty>
+                  <skip>${skipTests}</skip>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <version>${exec.maven.version}</version>
+            <executions>
+              <execution>
+                <id>jdk8-tier-check-compile</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>integration-test</phase>
+                <configuration>
+                  <skip>${skipTests}</skip>
+                  <executable>${java8.home}/bin/javac</executable>
+                  <!-- the Java 8 compiler does not create its output directory; exec does -->
+                  <workingDirectory>${project.build.directory}/jdk8-tier-check</workingDirectory>
+                  <arguments>
+                    <argument>-d</argument>
+                    <argument>${project.build.directory}/jdk8-tier-check</argument>
+                    <argument>-classpath</argument>
+                    <argument>${jdk8.tier.check.classpath}</argument>
+                    <argument>${project.basedir}/src/test/java/org/apache/hadoop/hbase/io/compress/pure/KernelTierCheck.java</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>jdk8-tier-check-run</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>integration-test</phase>
+                <configuration>
+                  <skip>${skipTests}</skip>
+                  <executable>${java8.home}/bin/java</executable>
+                  <arguments>
+                    <argument>-classpath</argument>
+                    <argument>${project.build.directory}/jdk8-tier-check${path.separator}${jdk8.tier.check.classpath}</argument>
+                    <argument>org.apache.hadoop.hbase.io.compress.pure.KernelTierCheck</argument>
+                    <argument>8</argument>
+                  </arguments>
+                  <outputFile>${project.build.directory}/surefire-reports/jdk8-tier-check.txt</outputFile>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
