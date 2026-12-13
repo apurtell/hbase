@@ -130,6 +130,16 @@ public abstract class HBasePath {
   }
 
   /**
+   * Whether the implementation writes a stream format the reference implementation does not share.
+   * Hadoop's ZStandardCodec writes a plain Zstandard stream, while HBase's Zstandard codecs use
+   * block framing, so neither reads the other. Such an implementation decompresses its own output
+   * instead of the reference output.
+   */
+  static boolean writesOwnFormat(Algo algo, Impl impl) {
+    return impl == Impl.HADOOP && algo.isZstd();
+  }
+
+  /**
    * Opens the path for an implementation. Decompression will read data compressed by the
    * algorithm's reference implementation through the same path. Checks that both directions
    * reproduce the input.
@@ -148,14 +158,19 @@ public abstract class HBasePath {
     }
     Configuration conf = configure(algo, impl);
     HBasePath path = create(algorithm, conf, algorithm.reload(conf), input);
-    path.setCompressed(refCompressed);
-    path.decompress();
-    path.checkOutput("decompression of the reference output");
+    boolean ownFormat = writesOwnFormat(algo, impl);
+    if (!ownFormat) {
+      path.setCompressed(refCompressed);
+      path.decompress();
+      path.checkOutput("decompression of the reference output");
+    }
     if (canCompress(algo, impl)) {
       path.setCompressed(path.compressForDecompression());
       path.decompress();
       path.checkOutput("decompression of this codec's output");
-      path.setCompressed(refCompressed);
+      if (!ownFormat) {
+        path.setCompressed(refCompressed);
+      }
     }
     return path;
   }

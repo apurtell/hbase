@@ -122,6 +122,10 @@ that data and that the reference implementation reproduces the input from its
 own compressed output. The compression ratio is reported for each
 implementation's own output.
 
+One exception in the HBase path suite: Hadoop's ZStandardCodec writes a plain
+Zstandard stream, which HBase's block-framed Zstandard codecs do not read and
+which does not read theirs. It decompresses its own output at the same level.
+
 Throughput is reported in MB/s (10^6 bytes) of uncompressed data.
 
 ## Inputs

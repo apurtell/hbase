@@ -118,6 +118,8 @@ public abstract class KernelCodec {
           if (algo.isZstd()) {
             conf.setInt("io.compression.codec.zstd.level", algo.getLevel());
           }
+          // One buffer per call: give hadoop-lzo buffers that hold a whole input and its worst case
+          conf.setInt("io.compression.codec.lzo.buffersize", 512 * 1024);
           return new HadoopKernel(
             (CompressionCodec) ReflectionUtils.newInstance(Class.forName(className), conf));
         }
@@ -384,10 +386,17 @@ public abstract class KernelCodec {
       decompressor.reset();
       decompressor.setInput(src, 0, srcLength);
       int n = 0;
+      int idle = 0;
       while (n < dstLength && !decompressor.finished()) {
         int r = decompressor.decompress(dst, n, dstLength - n);
         if (r == 0 && decompressor.needsInput()) {
-          break;
+          // A decompressor that drains an internal buffer in steps (Hadoop's native bzip2) can
+          // report no progress once while it still holds output, so stop on the second time
+          if (++idle > 1) {
+            break;
+          }
+        } else {
+          idle = 0;
         }
         n += r;
       }

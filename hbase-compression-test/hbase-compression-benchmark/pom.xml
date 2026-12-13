@@ -48,6 +48,7 @@
     <maven.deploy.skip>true</maven.deploy.skip>
     <!-- Options for the forked benchmark runner, see run-benchmarks.sh -->
     <benchmark.args/>
+    <benchmark.extra.cp/>
     <benchmark.jvm.args>-Xms1g -Xmx1g</benchmark.jvm.args>
   </properties>
 
@@ -174,7 +175,7 @@
             <configuration>
               <executable>${java.home}/bin/java</executable>
               <classpathScope>runtime</classpathScope>
-              <commandlineArgs>${benchmark.jvm.args} -classpath %classpath org.apache.hadoop.hbase.io.compress.benchmark.BenchmarkRunner ${benchmark.args}</commandlineArgs>
+              <commandlineArgs>${benchmark.jvm.args} -classpath %classpath${benchmark.extra.cp} org.apache.hadoop.hbase.io.compress.benchmark.BenchmarkRunner ${benchmark.args}</commandlineArgs>
             </configuration>
           </execution>
         </executions>
