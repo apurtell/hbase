@@ -388,7 +388,7 @@ final class ZstdEntropyStage {
   }
 
   /** ZSTD_fseBitCost, in bits; Long.MAX_VALUE if the table cannot encode count. */
-  private static long fseBitCost(FseCTable ctable, int[] count, int max) {
+  static long fseBitCost(FseCTable ctable, int[] count, int max) {
     final int kAccuracyLog = 8;
     if (ctable.rle) {
       // an RLE table encodes only its symbol
@@ -424,7 +424,7 @@ final class ZstdEntropyStage {
   }
 
   /** ZSTD_crossEntropyCost, in bits */
-  private static long crossEntropyCost(short[] norm, int accuracyLog, int[] count, int max) {
+  static long crossEntropyCost(short[] norm, int accuracyLog, int[] count, int max) {
     int shift = 8 - accuracyLog;
     long cost = 0;
     for (int s = 0; s <= max; s++) {
@@ -608,13 +608,51 @@ final class ZstdEntropyStage {
     }
 
     int seqHead = op++;
+    int countSize =
+      buildSequencesStatistics(seqStore, prevEntropy, nextEntropy, strategy, dst, op, oend, ws);
+    if (countSize < 0) {
+      return 0;
+    }
+    op += countSize;
+    final int llType = ws.llType;
+    final int ofType = ws.ofType;
+    final int mlType = ws.mlType;
+    lastCountSize = ws.lastCountSize;
+    dst[seqHead] = (byte) ((llType << 6) + (ofType << 4) + (mlType << 2));
+
+    int bitstreamSize = encodeSequences(dst, op, oend - op, nextEntropy.matchlengthCTable,
+      seqStore.mlCode, nextEntropy.offcodeCTable, seqStore.ofCode, nextEntropy.litlengthCTable,
+      seqStore.llCode, seqStore, nbSeq, ws);
+    if (bitstreamSize < 0) {
+      return 0;
+    }
+    op += bitstreamSize;
+    // decoders up to 1.3.4 reject a last table description and bit stream totalling < 4 bytes
+    if (lastCountSize != 0 && (lastCountSize + bitstreamSize) < 4) {
+      return 0;
+    }
+    return finish(op - ostart, blockSize, strategy);
+  }
+
+  /**
+   * ZSTD_buildSequencesStatistics: chooses the encoding type of the literal length, offset and
+   * match length codes of the sequences of seqStore, builds their tables into nextEntropy, and
+   * writes the table descriptions at dst[ostart]. The types and the size of the last table
+   * description are left in ws. Returns the size written, or -1 if it does not fit.
+   */
+  static int buildSequencesStatistics(ZstdSeqStore seqStore, BlockState prevEntropy,
+    BlockState nextEntropy, int strategy, byte[] dst, int ostart, int oend,
+    ZstdEntropyWorkspace ws) {
+    final int nbSeq = seqStore.nbSeq;
+    int op = ostart;
+    int llType;
+    int ofType;
+    int mlType;
+    ws.lastCountSize = 0;
     seqStore.seqToCodes();
     int[] count = ws.seqCount;
     int[] max = ws.maxSymbol;
     int[] repeatMode = ws.repeat;
-    int llType;
-    int ofType;
-    int mlType;
     // literal lengths
     {
       max[0] = MAX_LL;
@@ -627,10 +665,10 @@ final class ZstdEntropyStage {
         llType, count, max[0], seqStore.llCode, nbSeq, LL_DEFAULT_NORM, LL_DEFAULT_NORM_LOG, MAX_LL,
         prevEntropy.litlengthCTable, ws);
       if (countSize < 0) {
-        return 0;
+        return -1;
       }
       if (llType == SET_COMPRESSED) {
-        lastCountSize = countSize;
+        ws.lastCountSize = countSize;
       }
       op += countSize;
     }
@@ -648,10 +686,10 @@ final class ZstdEntropyStage {
         ofType, count, max[0], seqStore.ofCode, nbSeq, OF_DEFAULT_NORM, OF_DEFAULT_NORM_LOG,
         DEFAULT_MAX_OFF, prevEntropy.offcodeCTable, ws);
       if (countSize < 0) {
-        return 0;
+        return -1;
       }
       if (ofType == SET_COMPRESSED) {
-        lastCountSize = countSize;
+        ws.lastCountSize = countSize;
       }
       op += countSize;
     }
@@ -667,27 +705,17 @@ final class ZstdEntropyStage {
         mlType, count, max[0], seqStore.mlCode, nbSeq, ML_DEFAULT_NORM, ML_DEFAULT_NORM_LOG, MAX_ML,
         prevEntropy.matchlengthCTable, ws);
       if (countSize < 0) {
-        return 0;
+        return -1;
       }
       if (mlType == SET_COMPRESSED) {
-        lastCountSize = countSize;
+        ws.lastCountSize = countSize;
       }
       op += countSize;
     }
-    dst[seqHead] = (byte) ((llType << 6) + (ofType << 4) + (mlType << 2));
-
-    int bitstreamSize = encodeSequences(dst, op, oend - op, nextEntropy.matchlengthCTable,
-      seqStore.mlCode, nextEntropy.offcodeCTable, seqStore.ofCode, nextEntropy.litlengthCTable,
-      seqStore.llCode, seqStore, nbSeq, ws);
-    if (bitstreamSize < 0) {
-      return 0;
-    }
-    op += bitstreamSize;
-    // decoders up to 1.3.4 reject a last table description and bit stream totalling < 4 bytes
-    if (lastCountSize != 0 && (lastCountSize + bitstreamSize) < 4) {
-      return 0;
-    }
-    return finish(op - ostart, blockSize, strategy);
+    ws.llType = llType;
+    ws.ofType = ofType;
+    ws.mlType = mlType;
+    return op - ostart;
   }
 
   /** compressibility check of ZSTD_entropyCompressSeqStore_wExtLitBuffer */

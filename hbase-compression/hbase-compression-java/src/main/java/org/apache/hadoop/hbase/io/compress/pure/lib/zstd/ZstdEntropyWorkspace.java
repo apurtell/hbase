@@ -61,4 +61,9 @@ final class ZstdEntropyWorkspace {
   final FseCState state1 = new FseCState();
   final FseCState state2 = new FseCState();
   final FseCState state3 = new FseCState();
+  /** results of ZstdEntropyStage.buildSequencesStatistics */
+  int llType;
+  int ofType;
+  int mlType;
+  int lastCountSize;
 }

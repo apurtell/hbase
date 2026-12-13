@@ -77,6 +77,7 @@ final class ZstdFrameWriter {
   private final ZstdMatchState ms = new ZstdMatchState();
   private final ZstdEntropyWorkspace ws = new ZstdEntropyWorkspace();
   private final ZstdPreSplit preSplit = new ZstdPreSplit();
+  private ZstdBlockSplitter blockSplitter;
   private BlockState prev = new BlockState();
   private BlockState next = new BlockState();
   private ZstdSeqStore seqStore;
@@ -101,7 +102,7 @@ final class ZstdFrameWriter {
     return op - outOff;
   }
 
-  private static void checkSpace(int op, int needed, int outLimit) {
+  static void checkSpace(int op, int needed, int outLimit) {
     if (outLimit - op < needed) {
       throw new IllegalArgumentException("Output buffer too small");
     }
@@ -160,6 +161,13 @@ final class ZstdFrameWriter {
     final ZstdSeqStore seqStore = seqStore(blockSizeMax / divider + 1, blockSizeMax);
     prev.reset();
     next.reset();
+    ZstdBlockSplitter splitter = null;
+    if (ZstdBlockSplitter.enabled(cParams)) {
+      if (blockSplitter == null) {
+        blockSplitter = new ZstdBlockSplitter();
+      }
+      splitter = blockSplitter;
+    }
 
     int ip = inOff;
     int remaining = len;
@@ -176,6 +184,29 @@ final class ZstdFrameWriter {
       ms.enforceMaxDist(ip, maxDist);
       if (ms.nextToUpdate < ms.lowLimit) {
         ms.nextToUpdate = ms.lowLimit;
+      }
+
+      if (splitter != null) {
+        // ZSTD_compressBlock_splitBlock
+        int cSize;
+        if (buildSeqStore(ms, seqStore, prev, next, in, ip, blockSize)) {
+          cSize = splitter.compressBlockSplit(this, seqStore, out, op, outLimit, in, ip, blockSize,
+            lastBlock, isFirstBlock, cParams, ws);
+        } else {
+          if (prev.offcodeRepeatMode == FSE_REPEAT_VALID) {
+            prev.offcodeRepeatMode = FSE_REPEAT_CHECK;
+          }
+          checkSpace(op, ZSTD_BLOCKHEADERSIZE + blockSize, outLimit);
+          writeLE24(out, op, lastBlockBit + (BT_RAW << 1) + (blockSize << 3));
+          System.arraycopy(in, ip, out, op + ZSTD_BLOCKHEADERSIZE, blockSize);
+          cSize = ZSTD_BLOCKHEADERSIZE + blockSize;
+        }
+        savings += blockSize - cSize;
+        ip += blockSize;
+        remaining -= blockSize;
+        op += cSize;
+        isFirstBlock = false;
+        continue;
       }
 
       int cSize = compressBlockInternal(ms, seqStore, prev, next, cParams, in, ip, blockSize, out,
@@ -210,6 +241,23 @@ final class ZstdFrameWriter {
     return op;
   }
 
+  /** The entropy tables and repeat offsets of the last compressed block. */
+  BlockState prevBlockState() {
+    return prev;
+  }
+
+  /** The entropy tables and repeat offsets being built for the current block. */
+  BlockState nextBlockState() {
+    return next;
+  }
+
+  /** ZSTD_blockState_confirmRepcodesAndEntropyTables: the current block was compressed. */
+  void confirmBlockState() {
+    BlockState tmp = prev;
+    prev = next;
+    next = tmp;
+  }
+
   /** The sequence store, grown if it cannot hold the sequences and literals of one block. */
   private ZstdSeqStore seqStore(int maxNbSeq, int maxNbLit) {
     ZstdSeqStore s = seqStore;
@@ -228,9 +276,26 @@ final class ZstdFrameWriter {
   private static int compressBlockInternal(ZstdMatchState ms, ZstdSeqStore seqStore,
     BlockState prev, BlockState next, ZstdCParams cParams, byte[] src, int ip, int srcSize,
     byte[] dst, int op, int dstCapacity, boolean isFirstBlock, ZstdEntropyWorkspace ws) {
-    // ZSTD_buildSeqStore
-    if (srcSize < MIN_CBLOCK_SIZE + ZSTD_BLOCKHEADERSIZE + 1 + 1) {
+    if (!buildSeqStore(ms, seqStore, prev, next, src, ip, srcSize)) {
       return 0;
+    }
+    int cSize = ZstdEntropyStage.entropyCompressSeqStore(seqStore, prev, next, cParams, dst, op,
+      dstCapacity, srcSize, ws);
+    if (!isFirstBlock && cSize < RLE_MAX_LENGTH && isRLE(src, ip, srcSize)) {
+      cSize = 1;
+      dst[op] = src[ip];
+    }
+    return cSize;
+  }
+
+  /**
+   * ZSTD_buildSeqStore: finds the sequences of the block into seqStore and its repeat offsets into
+   * next. Returns false, finding nothing, if the block is too small to compress.
+   */
+  private static boolean buildSeqStore(ZstdMatchState ms, ZstdSeqStore seqStore, BlockState prev,
+    BlockState next, byte[] src, int ip, int srcSize) {
+    if (srcSize < MIN_CBLOCK_SIZE + ZSTD_BLOCKHEADERSIZE + 1 + 1) {
+      return false;
     }
     seqStore.reset();
     {
@@ -243,14 +308,7 @@ final class ZstdFrameWriter {
     System.arraycopy(prev.rep, 0, next.rep, 0, ZSTD_REP_NUM);
     int lastLLSize = selectBlockCompressor(ms, seqStore, next.rep, ip, srcSize);
     seqStore.storeLastLiterals(src, ip + srcSize - lastLLSize, lastLLSize);
-
-    int cSize = ZstdEntropyStage.entropyCompressSeqStore(seqStore, prev, next, cParams, dst, op,
-      dstCapacity, srcSize, ws);
-    if (!isFirstBlock && cSize < RLE_MAX_LENGTH && isRLE(src, ip, srcSize)) {
-      cSize = 1;
-      dst[op] = src[ip];
-    }
-    return cSize;
+    return true;
   }
 
   private static int lazySearchMethod(ZstdMatchState ms) {
@@ -288,7 +346,7 @@ final class ZstdFrameWriter {
   }
 
   /** ZSTD_isRLE */
-  private static boolean isRLE(byte[] src, int off, int length) {
+  static boolean isRLE(byte[] src, int off, int length) {
     byte value = src[off];
     for (int i = off + 1; i < off + length; i++) {
       if (src[i] != value) {

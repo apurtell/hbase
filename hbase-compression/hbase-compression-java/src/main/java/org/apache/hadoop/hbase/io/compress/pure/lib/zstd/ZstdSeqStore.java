@@ -77,6 +77,58 @@ final class ZstdSeqStore {
     lit = new byte[maxNbLit];
   }
 
+  /**
+   * ZSTD_deriveSeqStoreChunk, as a copy: makes this store hold the sequences [startIdx, endIdx) of
+   * the store orig, and their literals, at the start of its arrays. When the chunk ends at the end
+   * of orig, its literals run to the end of the literals of orig, so the last literals of a block
+   * belong to its last chunk. This store must be as large as orig.
+   */
+  void copyChunkOf(ZstdSeqStore orig, int startIdx, int endIdx) {
+    final int litStart = orig.countLiteralsBytes(0, startIdx);
+    final int litEnd =
+      endIdx == orig.nbSeq ? orig.litSize : litStart + orig.countLiteralsBytes(startIdx, endIdx);
+    nbSeq = endIdx - startIdx;
+    System.arraycopy(orig.offBase, startIdx, offBase, 0, nbSeq);
+    System.arraycopy(orig.litLength, startIdx, litLength, 0, nbSeq);
+    System.arraycopy(orig.mlBase, startIdx, mlBase, 0, nbSeq);
+    litSize = litEnd - litStart;
+    System.arraycopy(orig.lit, litStart, lit, 0, litSize);
+    longLengthType = orig.longLengthType;
+    longLengthPos = orig.longLengthPos;
+    if (longLengthType != LLT_NONE) {
+      // as in the reference, a long length at endIdx is kept, though it is past the chunk
+      if (orig.longLengthPos < startIdx || orig.longLengthPos > endIdx) {
+        longLengthType = LLT_NONE;
+      } else {
+        longLengthPos = orig.longLengthPos - startIdx;
+      }
+    }
+  }
+
+  /** ZSTD_countSeqStoreLiteralsBytes: the literals of the sequences [from, to) */
+  int countLiteralsBytes(int from, int to) {
+    long literalsBytes = 0;
+    for (int i = from; i < to; i++) {
+      literalsBytes += litLength[i];
+      if (i == longLengthPos && longLengthType == LLT_LITERAL_LENGTH) {
+        literalsBytes += 0x10000;
+      }
+    }
+    return (int) literalsBytes;
+  }
+
+  /** ZSTD_countSeqStoreMatchBytes: the match bytes of the sequences [from, to) */
+  int countMatchBytes(int from, int to) {
+    long matchBytes = 0;
+    for (int i = from; i < to; i++) {
+      matchBytes += mlBase[i] + MINMATCH;
+      if (i == longLengthPos && longLengthType == LLT_MATCH_LENGTH) {
+        matchBytes += 0x10000;
+      }
+    }
+    return (int) matchBytes;
+  }
+
   /** ZSTD_resetSeqStore */
   void reset() {
     nbSeq = 0;

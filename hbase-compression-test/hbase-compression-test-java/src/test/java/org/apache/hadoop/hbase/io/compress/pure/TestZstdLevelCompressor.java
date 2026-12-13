@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdCompressCtx;
+import com.github.luben.zstd.util.ZstdVersion;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -43,12 +44,12 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Checks the Zstandard compressor for every level against zstd-jni: the output of each level must
- * decode with zstd-jni and with the Java decompressor, and its size is compared with the size
- * zstd-jni produces at the same level, over deterministic inputs that cover the empty input, tiny
- * inputs, exactly one block, sizes just below and above multiples of the block size, several
- * blocks, incompressible and repetitive data, and long-range repeats, plus the inputs of the
- * compression benchmark. A compressor reused for many inputs must produce the same output as a new
- * one.
+ * decode with zstd-jni and with the Java decompressor, and must be byte-identical with the output
+ * of zstd-jni at the same level, over deterministic inputs that cover the empty input, tiny inputs,
+ * exactly one block, sizes just below and above multiples of the block size, several blocks,
+ * regions of different statistics (where the block splitters cut blocks), incompressible and
+ * repetitive data, and long-range repeats, plus the inputs of the compression benchmark. A
+ * compressor reused for many inputs must produce the same output as a new one.
  */
 @Tag(MediumTests.TAG)
 public class TestZstdLevelCompressor {
@@ -59,9 +60,15 @@ public class TestZstdLevelCompressor {
     { -7, -3, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 };
 
   /**
-   * The largest size increase over zstd-jni accepted, as a fraction, plus a few bytes of slack for
-   * small outputs. The two differ where this compressor's match finders or block splitting differ
-   * from the reference.
+   * The version of the reference implementation this compressor follows. When zstd-jni bundles the
+   * same version, every output must be byte-identical with the output of zstd-jni.
+   */
+  private static final String REFERENCE_VERSION = "1.5.7";
+
+  /**
+   * When zstd-jni bundles another version of the reference, whose match finders or block splitters
+   * may have changed, only the size is compared: this is the largest size increase over zstd-jni
+   * accepted, as a fraction, plus a few bytes of slack for small outputs.
    */
   private static final double MAX_SIZE_RATIO = 1.02;
   private static final int SIZE_SLACK = 16;
@@ -95,6 +102,42 @@ public class TestZstdLevelCompressor {
     byte[] chunk = new byte[96 * 1024];
     fill(new SplittableRandom(12), chunk);
     inputs.put("long-range-repeats", tile(chunk, 512 * 1024, 0));
+    inputs.put("mixed-regions", mixedRegions(512 * 1024, 5));
+  }
+
+  /**
+   * Alternating regions, 40 to 70 KiB long, of text and of digits with short repeats: blocks that
+   * span regions of different statistics are worth splitting.
+   */
+  private static byte[] mixedRegions(int size, long seed) {
+    byte[] text = text(size, seed);
+    byte[] out = new byte[size];
+    SplittableRandom rnd = new SplittableRandom(seed);
+    int p = 0;
+    boolean isText = true;
+    while (p < size) {
+      int end = Math.min(size, p + 40000 + rnd.nextInt(30000));
+      if (isText) {
+        System.arraycopy(text, p, out, p, end - p);
+        p = end;
+      } else {
+        while (p < end) {
+          int n = 1 + rnd.nextInt(9);
+          for (int i = 0; i < n && p < end; i++) {
+            out[p++] = (byte) ('0' + rnd.nextInt(10));
+          }
+          if (p > 20 && rnd.nextInt(4) == 0) {
+            int len = 4 + rnd.nextInt(8);
+            int from = p - 1 - rnd.nextInt(Math.min(p - 1, 2000));
+            for (int i = 0; i < len && p < end; i++) {
+              out[p++] = out[from + i];
+            }
+          }
+        }
+      }
+      isText = !isText;
+    }
+    return out;
   }
 
   private static byte[] text(int n, long seed) {
@@ -163,7 +206,9 @@ public class TestZstdLevelCompressor {
     for (int level : LEVELS) {
       table.append(String.format(" %15s", "L" + level + " java/jni"));
     }
+    boolean sameReference = ZstdVersion.VERSION.startsWith(REFERENCE_VERSION + "-");
     List<String> larger = new ArrayList<>();
+    List<String> differing = new ArrayList<>();
     int identical = 0;
     int total = 0;
     for (Map.Entry<String, byte[]> e : inputs.entrySet()) {
@@ -177,6 +222,8 @@ public class TestZstdLevelCompressor {
         total++;
         if (Arrays.equals(compressed, reference)) {
           identical++;
+        } else {
+          differing.add(what + " " + compressed.length + "/" + reference.length);
         }
         table.append(String.format(" %15s", compressed.length + "/" + reference.length));
         if (compressed.length > reference.length * MAX_SIZE_RATIO + SIZE_SLACK) {
@@ -185,7 +232,11 @@ public class TestZstdLevelCompressor {
       }
     }
     LOG.info("Compressed sizes, this compressor / zstd-jni, frames with checksum:{}", table);
-    LOG.info("{} of {} outputs are byte-identical with zstd-jni", identical, total);
+    LOG.info("{} of {} outputs are byte-identical with zstd-jni {}; the others: {}", identical,
+      total, ZstdVersion.VERSION, differing);
+    if (sameReference) {
+      assertTrue(differing.isEmpty(), "Not byte-identical with zstd-jni: " + differing);
+    }
     assertTrue(larger.isEmpty(), "Larger than zstd-jni by more than 2%: " + larger);
   }
 
