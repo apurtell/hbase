@@ -20,10 +20,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.SIZE
 
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 public final class Lz4RawCompressor {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private static final int MAX_INPUT_SIZE = 0x7E000000; /* 2 113 929 216 bytes */
 
   private static final int HASH_LOG = 12;
@@ -99,10 +103,10 @@ public final class Lz4RawCompressor {
 
     // First Byte
     // put position in hash
-    table[hash(ByteAccess.getLong(inputBase, input), mask)] = (int) (input - inputAddress);
+    table[hash(MEM.getLong(inputBase, input), mask)] = (int) (input - inputAddress);
 
     input++;
-    int nextHash = hash(ByteAccess.getLong(inputBase, input), mask);
+    int nextHash = hash(MEM.getLong(inputBase, input), mask);
 
     boolean done = false;
     do {
@@ -126,20 +130,19 @@ public final class Lz4RawCompressor {
 
         // get position on hash
         matchIndex = inputAddress + table[hash];
-        nextHash = hash(ByteAccess.getLong(inputBase, nextInputIndex), mask);
+        nextHash = hash(MEM.getLong(inputBase, nextInputIndex), mask);
 
         // put position on hash
         table[hash] = (int) (input - inputAddress);
       } while (
-        ByteAccess.getInt(inputBase, matchIndex) != ByteAccess.getInt(inputBase, input)
+        MEM.getInt(inputBase, matchIndex) != MEM.getInt(inputBase, input)
           || matchIndex + MAX_DISTANCE < input
       );
 
       // catch up
       while (
         (input > anchor) && (matchIndex > inputAddress)
-          && (ByteAccess.getByte(inputBase, input - 1)
-              == ByteAccess.getByte(inputBase, matchIndex - 1))
+          && (MEM.getByte(inputBase, input - 1) == MEM.getByte(inputBase, matchIndex - 1))
       ) {
         --input;
         --matchIndex;
@@ -168,26 +171,25 @@ public final class Lz4RawCompressor {
         }
 
         long position = input - 2;
-        table[hash(ByteAccess.getLong(inputBase, position), mask)] =
-          (int) (position - inputAddress);
+        table[hash(MEM.getLong(inputBase, position), mask)] = (int) (position - inputAddress);
 
         // Test next position
-        int hash = hash(ByteAccess.getLong(inputBase, input), mask);
+        int hash = hash(MEM.getLong(inputBase, input), mask);
         matchIndex = inputAddress + table[hash];
         table[hash] = (int) (input - inputAddress);
 
         if (
           matchIndex + MAX_DISTANCE < input
-            || ByteAccess.getInt(inputBase, matchIndex) != ByteAccess.getInt(inputBase, input)
+            || MEM.getInt(inputBase, matchIndex) != MEM.getInt(inputBase, input)
         ) {
           input++;
-          nextHash = hash(ByteAccess.getLong(inputBase, input), mask);
+          nextHash = hash(MEM.getLong(inputBase, input), mask);
           break;
         }
 
         // go for another match
         tokenAddress = output++;
-        ByteAccess.putByte(outputBase, tokenAddress, (byte) 0);
+        MEM.putByte(outputBase, tokenAddress, (byte) 0);
       }
     } while (!done);
 
@@ -203,7 +205,7 @@ public final class Lz4RawCompressor {
 
     final long outputLimit = output + literalLength;
     do {
-      ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
+      MEM.putLong(outputBase, output, MEM.getLong(inputBase, input));
       input += SIZE_OF_LONG;
       output += SIZE_OF_LONG;
     } while (output < outputLimit);
@@ -214,27 +216,27 @@ public final class Lz4RawCompressor {
   private static long emitMatch(Object outputBase, long output, long tokenAddress, short offset,
     long matchLength) {
     // write offset
-    ByteAccess.putShort(outputBase, output, offset);
+    MEM.putShort(outputBase, output, offset);
     output += SIZE_OF_SHORT;
 
     // write match length
     if (matchLength >= ML_MASK) {
-      ByteAccess.putByte(outputBase, tokenAddress,
-        (byte) (ByteAccess.getByte(outputBase, tokenAddress) | ML_MASK));
+      MEM.putByte(outputBase, tokenAddress,
+        (byte) (MEM.getByte(outputBase, tokenAddress) | ML_MASK));
       long remaining = matchLength - ML_MASK;
       while (remaining >= 510) {
-        ByteAccess.putShort(outputBase, output, (short) 0xFFFF);
+        MEM.putShort(outputBase, output, (short) 0xFFFF);
         output += SIZE_OF_SHORT;
         remaining -= 510;
       }
       if (remaining >= 255) {
-        ByteAccess.putByte(outputBase, output++, (byte) 255);
+        MEM.putByte(outputBase, output++, (byte) 255);
         remaining -= 255;
       }
-      ByteAccess.putByte(outputBase, output++, (byte) remaining);
+      MEM.putByte(outputBase, output++, (byte) remaining);
     } else {
-      ByteAccess.putByte(outputBase, tokenAddress,
-        (byte) (ByteAccess.getByte(outputBase, tokenAddress) | matchLength));
+      MEM.putByte(outputBase, tokenAddress,
+        (byte) (MEM.getByte(outputBase, tokenAddress) | matchLength));
     }
 
     return output;
@@ -253,7 +255,7 @@ public final class Lz4RawCompressor {
     // first, compare long at a time
     int count = 0;
     while (count < remaining - (SIZE_OF_LONG - 1)) {
-      long diff = ByteAccess.getLong(inputBase, match) ^ ByteAccess.getLong(inputBase, input);
+      long diff = MEM.getLong(inputBase, match) ^ MEM.getLong(inputBase, input);
       if (diff != 0) {
         return count + (Long.numberOfTrailingZeros(diff) >> 3);
       }
@@ -263,10 +265,7 @@ public final class Lz4RawCompressor {
       match += SIZE_OF_LONG;
     }
 
-    while (
-      count < remaining
-        && ByteAccess.getByte(inputBase, match) == ByteAccess.getByte(inputBase, input)
-    ) {
+    while (count < remaining && MEM.getByte(inputBase, match) == MEM.getByte(inputBase, input)) {
       count++;
       match++;
       input++;
@@ -278,23 +277,23 @@ public final class Lz4RawCompressor {
   private static long emitLastLiteral(final Object outputBase, final long outputAddress,
     final Object inputBase, final long inputAddress, final long length) {
     long output = encodeRunLength(outputBase, outputAddress, length);
-    ByteAccess.copyMemory(inputBase, inputAddress, outputBase, output, length);
+    MEM.copyMemory(inputBase, inputAddress, outputBase, output, length);
 
     return output + length;
   }
 
   private static long encodeRunLength(final Object base, long output, final long length) {
     if (length >= RUN_MASK) {
-      ByteAccess.putByte(base, output++, (byte) (RUN_MASK << ML_BITS));
+      MEM.putByte(base, output++, (byte) (RUN_MASK << ML_BITS));
 
       long remaining = length - RUN_MASK;
       while (remaining >= 255) {
-        ByteAccess.putByte(base, output++, (byte) 255);
+        MEM.putByte(base, output++, (byte) 255);
         remaining -= 255;
       }
-      ByteAccess.putByte(base, output++, (byte) remaining);
+      MEM.putByte(base, output++, (byte) remaining);
     } else {
-      ByteAccess.putByte(base, output++, (byte) (length << ML_BITS));
+      MEM.putByte(base, output++, (byte) (length << ML_BITS));
     }
 
     return output;

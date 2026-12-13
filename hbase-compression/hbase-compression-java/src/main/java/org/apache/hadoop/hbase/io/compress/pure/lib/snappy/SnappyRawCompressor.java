@@ -21,10 +21,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyConstant
 
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 public final class SnappyRawCompressor {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   // The size of a compression block. Note that many parts of the compression
   // code assumes that BLOCK_SIZE <= 65536; in particular, the hash table
   // can only store 16-bit offsets, and EmitCopy() also assumes the offset
@@ -136,7 +140,7 @@ public final class SnappyRawCompressor {
         long candidateIndex = 0;
         for (input += 1; input + (skip >>> 5) <= fastInputLimit; input += ((skip++) >>> 5)) {
           // hash the 4 bytes starting at the input pointer
-          int currentInt = ByteAccess.getInt(inputBase, input);
+          int currentInt = MEM.getInt(inputBase, input);
           int hash = hashBytes(currentInt, shift);
 
           // get the position of a 4 bytes sequence with the same hash
@@ -149,7 +153,7 @@ public final class SnappyRawCompressor {
 
           // if the 4 byte sequence a the candidate index matches the sequence at the
           // current position, proceed to the next phase
-          if (currentInt == ByteAccess.getInt(inputBase, candidateIndex)) {
+          if (currentInt == MEM.getInt(inputBase, candidateIndex)) {
             break;
           }
         }
@@ -200,7 +204,7 @@ public final class SnappyRawCompressor {
 
           // We could immediately start working at input now, but to improve
           // compression we first update table[Hash(ip - 1, ...)].
-          long longValue = ByteAccess.getLong(inputBase, input - 1);
+          long longValue = MEM.getLong(inputBase, input - 1);
           int prevInt = (int) longValue;
           inputBytes = (int) (longValue >>> 8);
 
@@ -213,7 +217,7 @@ public final class SnappyRawCompressor {
 
           candidateIndex = blockAddress + (table[curHash] & 0xFFFF);
           table[curHash] = (short) (input - blockAddress);
-        } while (inputBytes == ByteAccess.getInt(inputBase, candidateIndex));
+        } while (inputBytes == MEM.getInt(inputBase, candidateIndex));
         nextEmitAddress = input;
       }
 
@@ -221,7 +225,7 @@ public final class SnappyRawCompressor {
       if (nextEmitAddress < blockLimit) {
         int literalLength = (int) (blockLimit - nextEmitAddress);
         output = emitLiteralLength(outputBase, output, literalLength);
-        ByteAccess.copyMemory(inputBase, nextEmitAddress, outputBase, output, literalLength);
+        MEM.copyMemory(inputBase, nextEmitAddress, outputBase, output, literalLength);
         output += literalLength;
       }
     }
@@ -234,8 +238,7 @@ public final class SnappyRawCompressor {
 
     // first, compare long at a time
     while (current < matchLimit - (SIZE_OF_LONG - 1)) {
-      long diff =
-        ByteAccess.getLong(inputBase, matchStart) ^ ByteAccess.getLong(inputBase, current);
+      long diff = MEM.getLong(inputBase, matchStart) ^ MEM.getLong(inputBase, current);
       if (diff != 0) {
         current += Long.numberOfTrailingZeros(diff) >> 3;
         return (int) (current - start);
@@ -247,7 +250,7 @@ public final class SnappyRawCompressor {
 
     if (
       current < matchLimit - (SIZE_OF_INT - 1)
-        && ByteAccess.getInt(inputBase, matchStart) == ByteAccess.getInt(inputBase, current)
+        && MEM.getInt(inputBase, matchStart) == MEM.getInt(inputBase, current)
     ) {
       current += SIZE_OF_INT;
       matchStart += SIZE_OF_INT;
@@ -255,15 +258,14 @@ public final class SnappyRawCompressor {
 
     if (
       current < matchLimit - (SIZE_OF_SHORT - 1)
-        && ByteAccess.getShort(inputBase, matchStart) == ByteAccess.getShort(inputBase, current)
+        && MEM.getShort(inputBase, matchStart) == MEM.getShort(inputBase, current)
     ) {
       current += SIZE_OF_SHORT;
       matchStart += SIZE_OF_SHORT;
     }
 
     if (
-      current < matchLimit
-        && ByteAccess.getByte(inputBase, matchStart) == ByteAccess.getByte(inputBase, current)
+      current < matchLimit && MEM.getByte(inputBase, matchStart) == MEM.getByte(inputBase, current)
     ) {
       ++current;
     }
@@ -275,24 +277,24 @@ public final class SnappyRawCompressor {
     int n = literalLength - 1; // Zero-length literals are disallowed
     if (n < 60) {
       // Size fits in tag byte
-      ByteAccess.putByte(outputBase, output++, (byte) (n << 2));
+      MEM.putByte(outputBase, output++, (byte) (n << 2));
     } else {
       int bytes;
       if (n < (1 << 8)) {
-        ByteAccess.putByte(outputBase, output++, (byte) (59 + 1 << 2));
+        MEM.putByte(outputBase, output++, (byte) (59 + 1 << 2));
         bytes = 1;
       } else if (n < (1 << 16)) {
-        ByteAccess.putByte(outputBase, output++, (byte) (59 + 2 << 2));
+        MEM.putByte(outputBase, output++, (byte) (59 + 2 << 2));
         bytes = 2;
       } else if (n < (1 << 24)) {
-        ByteAccess.putByte(outputBase, output++, (byte) (59 + 3 << 2));
+        MEM.putByte(outputBase, output++, (byte) (59 + 3 << 2));
         bytes = 3;
       } else {
-        ByteAccess.putByte(outputBase, output++, (byte) (59 + 4 << 2));
+        MEM.putByte(outputBase, output++, (byte) (59 + 4 << 2));
         bytes = 4;
       }
       // System is assumed to be little endian, so low bytes will be zero for the smaller numbers
-      ByteAccess.putInt(outputBase, output, n);
+      MEM.putInt(outputBase, output, n);
       output += bytes;
     }
     return output;
@@ -302,7 +304,7 @@ public final class SnappyRawCompressor {
     long output, final int literalLength) {
     final long outputLimit = output + literalLength;
     do {
-      ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
+      MEM.putLong(outputBase, output, MEM.getLong(inputBase, input));
       input += SIZE_OF_LONG;
       output += SIZE_OF_LONG;
     } while (output < outputLimit);
@@ -315,8 +317,8 @@ public final class SnappyRawCompressor {
 
     // Emit 64 byte copies but make sure to keep at least four bytes reserved
     while (matchLength >= 68) {
-      ByteAccess.putByte(outputBase, output++, (byte) (COPY_2_BYTE_OFFSET + ((64 - 1) << 2)));
-      ByteAccess.putShort(outputBase, output, (short) offset);
+      MEM.putByte(outputBase, output++, (byte) (COPY_2_BYTE_OFFSET + ((64 - 1) << 2)));
+      MEM.putShort(outputBase, output, (short) offset);
       output += SIZE_OF_SHORT;
       matchLength -= 64;
     }
@@ -324,8 +326,8 @@ public final class SnappyRawCompressor {
     // Emit an extra 60 byte copy if have too much data to fit in one copy
     // length < 68
     if (matchLength > 64) {
-      ByteAccess.putByte(outputBase, output++, (byte) (COPY_2_BYTE_OFFSET + ((60 - 1) << 2)));
-      ByteAccess.putShort(outputBase, output, (short) offset);
+      MEM.putByte(outputBase, output++, (byte) (COPY_2_BYTE_OFFSET + ((60 - 1) << 2)));
+      MEM.putShort(outputBase, output, (short) offset);
       output += SIZE_OF_SHORT;
       matchLength -= 60;
     }
@@ -333,13 +335,12 @@ public final class SnappyRawCompressor {
     // Emit remainder
     if ((matchLength < 12) && (offset < 2048)) {
       int lenMinus4 = matchLength - 4;
-      ByteAccess.putByte(outputBase, output++,
+      MEM.putByte(outputBase, output++,
         (byte) (COPY_1_BYTE_OFFSET + ((lenMinus4) << 2) + ((offset >>> 8) << 5)));
-      ByteAccess.putByte(outputBase, output++, (byte) (offset));
+      MEM.putByte(outputBase, output++, (byte) (offset));
     } else {
-      ByteAccess.putByte(outputBase, output++,
-        (byte) (COPY_2_BYTE_OFFSET + ((matchLength - 1) << 2)));
-      ByteAccess.putShort(outputBase, output, (short) offset);
+      MEM.putByte(outputBase, output++, (byte) (COPY_2_BYTE_OFFSET + ((matchLength - 1) << 2)));
+      MEM.putShort(outputBase, output, (short) offset);
       output += SIZE_OF_SHORT;
     }
     return output;
@@ -381,31 +382,28 @@ public final class SnappyRawCompressor {
   private static long writeUncompressedLength(Object outputBase, long outputAddress,
     int uncompressedLength) {
     if (uncompressedLength < (1 << 7) && uncompressedLength >= 0) {
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength));
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength));
     } else if (uncompressedLength < (1 << 14) && uncompressedLength > 0) {
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength >>> 7));
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength | HIGH_BIT_MASK));
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength >>> 7));
     } else if (uncompressedLength < (1 << 21) && uncompressedLength > 0) {
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++,
-        (byte) ((uncompressedLength >>> 7) | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength >>> 14));
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength | HIGH_BIT_MASK));
+      MEM.putByte(outputBase, outputAddress++, (byte) ((uncompressedLength >>> 7) | HIGH_BIT_MASK));
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength >>> 14));
     } else if (uncompressedLength < (1 << 28) && uncompressedLength > 0) {
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++,
-        (byte) ((uncompressedLength >>> 7) | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++,
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength | HIGH_BIT_MASK));
+      MEM.putByte(outputBase, outputAddress++, (byte) ((uncompressedLength >>> 7) | HIGH_BIT_MASK));
+      MEM.putByte(outputBase, outputAddress++,
         (byte) ((uncompressedLength >>> 14) | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength >>> 21));
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength >>> 21));
     } else {
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++,
-        (byte) ((uncompressedLength >>> 7) | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++,
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength | HIGH_BIT_MASK));
+      MEM.putByte(outputBase, outputAddress++, (byte) ((uncompressedLength >>> 7) | HIGH_BIT_MASK));
+      MEM.putByte(outputBase, outputAddress++,
         (byte) ((uncompressedLength >>> 14) | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++,
+      MEM.putByte(outputBase, outputAddress++,
         (byte) ((uncompressedLength >>> 21) | HIGH_BIT_MASK));
-      ByteAccess.putByte(outputBase, outputAddress++, (byte) (uncompressedLength >>> 28));
+      MEM.putByte(outputBase, outputAddress++, (byte) (uncompressedLength >>> 28));
     }
     return outputAddress;
   }

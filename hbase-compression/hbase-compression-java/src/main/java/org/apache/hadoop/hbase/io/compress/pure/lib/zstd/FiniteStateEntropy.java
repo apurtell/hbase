@@ -21,10 +21,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgume
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 final class FiniteStateEntropy {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   public static final int MAX_SYMBOL = 255;
   public static final int MAX_TABLE_LOG = 12;
   public static final int MIN_TABLE_LOG = 5;
@@ -82,22 +86,22 @@ final class FiniteStateEntropy {
     while (output <= outputLimit - 4) {
       int numberOfBits;
 
-      ByteAccess.putByte(outputBase, output, symbols[state1]);
+      MEM.putByte(outputBase, output, symbols[state1]);
       numberOfBits = numbersOfBits[state1];
       state1 = (int) (newStates[state1] + peekBits(bitsConsumed, bits, numberOfBits));
       bitsConsumed += numberOfBits;
 
-      ByteAccess.putByte(outputBase, output + 1, symbols[state2]);
+      MEM.putByte(outputBase, output + 1, symbols[state2]);
       numberOfBits = numbersOfBits[state2];
       state2 = (int) (newStates[state2] + peekBits(bitsConsumed, bits, numberOfBits));
       bitsConsumed += numberOfBits;
 
-      ByteAccess.putByte(outputBase, output + 2, symbols[state1]);
+      MEM.putByte(outputBase, output + 2, symbols[state1]);
       numberOfBits = numbersOfBits[state1];
       state1 = (int) (newStates[state1] + peekBits(bitsConsumed, bits, numberOfBits));
       bitsConsumed += numberOfBits;
 
-      ByteAccess.putByte(outputBase, output + 3, symbols[state2]);
+      MEM.putByte(outputBase, output + 3, symbols[state2]);
       numberOfBits = numbersOfBits[state2];
       state2 = (int) (newStates[state2] + peekBits(bitsConsumed, bits, numberOfBits));
       bitsConsumed += numberOfBits;
@@ -116,7 +120,7 @@ final class FiniteStateEntropy {
 
     while (true) {
       verify(output <= outputLimit - 2, input, "Output buffer is too small");
-      ByteAccess.putByte(outputBase, output++, symbols[state1]);
+      MEM.putByte(outputBase, output++, symbols[state1]);
       int numberOfBits = numbersOfBits[state1];
       state1 = (int) (newStates[state1] + peekBits(bitsConsumed, bits, numberOfBits));
       bitsConsumed += numberOfBits;
@@ -128,12 +132,12 @@ final class FiniteStateEntropy {
       currentAddress = loader.getCurrentAddress();
 
       if (loader.isOverflow()) {
-        ByteAccess.putByte(outputBase, output++, symbols[state2]);
+        MEM.putByte(outputBase, output++, symbols[state2]);
         break;
       }
 
       verify(output <= outputLimit - 2, input, "Output buffer is too small");
-      ByteAccess.putByte(outputBase, output++, symbols[state2]);
+      MEM.putByte(outputBase, output++, symbols[state2]);
       int numberOfBits1 = numbersOfBits[state2];
       state2 = (int) (newStates[state2] + peekBits(bitsConsumed, bits, numberOfBits1));
       bitsConsumed += numberOfBits1;
@@ -145,7 +149,7 @@ final class FiniteStateEntropy {
       currentAddress = loader.getCurrentAddress();
 
       if (loader.isOverflow()) {
-        ByteAccess.putByte(outputBase, output++, symbols[state1]);
+        MEM.putByte(outputBase, output++, symbols[state1]);
         break;
       }
     }
@@ -178,21 +182,21 @@ final class FiniteStateEntropy {
 
     if ((inputSize & 1) != 0) {
       input--;
-      state1 = table.begin(ByteAccess.getByte(inputBase, input));
+      state1 = table.begin(MEM.getByte(inputBase, input));
 
       input--;
-      state2 = table.begin(ByteAccess.getByte(inputBase, input));
+      state2 = table.begin(MEM.getByte(inputBase, input));
 
       input--;
-      state1 = table.encode(stream, state1, ByteAccess.getByte(inputBase, input));
+      state1 = table.encode(stream, state1, MEM.getByte(inputBase, input));
 
       stream.flush();
     } else {
       input--;
-      state2 = table.begin(ByteAccess.getByte(inputBase, input));
+      state2 = table.begin(MEM.getByte(inputBase, input));
 
       input--;
-      state1 = table.begin(ByteAccess.getByte(inputBase, input));
+      state1 = table.begin(MEM.getByte(inputBase, input));
     }
 
     // join to mod 4
@@ -200,10 +204,10 @@ final class FiniteStateEntropy {
 
     if ((SIZE_OF_LONG * 8 > MAX_TABLE_LOG * 4 + 7) && (inputSize & 2) != 0) { /* test bit 2 */
       input--;
-      state2 = table.encode(stream, state2, ByteAccess.getByte(inputBase, input));
+      state2 = table.encode(stream, state2, MEM.getByte(inputBase, input));
 
       input--;
-      state1 = table.encode(stream, state1, ByteAccess.getByte(inputBase, input));
+      state1 = table.encode(stream, state1, MEM.getByte(inputBase, input));
 
       stream.flush();
     }
@@ -211,21 +215,21 @@ final class FiniteStateEntropy {
     // 2 or 4 encoding per loop
     while (input > start) {
       input--;
-      state2 = table.encode(stream, state2, ByteAccess.getByte(inputBase, input));
+      state2 = table.encode(stream, state2, MEM.getByte(inputBase, input));
 
       if (SIZE_OF_LONG * 8 < MAX_TABLE_LOG * 2 + 7) {
         stream.flush();
       }
 
       input--;
-      state1 = table.encode(stream, state1, ByteAccess.getByte(inputBase, input));
+      state1 = table.encode(stream, state1, MEM.getByte(inputBase, input));
 
       if (SIZE_OF_LONG * 8 > MAX_TABLE_LOG * 4 + 7) {
         input--;
-        state2 = table.encode(stream, state2, ByteAccess.getByte(inputBase, input));
+        state2 = table.encode(stream, state2, MEM.getByte(inputBase, input));
 
         input--;
-        state1 = table.encode(stream, state1, ByteAccess.getByte(inputBase, input));
+        state1 = table.encode(stream, state1, MEM.getByte(inputBase, input));
       }
 
       stream.flush();
@@ -448,7 +452,7 @@ final class FiniteStateEntropy {
           bitStream |= (0b11_11_11_11_11_11_11_11 << bitCount);
           checkArgument(output + SIZE_OF_SHORT <= outputLimit, "Output buffer too small");
 
-          ByteAccess.putShort(outputBase, output, (short) bitStream);
+          MEM.putShort(outputBase, output, (short) bitStream);
           output += SIZE_OF_SHORT;
 
           // flush now, so no need to increase bitCount by 16
@@ -470,7 +474,7 @@ final class FiniteStateEntropy {
         if (bitCount > 16) {
           checkArgument(output + SIZE_OF_SHORT <= outputLimit, "Output buffer too small");
 
-          ByteAccess.putShort(outputBase, output, (short) bitStream);
+          MEM.putShort(outputBase, output, (short) bitStream);
           output += SIZE_OF_SHORT;
 
           bitStream >>>= Short.SIZE;
@@ -503,7 +507,7 @@ final class FiniteStateEntropy {
       if (bitCount > 16) {
         checkArgument(output + SIZE_OF_SHORT <= outputLimit, "Output buffer too small");
 
-        ByteAccess.putShort(outputBase, output, (short) bitStream);
+        MEM.putShort(outputBase, output, (short) bitStream);
         output += SIZE_OF_SHORT;
 
         bitStream >>>= Short.SIZE;
@@ -513,7 +517,7 @@ final class FiniteStateEntropy {
 
     // flush remaining bitstream
     checkArgument(output + SIZE_OF_SHORT <= outputLimit, "Output buffer too small");
-    ByteAccess.putShort(outputBase, output, (short) bitStream);
+    MEM.putShort(outputBase, output, (short) bitStream);
     output += (bitCount + 7) / 8;
 
     checkArgument(symbol <= maxSymbol + 1, "Error"); // TODO

@@ -19,10 +19,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyConstant
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 public final class SnappyRawDecompressor {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private static final int[] DEC_32_TABLE = { 4, 1, 2, 1, 4, 4, 4, 4 };
   private static final int[] DEC_64_TABLE = { 0, 0, 0, -1, 0, 1, 2, 3 };
 
@@ -70,26 +74,26 @@ public final class SnappyRawDecompressor {
     long input = inputAddress;
 
     while (input < inputLimit) {
-      int opCode = ByteAccess.getByte(inputBase, input++) & 0xFF;
+      int opCode = MEM.getByte(inputBase, input++) & 0xFF;
       int entry = opLookupTable[opCode] & 0xFFFF;
 
       int trailerBytes = entry >>> 11;
       int trailer = 0;
       if (input + SIZE_OF_INT < inputLimit) {
-        trailer = ByteAccess.getInt(inputBase, input) & wordmask[trailerBytes];
+        trailer = MEM.getInt(inputBase, input) & wordmask[trailerBytes];
       } else {
         if (input + trailerBytes > inputLimit) {
           throw new MalformedInputException(input - inputAddress);
         }
         switch (trailerBytes) {
           case 4:
-            trailer = (ByteAccess.getByte(inputBase, input + 3) & 0xff) << 24;
+            trailer = (MEM.getByte(inputBase, input + 3) & 0xff) << 24;
           case 3:
-            trailer |= (ByteAccess.getByte(inputBase, input + 2) & 0xff) << 16;
+            trailer |= (MEM.getByte(inputBase, input + 2) & 0xff) << 16;
           case 2:
-            trailer |= (ByteAccess.getByte(inputBase, input + 1) & 0xff) << 8;
+            trailer |= (MEM.getByte(inputBase, input + 1) & 0xff) << 8;
           case 1:
-            trailer |= (ByteAccess.getByte(inputBase, input) & 0xff);
+            trailer |= (MEM.getByte(inputBase, input) & 0xff);
           default:
             // nothing more to read
         }
@@ -120,14 +124,14 @@ public final class SnappyRawDecompressor {
           }
 
           // slow, precise copy
-          ByteAccess.copyMemory(inputBase, input, outputBase, output, literalLength);
+          MEM.copyMemory(inputBase, input, outputBase, output, literalLength);
           input += literalLength;
           output += literalLength;
         } else {
           // fast copy. We may over-copy but there's enough room in input and output to not overrun
           // them
           do {
-            ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
+            MEM.putLong(outputBase, output, MEM.getLong(inputBase, input));
             input += SIZE_OF_LONG;
             output += SIZE_OF_LONG;
           } while (output < literalOutputLimit);
@@ -156,8 +160,7 @@ public final class SnappyRawDecompressor {
         if (output > fastOutputLimit) {
           // slow match copy
           while (output < matchOutputLimit) {
-            ByteAccess.putByte(outputBase, output++,
-              ByteAccess.getByte(outputBase, matchAddress++));
+            MEM.putByte(outputBase, output++, MEM.getByte(outputBase, matchAddress++));
           }
         } else {
           // copy repeated sequence
@@ -166,39 +169,35 @@ public final class SnappyRawDecompressor {
             int increment32 = DEC_32_TABLE[matchOffset];
             int decrement64 = DEC_64_TABLE[matchOffset];
 
-            ByteAccess.putByte(outputBase, output, ByteAccess.getByte(outputBase, matchAddress));
-            ByteAccess.putByte(outputBase, output + 1,
-              ByteAccess.getByte(outputBase, matchAddress + 1));
-            ByteAccess.putByte(outputBase, output + 2,
-              ByteAccess.getByte(outputBase, matchAddress + 2));
-            ByteAccess.putByte(outputBase, output + 3,
-              ByteAccess.getByte(outputBase, matchAddress + 3));
+            MEM.putByte(outputBase, output, MEM.getByte(outputBase, matchAddress));
+            MEM.putByte(outputBase, output + 1, MEM.getByte(outputBase, matchAddress + 1));
+            MEM.putByte(outputBase, output + 2, MEM.getByte(outputBase, matchAddress + 2));
+            MEM.putByte(outputBase, output + 3, MEM.getByte(outputBase, matchAddress + 3));
             output += SIZE_OF_INT;
             matchAddress += increment32;
 
-            ByteAccess.putInt(outputBase, output, ByteAccess.getInt(outputBase, matchAddress));
+            MEM.putInt(outputBase, output, MEM.getInt(outputBase, matchAddress));
             output += SIZE_OF_INT;
             matchAddress -= decrement64;
           } else {
-            ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+            MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
             matchAddress += SIZE_OF_LONG;
             output += SIZE_OF_LONG;
           }
 
           if (matchOutputLimit > fastOutputLimit) {
             while (output < fastOutputLimit) {
-              ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+              MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
               matchAddress += SIZE_OF_LONG;
               output += SIZE_OF_LONG;
             }
 
             while (output < matchOutputLimit) {
-              ByteAccess.putByte(outputBase, output++,
-                ByteAccess.getByte(outputBase, matchAddress++));
+              MEM.putByte(outputBase, output++, MEM.getByte(outputBase, matchAddress++));
             }
           } else {
             while (output < matchOutputLimit) {
-              ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+              MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
               matchAddress += SIZE_OF_LONG;
               output += SIZE_OF_LONG;
             }
@@ -295,6 +294,6 @@ public final class SnappyRawDecompressor {
     if (address >= limit) {
       throw new MalformedInputException(limit - address, "Input is truncated");
     }
-    return ByteAccess.getByte(base, address) & 0xFF;
+    return MEM.getByte(base, address) & 0xFF;
   }
 }

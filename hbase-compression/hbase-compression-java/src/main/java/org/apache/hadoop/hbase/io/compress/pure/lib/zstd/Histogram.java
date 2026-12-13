@@ -15,10 +15,14 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 final class Histogram {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private Histogram() {
   }
 
@@ -29,7 +33,7 @@ final class Histogram {
     Arrays.fill(counts, 0);
 
     for (int i = 0; i < inputSize; i++) {
-      int symbol = ByteAccess.getByte(inputBase, input) & 0xFF;
+      int symbol = MEM.getByte(inputBase, input) & 0xFF;
       input++;
       counts[symbol]++;
     }

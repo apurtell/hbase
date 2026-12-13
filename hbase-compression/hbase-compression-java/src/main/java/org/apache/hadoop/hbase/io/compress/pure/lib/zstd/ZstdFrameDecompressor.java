@@ -53,10 +53,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 class ZstdFrameDecompressor {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private static final int[] DEC_32_TABLE = { 4, 1, 2, 1, 4, 4, 4, 4 };
   private static final int[] DEC_64_TABLE = { 0, 0, 0, -1, 0, 1, 2, 3 };
 
@@ -208,7 +212,7 @@ class ZstdFrameDecompressor {
         long hash = XxHash64.hash(0, outputBase, outputStart, decodedFrameSize);
 
         verify(input + SIZE_OF_INT <= inputLimit, input, "Not enough input bytes");
-        int checksum = ByteAccess.getInt(inputBase, input);
+        int checksum = MEM.getInt(inputBase, input);
         if (checksum != (int) hash) {
           throw new MalformedInputException(input, format("Bad checksum. Expected: %s, actual: %s",
             Integer.toHexString(checksum), Integer.toHexString((int) hash)));
@@ -240,7 +244,7 @@ class ZstdFrameDecompressor {
     long outputAddress, long outputLimit) {
     verify(outputAddress + blockSize <= outputLimit, inputAddress, "Output buffer too small");
 
-    ByteAccess.copyMemory(inputBase, inputAddress, outputBase, outputAddress, blockSize);
+    MEM.copyMemory(inputBase, inputAddress, outputBase, outputAddress, blockSize);
     return blockSize;
   }
 
@@ -249,7 +253,7 @@ class ZstdFrameDecompressor {
     verify(outputAddress + size <= outputLimit, inputAddress, "Output buffer too small");
 
     long output = outputAddress;
-    long value = ByteAccess.getByte(inputBase, inputAddress) & 0xFFL;
+    long value = MEM.getByte(inputBase, inputAddress) & 0xFFL;
 
     int remaining = size;
     if (remaining >= SIZE_OF_LONG) {
@@ -257,14 +261,14 @@ class ZstdFrameDecompressor {
         | (value << 40) | (value << 48) | (value << 56);
 
       do {
-        ByteAccess.putLong(outputBase, output, packed);
+        MEM.putLong(outputBase, output, packed);
         output += SIZE_OF_LONG;
         remaining -= SIZE_OF_LONG;
       } while (remaining >= SIZE_OF_LONG);
     }
 
     for (int i = 0; i < remaining; i++) {
-      ByteAccess.putByte(outputBase, output, (byte) value);
+      MEM.putByte(outputBase, output, (byte) value);
       output++;
     }
 
@@ -281,7 +285,7 @@ class ZstdFrameDecompressor {
     verify(blockSize >= MIN_BLOCK_SIZE, input, "Compressed block size too small");
 
     // decode literals
-    int literalsBlockType = ByteAccess.getByte(inputBase, input) & 0b11;
+    int literalsBlockType = MEM.getByte(inputBase, input) & 0b11;
 
     switch (literalsBlockType) {
       case RAW_LITERALS_BLOCK: {
@@ -326,21 +330,20 @@ class ZstdFrameDecompressor {
     verify(size >= MIN_SEQUENCES_SIZE, input, "Not enough input bytes");
 
     // decode header
-    int sequenceCount = ByteAccess.getByte(inputBase, input++) & 0xFF;
+    int sequenceCount = MEM.getByte(inputBase, input++) & 0xFF;
     if (sequenceCount != 0) {
       if (sequenceCount == 255) {
         verify(input + SIZE_OF_SHORT <= inputLimit, input, "Not enough input bytes");
-        sequenceCount = (ByteAccess.getShort(inputBase, input) & 0xFFFF) + LONG_NUMBER_OF_SEQUENCES;
+        sequenceCount = (MEM.getShort(inputBase, input) & 0xFFFF) + LONG_NUMBER_OF_SEQUENCES;
         input += SIZE_OF_SHORT;
       } else if (sequenceCount > 127) {
         verify(input < inputLimit, input, "Not enough input bytes");
-        sequenceCount =
-          ((sequenceCount - 128) << 8) + (ByteAccess.getByte(inputBase, input++) & 0xFF);
+        sequenceCount = ((sequenceCount - 128) << 8) + (MEM.getByte(inputBase, input++) & 0xFF);
       }
 
       verify(input + SIZE_OF_INT <= inputLimit, input, "Not enough input bytes");
 
-      byte type = ByteAccess.getByte(inputBase, input++);
+      byte type = MEM.getByte(inputBase, input++);
 
       int literalsLengthType = (type & 0xFF) >>> 6;
       int offsetCodesType = (type >>> 4) & 0b11;
@@ -555,7 +558,7 @@ class ZstdFrameDecompressor {
     long literalsLimit, Object outputBase, long output, long outputLimit) {
     long lastLiteralsSize = literalsLimit - literalsInput;
     verify(output + lastLiteralsSize <= outputLimit, input, "Output buffer too small");
-    ByteAccess.copyMemory(literalsBase, literalsInput, outputBase, output, lastLiteralsSize);
+    MEM.copyMemory(literalsBase, literalsInput, outputBase, output, lastLiteralsSize);
     output += lastLiteralsSize;
     return output;
   }
@@ -582,20 +585,20 @@ class ZstdFrameDecompressor {
     if (matchOutputLimit < fastMatchOutputLimit) {
       int copied = 0;
       do {
-        ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+        MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
         output += SIZE_OF_LONG;
         matchAddress += SIZE_OF_LONG;
         copied += SIZE_OF_LONG;
       } while (copied < matchLength);
     } else {
       while (output < fastOutputLimit) {
-        ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+        MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
         matchAddress += SIZE_OF_LONG;
         output += SIZE_OF_LONG;
       }
 
       while (output < matchOutputLimit) {
-        ByteAccess.putByte(outputBase, output++, ByteAccess.getByte(outputBase, matchAddress++));
+        MEM.putByte(outputBase, output++, MEM.getByte(outputBase, matchAddress++));
       }
     }
   }
@@ -607,16 +610,16 @@ class ZstdFrameDecompressor {
       int increment32 = DEC_32_TABLE[offset];
       int decrement64 = DEC_64_TABLE[offset];
 
-      ByteAccess.putByte(outputBase, output, ByteAccess.getByte(outputBase, matchAddress));
-      ByteAccess.putByte(outputBase, output + 1, ByteAccess.getByte(outputBase, matchAddress + 1));
-      ByteAccess.putByte(outputBase, output + 2, ByteAccess.getByte(outputBase, matchAddress + 2));
-      ByteAccess.putByte(outputBase, output + 3, ByteAccess.getByte(outputBase, matchAddress + 3));
+      MEM.putByte(outputBase, output, MEM.getByte(outputBase, matchAddress));
+      MEM.putByte(outputBase, output + 1, MEM.getByte(outputBase, matchAddress + 1));
+      MEM.putByte(outputBase, output + 2, MEM.getByte(outputBase, matchAddress + 2));
+      MEM.putByte(outputBase, output + 3, MEM.getByte(outputBase, matchAddress + 3));
       matchAddress += increment32;
 
-      ByteAccess.putInt(outputBase, output + 4, ByteAccess.getInt(outputBase, matchAddress));
+      MEM.putInt(outputBase, output + 4, MEM.getInt(outputBase, matchAddress));
       matchAddress -= decrement64;
     } else {
-      ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+      MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
       matchAddress += SIZE_OF_LONG;
     }
     return matchAddress;
@@ -626,7 +629,7 @@ class ZstdFrameDecompressor {
     long literalsInput, long literalOutputLimit) {
     long literalInput = literalsInput;
     do {
-      ByteAccess.putLong(outputBase, output, ByteAccess.getLong(literalsBase, literalInput));
+      MEM.putLong(outputBase, output, MEM.getLong(literalsBase, literalInput));
       output += SIZE_OF_LONG;
       literalInput += SIZE_OF_LONG;
     } while (output < literalOutputLimit);
@@ -640,7 +643,7 @@ class ZstdFrameDecompressor {
       case SEQUENCE_ENCODING_RLE:
         verify(input < inputLimit, input, "Not enough input bytes");
 
-        byte value = ByteAccess.getByte(inputBase, input++);
+        byte value = MEM.getByte(inputBase, input++);
         verify((value & 0xFF) <= MAX_MATCH_LENGTH_SYMBOL, input,
           "Value exceeds expected maximum value");
 
@@ -672,7 +675,7 @@ class ZstdFrameDecompressor {
       case SEQUENCE_ENCODING_RLE:
         verify(input < inputLimit, input, "Not enough input bytes");
 
-        byte value = ByteAccess.getByte(inputBase, input++);
+        byte value = MEM.getByte(inputBase, input++);
         verify((value & 0xFF) <= DEFAULT_MAX_OFFSET_CODE_SYMBOL, input,
           "Value exceeds expected maximum value");
 
@@ -704,7 +707,7 @@ class ZstdFrameDecompressor {
       case SEQUENCE_ENCODING_RLE:
         verify(input < inputLimit, input, "Not enough input bytes");
 
-        byte value = ByteAccess.getByte(inputBase, input++);
+        byte value = MEM.getByte(inputBase, input++);
         verify((value & 0xFF) <= MAX_LITERALS_LENGTH_SYMBOL, input,
           "Value exceeds expected maximum value");
 
@@ -737,7 +740,7 @@ class ZstdFrameDecompressor {
     if (output < fastOutputLimit) {
       // wild copy
       do {
-        ByteAccess.putLong(outputBase, output, ByteAccess.getLong(literalsBase, literalInput));
+        MEM.putLong(outputBase, output, MEM.getLong(literalsBase, literalInput));
         output += SIZE_OF_LONG;
         literalInput += SIZE_OF_LONG;
       } while (output < fastOutputLimit);
@@ -747,14 +750,14 @@ class ZstdFrameDecompressor {
     }
 
     while (output < literalOutputLimit) {
-      ByteAccess.putByte(outputBase, output, ByteAccess.getByte(literalsBase, literalInput));
+      MEM.putByte(outputBase, output, MEM.getByte(literalsBase, literalInput));
       output++;
       literalInput++;
     }
 
     // copy match
     while (output < matchOutputLimit) {
-      ByteAccess.putByte(outputBase, output, ByteAccess.getByte(outputBase, matchAddress));
+      MEM.putByte(outputBase, output, MEM.getByte(outputBase, matchAddress));
       output++;
       matchAddress++;
     }
@@ -770,12 +773,12 @@ class ZstdFrameDecompressor {
     int uncompressedSize;
     boolean singleStream = false;
     int headerSize;
-    int type = (ByteAccess.getByte(inputBase, input) >> 2) & 0b11;
+    int type = (MEM.getByte(inputBase, input) >> 2) & 0b11;
     switch (type) {
       case 0:
         singleStream = true;
       case 1: {
-        int header = ByteAccess.getInt(inputBase, input);
+        int header = MEM.getInt(inputBase, input);
 
         headerSize = 3;
         uncompressedSize = (header >>> 4) & mask(10);
@@ -783,7 +786,7 @@ class ZstdFrameDecompressor {
         break;
       }
       case 2: {
-        int header = ByteAccess.getInt(inputBase, input);
+        int header = MEM.getInt(inputBase, input);
 
         headerSize = 4;
         uncompressedSize = (header >>> 4) & mask(14);
@@ -792,8 +795,8 @@ class ZstdFrameDecompressor {
       }
       case 3: {
         // read 5 little-endian bytes
-        long header = ByteAccess.getByte(inputBase, input) & 0xFF
-          | (ByteAccess.getInt(inputBase, input + 1) & 0xFFFF_FFFFL) << 8;
+        long header = MEM.getByte(inputBase, input) & 0xFF
+          | (MEM.getInt(inputBase, input + 1) & 0xFFFF_FFFFL) << 8;
 
         headerSize = 5;
         uncompressedSize = (int) ((header >>> 4) & mask(18));
@@ -841,21 +844,21 @@ class ZstdFrameDecompressor {
     long input = inputAddress;
     int outputSize;
 
-    int type = (ByteAccess.getByte(inputBase, input) >> 2) & 0b11;
+    int type = (MEM.getByte(inputBase, input) >> 2) & 0b11;
     switch (type) {
       case 0:
       case 2:
-        outputSize = (ByteAccess.getByte(inputBase, input) & 0xFF) >>> 3;
+        outputSize = (MEM.getByte(inputBase, input) & 0xFF) >>> 3;
         input++;
         break;
       case 1:
-        outputSize = (ByteAccess.getShort(inputBase, input) & 0xFFFF) >>> 4;
+        outputSize = (MEM.getShort(inputBase, input) & 0xFFFF) >>> 4;
         input += 2;
         break;
       case 3:
         // we need at least 4 bytes (3 for the header, 1 for the payload)
         verify(blockSize >= SIZE_OF_INT, input, "Not enough input bytes");
-        outputSize = (ByteAccess.getInt(inputBase, input) & 0xFF_FFFF) >>> 4;
+        outputSize = (MEM.getInt(inputBase, input) & 0xFF_FFFF) >>> 4;
         input += 3;
         break;
       default:
@@ -864,7 +867,7 @@ class ZstdFrameDecompressor {
 
     verify(outputSize <= MAX_BLOCK_SIZE, input, "Output exceeds maximum block size");
 
-    byte value = ByteAccess.getByte(inputBase, input++);
+    byte value = MEM.getByte(inputBase, input++);
     Arrays.fill(literals, 0, outputSize + SIZE_OF_LONG, value);
 
     literalsBase = literals;
@@ -876,23 +879,23 @@ class ZstdFrameDecompressor {
 
   private int decodeRawLiterals(Object inputBase, final long inputAddress, long inputLimit) {
     long input = inputAddress;
-    int type = (ByteAccess.getByte(inputBase, input) >> 2) & 0b11;
+    int type = (MEM.getByte(inputBase, input) >> 2) & 0b11;
 
     int literalSize;
     switch (type) {
       case 0:
       case 2:
-        literalSize = (ByteAccess.getByte(inputBase, input) & 0xFF) >>> 3;
+        literalSize = (MEM.getByte(inputBase, input) & 0xFF) >>> 3;
         input++;
         break;
       case 1:
-        literalSize = (ByteAccess.getShort(inputBase, input) & 0xFFFF) >>> 4;
+        literalSize = (MEM.getShort(inputBase, input) & 0xFFFF) >>> 4;
         input += 2;
         break;
       case 3:
         // read 3 little-endian bytes
-        int header = ((ByteAccess.getByte(inputBase, input) & 0xFF)
-          | ((ByteAccess.getShort(inputBase, input + 1) & 0xFFFF) << 8));
+        int header = ((MEM.getByte(inputBase, input) & 0xFF)
+          | ((MEM.getShort(inputBase, input + 1) & 0xFFFF) << 8));
 
         literalSize = header >>> 4;
         input += 3;
@@ -911,7 +914,7 @@ class ZstdFrameDecompressor {
       literalsAddress = 0;
       literalsLimit = literalSize;
 
-      ByteAccess.copyMemory(inputBase, input, literals, literalsAddress, literalSize);
+      MEM.copyMemory(inputBase, input, literals, literalsAddress, literalSize);
       Arrays.fill(literals, literalSize, literalSize + SIZE_OF_LONG, (byte) 0);
     } else {
       literalsBase = inputBase;
@@ -928,7 +931,7 @@ class ZstdFrameDecompressor {
     long input = inputAddress;
     verify(input < inputLimit, input, "Not enough input bytes");
 
-    int frameHeaderDescriptor = ByteAccess.getByte(inputBase, input++) & 0xFF;
+    int frameHeaderDescriptor = MEM.getByte(inputBase, input++) & 0xFF;
     boolean singleSegment = (frameHeaderDescriptor & 0b100000) != 0;
     int dictionaryDescriptor = frameHeaderDescriptor & 0b11;
     int contentSizeDescriptor = frameHeaderDescriptor >>> 6;
@@ -942,7 +945,7 @@ class ZstdFrameDecompressor {
     // decode window size
     int windowSize = -1;
     if (!singleSegment) {
-      int windowDescriptor = ByteAccess.getByte(inputBase, input++) & 0xFF;
+      int windowDescriptor = MEM.getByte(inputBase, input++) & 0xFF;
       int exponent = windowDescriptor >>> 3;
       int mantissa = windowDescriptor & 0b111;
 
@@ -954,15 +957,15 @@ class ZstdFrameDecompressor {
     long dictionaryId = -1;
     switch (dictionaryDescriptor) {
       case 1:
-        dictionaryId = ByteAccess.getByte(inputBase, input) & 0xFF;
+        dictionaryId = MEM.getByte(inputBase, input) & 0xFF;
         input += SIZE_OF_BYTE;
         break;
       case 2:
-        dictionaryId = ByteAccess.getShort(inputBase, input) & 0xFFFF;
+        dictionaryId = MEM.getShort(inputBase, input) & 0xFFFF;
         input += SIZE_OF_SHORT;
         break;
       case 3:
-        dictionaryId = ByteAccess.getInt(inputBase, input) & 0xFFFF_FFFFL;
+        dictionaryId = MEM.getInt(inputBase, input) & 0xFFFF_FFFFL;
         input += SIZE_OF_INT;
         break;
       default:
@@ -975,21 +978,21 @@ class ZstdFrameDecompressor {
     switch (contentSizeDescriptor) {
       case 0:
         if (singleSegment) {
-          contentSize = ByteAccess.getByte(inputBase, input) & 0xFF;
+          contentSize = MEM.getByte(inputBase, input) & 0xFF;
           input += SIZE_OF_BYTE;
         }
         break;
       case 1:
-        contentSize = ByteAccess.getShort(inputBase, input) & 0xFFFF;
+        contentSize = MEM.getShort(inputBase, input) & 0xFFFF;
         contentSize += 256;
         input += SIZE_OF_SHORT;
         break;
       case 2:
-        contentSize = ByteAccess.getInt(inputBase, input) & 0xFFFF_FFFFL;
+        contentSize = MEM.getInt(inputBase, input) & 0xFFFF_FFFFL;
         input += SIZE_OF_INT;
         break;
       case 3:
-        contentSize = ByteAccess.getLong(inputBase, input);
+        contentSize = MEM.getLong(inputBase, input);
         input += SIZE_OF_LONG;
         break;
       default:
@@ -1016,7 +1019,7 @@ class ZstdFrameDecompressor {
   static int verifyMagic(Object inputBase, long inputAddress, long inputLimit) {
     verify(inputLimit - inputAddress >= 4, inputAddress, "Not enough input bytes");
 
-    int magic = ByteAccess.getInt(inputBase, inputAddress);
+    int magic = MEM.getInt(inputBase, inputAddress);
     if (magic != MAGIC_NUMBER) {
       if (magic == V07_MAGIC_NUMBER) {
         throw new MalformedInputException(inputAddress,

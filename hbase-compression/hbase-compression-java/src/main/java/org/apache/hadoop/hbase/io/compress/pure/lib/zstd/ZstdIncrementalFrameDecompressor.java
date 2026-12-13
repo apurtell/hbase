@@ -36,10 +36,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompr
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 public class ZstdIncrementalFrameDecompressor {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private enum State {
     INITIAL,
     READ_FRAME_MAGIC,
@@ -170,12 +174,12 @@ public class ZstdIncrementalFrameDecompressor {
           return;
         }
         if (inputBufferSize >= SIZE_OF_INT) {
-          blockHeader = ByteAccess.getInt(inputBase, input) & 0xFF_FFFF;
+          blockHeader = MEM.getInt(inputBase, input) & 0xFF_FFFF;
         } else {
-          blockHeader = ByteAccess.getByte(inputBase, input) & 0xFF
-            | (ByteAccess.getByte(inputBase, input + 1) & 0xFF) << 8
-            | (ByteAccess.getByte(inputBase, input + 2) & 0xFF) << 16;
-          int expected = ByteAccess.getInt(inputBase, input) & 0xFF_FFFF;
+          blockHeader =
+            MEM.getByte(inputBase, input) & 0xFF | (MEM.getByte(inputBase, input + 1) & 0xFF) << 8
+              | (MEM.getByte(inputBase, input + 2) & 0xFF) << 16;
+          int expected = MEM.getInt(inputBase, input) & 0xFF_FFFF;
           verify(blockHeader == expected, input, "oops");
         }
         input += SIZE_OF_BLOCK_HEADER;
@@ -246,7 +250,7 @@ public class ZstdIncrementalFrameDecompressor {
           }
 
           // read checksum
-          int checksum = ByteAccess.getInt(inputBase, input);
+          int checksum = MEM.getInt(inputBase, input);
           input += SIZE_OF_INT;
 
           checkState(partialHash != null, "Partial hash not set");
@@ -339,7 +343,7 @@ public class ZstdIncrementalFrameDecompressor {
     final long inputLimit) {
     verify(inputAddress < inputLimit, inputAddress, "Not enough input bytes");
 
-    int frameHeaderDescriptor = ByteAccess.getByte(inputBase, inputAddress) & 0xFF;
+    int frameHeaderDescriptor = MEM.getByte(inputBase, inputAddress) & 0xFF;
     boolean singleSegment = (frameHeaderDescriptor & 0b100000) != 0;
     int dictionaryDescriptor = frameHeaderDescriptor & 0b11;
     int contentSizeDescriptor = frameHeaderDescriptor >>> 6;

@@ -16,10 +16,14 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 class SequenceStore {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   final byte[] literalsBuffer;
   int literalsLength;
 
@@ -67,7 +71,7 @@ class SequenceStore {
   }
 
   public void appendLiterals(Object inputBase, long inputAddress, int inputSize) {
-    ByteAccess.copyMemory(inputBase, inputAddress, literalsBuffer, literalsLength, inputSize);
+    MEM.copyMemory(inputBase, inputAddress, literalsBuffer, literalsLength, inputSize);
     literalsLength += inputSize;
   }
 
@@ -77,7 +81,7 @@ class SequenceStore {
     long output = literalsLength;
     int copied = 0;
     do {
-      ByteAccess.putLong(literalsBuffer, output, ByteAccess.getLong(literalBase, input));
+      MEM.putLong(literalsBuffer, output, MEM.getLong(literalBase, input));
       input += SIZE_OF_LONG;
       output += SIZE_OF_LONG;
       copied += SIZE_OF_LONG;

@@ -21,10 +21,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.SIZE
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 public final class Lz4RawDecompressor {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private static final int[] DEC_32_TABLE = { 4, 1, 2, 1, 4, 4, 4, 4 };
   private static final int[] DEC_64_TABLE = { 0, 0, 0, -1, 0, 1, 2, 3 };
 
@@ -49,14 +53,14 @@ public final class Lz4RawDecompressor {
     }
 
     if (outputAddress == outputLimit) {
-      if (inputLimit - inputAddress == 1 && ByteAccess.getByte(inputBase, inputAddress) == 0) {
+      if (inputLimit - inputAddress == 1 && MEM.getByte(inputBase, inputAddress) == 0) {
         return 0;
       }
       return -1;
     }
 
     while (input < inputLimit) {
-      final int token = ByteAccess.getByte(inputBase, input++) & 0xFF;
+      final int token = MEM.getByte(inputBase, input++) & 0xFF;
 
       // decode literal length
       int literalLength = token >>> 4; // top-most 4 bits of token
@@ -66,7 +70,7 @@ public final class Lz4RawDecompressor {
         }
         int value;
         do {
-          value = ByteAccess.getByte(inputBase, input++) & 0xFF;
+          value = MEM.getByte(inputBase, input++) & 0xFF;
           literalLength += value;
         } while (value == 255 && input < inputLimit - 15);
       }
@@ -92,7 +96,7 @@ public final class Lz4RawDecompressor {
         }
 
         // slow, precise copy
-        ByteAccess.copyMemory(inputBase, input, outputBase, output, literalLength);
+        MEM.copyMemory(inputBase, input, outputBase, output, literalLength);
         output += literalLength;
         break;
       }
@@ -100,7 +104,7 @@ public final class Lz4RawDecompressor {
       // fast copy. We may overcopy but there's enough room in input and output to not overrun them
       int index = 0;
       do {
-        ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
+        MEM.putLong(outputBase, output, MEM.getLong(inputBase, input));
         output += SIZE_OF_LONG;
         input += SIZE_OF_LONG;
         index += SIZE_OF_LONG;
@@ -112,7 +116,7 @@ public final class Lz4RawDecompressor {
       // get offset
       // we know we can read two bytes because of the bounds check performed before copying the
       // literal above
-      int offset = ByteAccess.getShort(inputBase, input) & 0xFFFF;
+      int offset = MEM.getShort(inputBase, input) & 0xFFFF;
       input += SIZE_OF_SHORT;
 
       long matchAddress = output - offset;
@@ -130,7 +134,7 @@ public final class Lz4RawDecompressor {
             throw new MalformedInputException(input - inputAddress);
           }
 
-          value = ByteAccess.getByte(inputBase, input++) & 0xFF;
+          value = MEM.getByte(inputBase, input++) & 0xFF;
           matchLength += value;
         } while (value == 255);
       }
@@ -150,21 +154,18 @@ public final class Lz4RawDecompressor {
         int increment32 = DEC_32_TABLE[offset];
         int decrement64 = DEC_64_TABLE[offset];
 
-        ByteAccess.putByte(outputBase, output, ByteAccess.getByte(outputBase, matchAddress));
-        ByteAccess.putByte(outputBase, output + 1,
-          ByteAccess.getByte(outputBase, matchAddress + 1));
-        ByteAccess.putByte(outputBase, output + 2,
-          ByteAccess.getByte(outputBase, matchAddress + 2));
-        ByteAccess.putByte(outputBase, output + 3,
-          ByteAccess.getByte(outputBase, matchAddress + 3));
+        MEM.putByte(outputBase, output, MEM.getByte(outputBase, matchAddress));
+        MEM.putByte(outputBase, output + 1, MEM.getByte(outputBase, matchAddress + 1));
+        MEM.putByte(outputBase, output + 2, MEM.getByte(outputBase, matchAddress + 2));
+        MEM.putByte(outputBase, output + 3, MEM.getByte(outputBase, matchAddress + 3));
         output += SIZE_OF_INT;
         matchAddress += increment32;
 
-        ByteAccess.putInt(outputBase, output, ByteAccess.getInt(outputBase, matchAddress));
+        MEM.putInt(outputBase, output, MEM.getInt(outputBase, matchAddress));
         output += SIZE_OF_INT;
         matchAddress -= decrement64;
       } else {
-        ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+        MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
         matchAddress += SIZE_OF_LONG;
         output += SIZE_OF_LONG;
       }
@@ -176,18 +177,18 @@ public final class Lz4RawDecompressor {
         }
 
         while (output < fastOutputLimit) {
-          ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+          MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
           matchAddress += SIZE_OF_LONG;
           output += SIZE_OF_LONG;
         }
 
         while (output < matchOutputLimit) {
-          ByteAccess.putByte(outputBase, output++, ByteAccess.getByte(outputBase, matchAddress++));
+          MEM.putByte(outputBase, output++, MEM.getByte(outputBase, matchAddress++));
         }
       } else {
         int i = 0;
         do {
-          ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
+          MEM.putLong(outputBase, output, MEM.getLong(outputBase, matchAddress));
           output += SIZE_OF_LONG;
           matchAddress += SIZE_OF_LONG;
           i += SIZE_OF_LONG;

@@ -17,10 +17,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_O
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgument;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 class BitOutputStream {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private static final long[] BIT_MASK =
     { 0x0, 0x1, 0x3, 0x7, 0xF, 0x1F, 0x3F, 0x7F, 0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF, 0x1FFF, 0x3FFF,
       0x7FFF, 0xFFFF, 0x1FFFF, 0x3FFFF, 0x7FFFF, 0xFFFFF, 0x1FFFFF, 0x3FFFFF, 0x7FFFFF, 0xFFFFFF,
@@ -61,7 +65,7 @@ class BitOutputStream {
   public void flush() {
     int bytes = bitCount >>> 3;
 
-    ByteAccess.putLong(outputBase, currentAddress, container);
+    MEM.putLong(outputBase, currentAddress, container);
     currentAddress += bytes;
 
     if (currentAddress > outputLimit) {

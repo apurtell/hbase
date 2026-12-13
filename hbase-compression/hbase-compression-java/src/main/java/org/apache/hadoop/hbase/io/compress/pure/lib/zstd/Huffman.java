@@ -22,10 +22,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 class Huffman {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   public static final int MAX_SYMBOL = 255;
   public static final int MAX_SYMBOL_COUNT = MAX_SYMBOL + 1;
 
@@ -77,7 +81,7 @@ class Huffman {
 
     // read table header
     verify(size > 0, input, "Not enough input bytes");
-    int inputSize = ByteAccess.getByte(inputBase, input++) & 0xFF;
+    int inputSize = MEM.getByte(inputBase, input++) & 0xFF;
 
     // the number of weights described; the weight of the last symbol is implied
     int outputSize;
@@ -89,7 +93,7 @@ class Huffman {
       verify(inputSize + 1 <= size, input, "Not enough input bytes");
 
       for (int i = 0; i < outputSize; i += 2) {
-        int value = ByteAccess.getByte(inputBase, input + i / 2) & 0xFF;
+        int value = MEM.getByte(inputBase, input + i / 2) & 0xFF;
         weights[i] = (byte) (value >>> 4);
         weights[i + 1] = (byte) (value & 0b1111);
       }
@@ -199,9 +203,9 @@ class Huffman {
     verify(inputLimit - inputAddress >= 10, inputAddress, "Input is corrupted");
 
     long start1 = inputAddress + 3 * SIZE_OF_SHORT; // for the shorts we read below
-    long start2 = start1 + (ByteAccess.getShort(inputBase, inputAddress) & 0xFFFF);
-    long start3 = start2 + (ByteAccess.getShort(inputBase, inputAddress + 2) & 0xFFFF);
-    long start4 = start3 + (ByteAccess.getShort(inputBase, inputAddress + 4) & 0xFFFF);
+    long start2 = start1 + (MEM.getShort(inputBase, inputAddress) & 0xFFFF);
+    long start3 = start2 + (MEM.getShort(inputBase, inputAddress + 2) & 0xFFFF);
+    long start4 = start3 + (MEM.getShort(inputBase, inputAddress + 4) & 0xFFFF);
 
     verify(start2 < start3 && start3 < start4 && start4 < inputLimit, inputAddress,
       "Input is corrupted");
@@ -378,7 +382,7 @@ class Huffman {
   private static int decodeSymbol(Object outputBase, long outputAddress, long bitContainer,
     int bitsConsumed, int tableLog, short[] table) {
     int entry = table[(int) peekBitsFast(bitsConsumed, bitContainer, tableLog)];
-    ByteAccess.putByte(outputBase, outputAddress, (byte) entry);
+    MEM.putByte(outputBase, outputAddress, (byte) entry);
     return bitsConsumed + (entry >>> 8);
   }
 }

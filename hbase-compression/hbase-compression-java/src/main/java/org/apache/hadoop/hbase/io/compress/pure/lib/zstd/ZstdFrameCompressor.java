@@ -30,10 +30,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgume
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.put24BitLittleEndian;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 final class ZstdFrameCompressor {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   static final int MAX_FRAME_HEADER_SIZE = 14;
 
   private static final int CHECKSUM_FLAG = 0b100;
@@ -51,7 +55,7 @@ final class ZstdFrameCompressor {
   static int writeMagic(final Object outputBase, final long outputAddress, final long outputLimit) {
     checkArgument(outputLimit - outputAddress >= SIZE_OF_INT, "Output buffer too small");
 
-    ByteAccess.putInt(outputBase, outputAddress, MAGIC_NUMBER);
+    MEM.putInt(outputBase, outputAddress, MAGIC_NUMBER);
     return SIZE_OF_INT;
   }
 
@@ -74,7 +78,7 @@ final class ZstdFrameCompressor {
       frameHeaderDescriptor |= SINGLE_SEGMENT_FLAG;
     }
 
-    ByteAccess.putByte(outputBase, output, (byte) frameHeaderDescriptor);
+    MEM.putByte(outputBase, output, (byte) frameHeaderDescriptor);
     output++;
 
     if (!singleSegment) {
@@ -95,22 +99,22 @@ final class ZstdFrameCompressor {
       int mantissa = remainder / (base / 8);
       int encoded = ((exponent - MIN_WINDOW_LOG) << 3) | mantissa;
 
-      ByteAccess.putByte(outputBase, output, (byte) encoded);
+      MEM.putByte(outputBase, output, (byte) encoded);
       output++;
     }
 
     switch (contentSizeDescriptor) {
       case 0:
         if (singleSegment) {
-          ByteAccess.putByte(outputBase, output++, (byte) inputSize);
+          MEM.putByte(outputBase, output++, (byte) inputSize);
         }
         break;
       case 1:
-        ByteAccess.putShort(outputBase, output, (short) (inputSize - 256));
+        MEM.putShort(outputBase, output, (short) (inputSize - 256));
         output += SIZE_OF_SHORT;
         break;
       case 2:
-        ByteAccess.putInt(outputBase, output, inputSize);
+        MEM.putInt(outputBase, output, inputSize);
         output += SIZE_OF_INT;
         break;
       default:
@@ -129,7 +133,7 @@ final class ZstdFrameCompressor {
 
     long hash = XxHash64.hash(0, inputBase, inputAddress, inputSize);
 
-    ByteAccess.putInt(outputBase, outputAddress, (int) hash);
+    MEM.putInt(outputBase, outputAddress, (int) hash);
 
     return SIZE_OF_INT;
   }
@@ -214,7 +218,7 @@ final class ZstdFrameCompressor {
 
       int blockHeader = (lastBlock ? 1 : 0) | (RAW_BLOCK << 1) | (blockSize << 3);
       put24BitLittleEndian(outputBase, output, blockHeader);
-      ByteAccess.copyMemory(inputBase, input, outputBase, output + SIZE_OF_BLOCK_HEADER, blockSize);
+      MEM.copyMemory(inputBase, input, outputBase, output + SIZE_OF_BLOCK_HEADER, blockSize);
       compressedSize = SIZE_OF_BLOCK_HEADER + blockSize;
     } else {
       int blockHeader = (lastBlock ? 1 : 0) | (COMPRESSED_BLOCK << 1) | (compressedSize << 3);
@@ -385,13 +389,13 @@ final class ZstdFrameCompressor {
       }
       case 4: { // 2 - 2 - 14 - 14
         int header = encodingType | (2 << 2) | (literalsSize << 4) | (totalSize << 18);
-        ByteAccess.putInt(outputBase, outputAddress, header);
+        MEM.putInt(outputBase, outputAddress, header);
         break;
       }
       case 5: { // 2 - 2 - 18 - 18
         int header = encodingType | (3 << 2) | (literalsSize << 4) | (totalSize << 22);
-        ByteAccess.putInt(outputBase, outputAddress, header);
-        ByteAccess.putByte(outputBase, outputAddress + SIZE_OF_INT, (byte) (totalSize >>> 10));
+        MEM.putInt(outputBase, outputAddress, header);
+        MEM.putByte(outputBase, outputAddress + SIZE_OF_INT, (byte) (totalSize >>> 10));
         break;
       }
       default: // not possible : headerSize is {3,4,5}
@@ -407,22 +411,20 @@ final class ZstdFrameCompressor {
 
     switch (headerSize) {
       case 1: // 2 - 1 - 5
-        ByteAccess.putByte(outputBase, outputAddress,
-          (byte) (RLE_LITERALS_BLOCK | (inputSize << 3)));
+        MEM.putByte(outputBase, outputAddress, (byte) (RLE_LITERALS_BLOCK | (inputSize << 3)));
         break;
       case 2: // 2 - 2 - 12
-        ByteAccess.putShort(outputBase, outputAddress,
+        MEM.putShort(outputBase, outputAddress,
           (short) (RLE_LITERALS_BLOCK | (1 << 2) | (inputSize << 4)));
         break;
       case 3: // 2 - 2 - 20
-        ByteAccess.putInt(outputBase, outputAddress, RLE_LITERALS_BLOCK | 3 << 2 | inputSize << 4);
+        MEM.putInt(outputBase, outputAddress, RLE_LITERALS_BLOCK | 3 << 2 | inputSize << 4);
         break;
       default: // impossible. headerSize is {1,2,3}
         throw new IllegalStateException();
     }
 
-    ByteAccess.putByte(outputBase, outputAddress + headerSize,
-      ByteAccess.getByte(inputBase, inputAddress));
+    MEM.putByte(outputBase, outputAddress + headerSize, MEM.getByte(inputBase, inputAddress));
 
     return headerSize + 1;
   }
@@ -447,11 +449,10 @@ final class ZstdFrameCompressor {
 
     switch (headerSize) {
       case 1:
-        ByteAccess.putByte(outputBase, outputAddress,
-          (byte) (RAW_LITERALS_BLOCK | (inputSize << 3)));
+        MEM.putByte(outputBase, outputAddress, (byte) (RAW_LITERALS_BLOCK | (inputSize << 3)));
         break;
       case 2:
-        ByteAccess.putShort(outputBase, outputAddress,
+        MEM.putShort(outputBase, outputAddress,
           (short) (RAW_LITERALS_BLOCK | (1 << 2) | (inputSize << 4)));
         break;
       case 3:
@@ -465,8 +466,7 @@ final class ZstdFrameCompressor {
     // TODO: ensure this test is correct
     checkArgument(inputSize + 1 <= outputSize, "Output buffer too small");
 
-    ByteAccess.copyMemory(inputBase, inputAddress, outputBase, outputAddress + headerSize,
-      inputSize);
+    MEM.copyMemory(inputBase, inputAddress, outputBase, outputAddress + headerSize, inputSize);
 
     return headerSize + inputSize;
   }

@@ -18,6 +18,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.highestBit;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -29,6 +30,9 @@ import org.apache.yetus.audience.InterfaceAudience;
  */
 @InterfaceAudience.Private
 final class BitInputStream {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private BitInputStream() {
   }
 
@@ -37,21 +41,21 @@ final class BitInputStream {
   }
 
   static long readTail(Object inputBase, long inputAddress, int inputSize) {
-    long bits = ByteAccess.getByte(inputBase, inputAddress) & 0xFF;
+    long bits = MEM.getByte(inputBase, inputAddress) & 0xFF;
 
     switch (inputSize) {
       case 7:
-        bits |= (ByteAccess.getByte(inputBase, inputAddress + 6) & 0xFFL) << 48;
+        bits |= (MEM.getByte(inputBase, inputAddress + 6) & 0xFFL) << 48;
       case 6:
-        bits |= (ByteAccess.getByte(inputBase, inputAddress + 5) & 0xFFL) << 40;
+        bits |= (MEM.getByte(inputBase, inputAddress + 5) & 0xFFL) << 40;
       case 5:
-        bits |= (ByteAccess.getByte(inputBase, inputAddress + 4) & 0xFFL) << 32;
+        bits |= (MEM.getByte(inputBase, inputAddress + 4) & 0xFFL) << 32;
       case 4:
-        bits |= (ByteAccess.getByte(inputBase, inputAddress + 3) & 0xFFL) << 24;
+        bits |= (MEM.getByte(inputBase, inputAddress + 3) & 0xFFL) << 24;
       case 3:
-        bits |= (ByteAccess.getByte(inputBase, inputAddress + 2) & 0xFFL) << 16;
+        bits |= (MEM.getByte(inputBase, inputAddress + 2) & 0xFFL) << 16;
       case 2:
-        bits |= (ByteAccess.getByte(inputBase, inputAddress + 1) & 0xFFL) << 8;
+        bits |= (MEM.getByte(inputBase, inputAddress + 1) & 0xFFL) << 8;
       default:
         // nothing more to read
     }
@@ -101,7 +105,7 @@ final class BitInputStream {
     public void initialize() {
       verify(endAddress - startAddress >= 1, startAddress, "Bitstream is empty");
 
-      int lastByte = ByteAccess.getByte(inputBase, endAddress - 1) & 0xFF;
+      int lastByte = MEM.getByte(inputBase, endAddress - 1) & 0xFF;
       verify(lastByte != 0, endAddress, "Bitstream end mark not present");
 
       bitsConsumed = SIZE_OF_LONG - highestBit(lastByte);
@@ -109,7 +113,7 @@ final class BitInputStream {
       int inputSize = (int) (endAddress - startAddress);
       if (inputSize >= SIZE_OF_LONG) { /* normal case */
         currentAddress = endAddress - SIZE_OF_LONG;
-        bits = ByteAccess.getLong(inputBase, currentAddress);
+        bits = MEM.getLong(inputBase, currentAddress);
       } else {
         currentAddress = startAddress;
         bits = readTail(inputBase, startAddress, inputSize);
@@ -166,19 +170,19 @@ final class BitInputStream {
       if (currentAddress >= startAddress + SIZE_OF_LONG) {
         if (bytes > 0) {
           currentAddress -= bytes;
-          bits = ByteAccess.getLong(inputBase, currentAddress);
+          bits = MEM.getLong(inputBase, currentAddress);
         }
         bitsConsumed &= 0b111;
       } else if (currentAddress - bytes < startAddress) {
         bytes = (int) (currentAddress - startAddress);
         currentAddress = startAddress;
         bitsConsumed -= bytes * SIZE_OF_LONG;
-        bits = ByteAccess.getLong(inputBase, startAddress);
+        bits = MEM.getLong(inputBase, startAddress);
         return true;
       } else {
         currentAddress -= bytes;
         bitsConsumed -= bytes * SIZE_OF_LONG;
-        bits = ByteAccess.getLong(inputBase, currentAddress);
+        bits = MEM.getLong(inputBase, currentAddress);
       }
 
       return false;

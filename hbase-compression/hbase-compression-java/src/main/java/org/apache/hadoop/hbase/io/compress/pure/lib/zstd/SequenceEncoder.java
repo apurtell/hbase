@@ -31,10 +31,14 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.FiniteStateEntro
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgument;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 final class SequenceEncoder {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private static final int DEFAULT_LITERAL_LENGTH_NORMALIZED_COUNTS_LOG = 6;
   private static final short[] DEFAULT_LITERAL_LENGTH_NORMALIZED_COUNTS = { 4, 3, 2, 2, 2, 2, 2, 2,
     2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1 };
@@ -73,16 +77,16 @@ final class SequenceEncoder {
 
     int sequenceCount = sequences.sequenceCount;
     if (sequenceCount < 0x7F) {
-      ByteAccess.putByte(outputBase, output, (byte) sequenceCount);
+      MEM.putByte(outputBase, output, (byte) sequenceCount);
       output++;
     } else if (sequenceCount < LONG_NUMBER_OF_SEQUENCES) {
-      ByteAccess.putByte(outputBase, output, (byte) (sequenceCount >>> 8 | 0x80));
-      ByteAccess.putByte(outputBase, output + 1, (byte) sequenceCount);
+      MEM.putByte(outputBase, output, (byte) (sequenceCount >>> 8 | 0x80));
+      MEM.putByte(outputBase, output + 1, (byte) sequenceCount);
       output += SIZE_OF_SHORT;
     } else {
-      ByteAccess.putByte(outputBase, output, (byte) 0xFF);
+      MEM.putByte(outputBase, output, (byte) 0xFF);
       output++;
-      ByteAccess.putShort(outputBase, output, (short) (sequenceCount - LONG_NUMBER_OF_SEQUENCES));
+      MEM.putShort(outputBase, output, (short) (sequenceCount - LONG_NUMBER_OF_SEQUENCES));
       output += SIZE_OF_SHORT;
     }
 
@@ -108,7 +112,7 @@ final class SequenceEncoder {
     FseCompressionTable literalLengthTable;
     switch (literalsLengthEncodingType) {
       case SEQUENCE_ENCODING_RLE:
-        ByteAccess.putByte(outputBase, output, sequences.literalLengthCodes[0]);
+        MEM.putByte(outputBase, output, sequences.literalLengthCodes[0]);
         output++;
         workspace.literalLengthTable.initializeRleTable(maxSymbol);
         literalLengthTable = workspace.literalLengthTable;
@@ -141,7 +145,7 @@ final class SequenceEncoder {
     FseCompressionTable offsetCodeTable;
     switch (offsetEncodingType) {
       case SEQUENCE_ENCODING_RLE:
-        ByteAccess.putByte(outputBase, output, sequences.offsetCodes[0]);
+        MEM.putByte(outputBase, output, sequences.offsetCodes[0]);
         output++;
         workspace.offsetCodeTable.initializeRleTable(maxSymbol);
         offsetCodeTable = workspace.offsetCodeTable;
@@ -170,7 +174,7 @@ final class SequenceEncoder {
     FseCompressionTable matchLengthTable;
     switch (matchLengthEncodingType) {
       case SEQUENCE_ENCODING_RLE:
-        ByteAccess.putByte(outputBase, output, sequences.matchLengthCodes[0]);
+        MEM.putByte(outputBase, output, sequences.matchLengthCodes[0]);
         output++;
         workspace.matchLengthTable.initializeRleTable(maxSymbol);
         matchLengthTable = workspace.matchLengthTable;
@@ -189,7 +193,7 @@ final class SequenceEncoder {
     }
 
     // flags
-    ByteAccess.putByte(outputBase, headerAddress, (byte) ((literalsLengthEncodingType << 6)
+    MEM.putByte(outputBase, headerAddress, (byte) ((literalsLengthEncodingType << 6)
       | (offsetEncodingType << 4) | (matchLengthEncodingType << 2)));
 
     output += encodeSequences(outputBase, output, outputLimit, matchLengthTable, offsetCodeTable,

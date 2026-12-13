@@ -21,11 +21,15 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkPositi
 import java.io.IOException;
 import java.io.InputStream;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 // forked from https://github.com/airlift/slice
 @InterfaceAudience.Private
 final class XxHash64 {
+  /** The memory access of the selected tier, held here so that its accessors inline. */
+  private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
   private static final long PRIME64_1 = 0x9E3779B185EBCA87L;
   private static final long PRIME64_2 = 0xC2B2AE3D27D4EB4FL;
   private static final long PRIME64_3 = 0x165667B19E3779F9L;
@@ -97,7 +101,7 @@ final class XxHash64 {
     if (bufferSize > 0) {
       int available = min(32 - bufferSize, length);
 
-      ByteAccess.copyMemory(base, address, buffer, BUFFER_ADDRESS + bufferSize, available);
+      MEM.copyMemory(base, address, buffer, BUFFER_ADDRESS + bufferSize, available);
 
       bufferSize += available;
       address += available;
@@ -116,7 +120,7 @@ final class XxHash64 {
     }
 
     if (length > 0) {
-      ByteAccess.copyMemory(base, address, buffer, BUFFER_ADDRESS, length);
+      MEM.copyMemory(base, address, buffer, BUFFER_ADDRESS, length);
       bufferSize = length;
     }
   }
@@ -124,10 +128,10 @@ final class XxHash64 {
   private int updateBody(Object base, long address, int length) {
     int remaining = length;
     while (remaining >= 32) {
-      v1 = mix(v1, ByteAccess.getLong(base, address));
-      v2 = mix(v2, ByteAccess.getLong(base, address + 8));
-      v3 = mix(v3, ByteAccess.getLong(base, address + 16));
-      v4 = mix(v4, ByteAccess.getLong(base, address + 24));
+      v1 = mix(v1, MEM.getLong(base, address));
+      v2 = mix(v2, MEM.getLong(base, address + 8));
+      v3 = mix(v3, MEM.getLong(base, address + 16));
+      v4 = mix(v4, MEM.getLong(base, address + 24));
 
       address += 32;
       remaining -= 32;
@@ -182,17 +186,17 @@ final class XxHash64 {
 
   private static long updateTail(long hash, Object base, long address, int index, int length) {
     while (index <= length - 8) {
-      hash = updateTail(hash, ByteAccess.getLong(base, address + index));
+      hash = updateTail(hash, MEM.getLong(base, address + index));
       index += 8;
     }
 
     if (index <= length - 4) {
-      hash = updateTail(hash, ByteAccess.getInt(base, address + index));
+      hash = updateTail(hash, MEM.getInt(base, address + index));
       index += 4;
     }
 
     while (index < length) {
-      hash = updateTail(hash, ByteAccess.getByte(base, address + index));
+      hash = updateTail(hash, MEM.getByte(base, address + index));
       index++;
     }
 
@@ -209,10 +213,10 @@ final class XxHash64 {
 
     int remaining = length;
     while (remaining >= 32) {
-      v1 = mix(v1, ByteAccess.getLong(base, address));
-      v2 = mix(v2, ByteAccess.getLong(base, address + 8));
-      v3 = mix(v3, ByteAccess.getLong(base, address + 16));
-      v4 = mix(v4, ByteAccess.getLong(base, address + 24));
+      v1 = mix(v1, MEM.getLong(base, address));
+      v2 = mix(v2, MEM.getLong(base, address + 8));
+      v3 = mix(v3, MEM.getLong(base, address + 16));
+      v4 = mix(v4, MEM.getLong(base, address + 24));
 
       address += 32;
       remaining -= 32;
