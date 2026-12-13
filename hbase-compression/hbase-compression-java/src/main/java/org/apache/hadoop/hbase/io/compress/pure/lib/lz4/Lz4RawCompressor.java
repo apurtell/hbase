@@ -17,9 +17,9 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.LAST
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.MIN_MATCH;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.SIZE_OF_LONG;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.SIZE_OF_SHORT;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.UnsafeUtil.UNSAFE;
 
 import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -99,10 +99,10 @@ public final class Lz4RawCompressor {
 
     // First Byte
     // put position in hash
-    table[hash(UNSAFE.getLong(inputBase, input), mask)] = (int) (input - inputAddress);
+    table[hash(ByteAccess.getLong(inputBase, input), mask)] = (int) (input - inputAddress);
 
     input++;
-    int nextHash = hash(UNSAFE.getLong(inputBase, input), mask);
+    int nextHash = hash(ByteAccess.getLong(inputBase, input), mask);
 
     boolean done = false;
     do {
@@ -126,19 +126,20 @@ public final class Lz4RawCompressor {
 
         // get position on hash
         matchIndex = inputAddress + table[hash];
-        nextHash = hash(UNSAFE.getLong(inputBase, nextInputIndex), mask);
+        nextHash = hash(ByteAccess.getLong(inputBase, nextInputIndex), mask);
 
         // put position on hash
         table[hash] = (int) (input - inputAddress);
       } while (
-        UNSAFE.getInt(inputBase, matchIndex) != UNSAFE.getInt(inputBase, input)
+        ByteAccess.getInt(inputBase, matchIndex) != ByteAccess.getInt(inputBase, input)
           || matchIndex + MAX_DISTANCE < input
       );
 
       // catch up
       while (
         (input > anchor) && (matchIndex > inputAddress)
-          && (UNSAFE.getByte(inputBase, input - 1) == UNSAFE.getByte(inputBase, matchIndex - 1))
+          && (ByteAccess.getByte(inputBase, input - 1)
+              == ByteAccess.getByte(inputBase, matchIndex - 1))
       ) {
         --input;
         --matchIndex;
@@ -167,25 +168,26 @@ public final class Lz4RawCompressor {
         }
 
         long position = input - 2;
-        table[hash(UNSAFE.getLong(inputBase, position), mask)] = (int) (position - inputAddress);
+        table[hash(ByteAccess.getLong(inputBase, position), mask)] =
+          (int) (position - inputAddress);
 
         // Test next position
-        int hash = hash(UNSAFE.getLong(inputBase, input), mask);
+        int hash = hash(ByteAccess.getLong(inputBase, input), mask);
         matchIndex = inputAddress + table[hash];
         table[hash] = (int) (input - inputAddress);
 
         if (
           matchIndex + MAX_DISTANCE < input
-            || UNSAFE.getInt(inputBase, matchIndex) != UNSAFE.getInt(inputBase, input)
+            || ByteAccess.getInt(inputBase, matchIndex) != ByteAccess.getInt(inputBase, input)
         ) {
           input++;
-          nextHash = hash(UNSAFE.getLong(inputBase, input), mask);
+          nextHash = hash(ByteAccess.getLong(inputBase, input), mask);
           break;
         }
 
         // go for another match
         tokenAddress = output++;
-        UNSAFE.putByte(outputBase, tokenAddress, (byte) 0);
+        ByteAccess.putByte(outputBase, tokenAddress, (byte) 0);
       }
     } while (!done);
 
@@ -201,7 +203,7 @@ public final class Lz4RawCompressor {
 
     final long outputLimit = output + literalLength;
     do {
-      UNSAFE.putLong(outputBase, output, UNSAFE.getLong(inputBase, input));
+      ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
       input += SIZE_OF_LONG;
       output += SIZE_OF_LONG;
     } while (output < outputLimit);
@@ -212,27 +214,27 @@ public final class Lz4RawCompressor {
   private static long emitMatch(Object outputBase, long output, long tokenAddress, short offset,
     long matchLength) {
     // write offset
-    UNSAFE.putShort(outputBase, output, offset);
+    ByteAccess.putShort(outputBase, output, offset);
     output += SIZE_OF_SHORT;
 
     // write match length
     if (matchLength >= ML_MASK) {
-      UNSAFE.putByte(outputBase, tokenAddress,
-        (byte) (UNSAFE.getByte(outputBase, tokenAddress) | ML_MASK));
+      ByteAccess.putByte(outputBase, tokenAddress,
+        (byte) (ByteAccess.getByte(outputBase, tokenAddress) | ML_MASK));
       long remaining = matchLength - ML_MASK;
       while (remaining >= 510) {
-        UNSAFE.putShort(outputBase, output, (short) 0xFFFF);
+        ByteAccess.putShort(outputBase, output, (short) 0xFFFF);
         output += SIZE_OF_SHORT;
         remaining -= 510;
       }
       if (remaining >= 255) {
-        UNSAFE.putByte(outputBase, output++, (byte) 255);
+        ByteAccess.putByte(outputBase, output++, (byte) 255);
         remaining -= 255;
       }
-      UNSAFE.putByte(outputBase, output++, (byte) remaining);
+      ByteAccess.putByte(outputBase, output++, (byte) remaining);
     } else {
-      UNSAFE.putByte(outputBase, tokenAddress,
-        (byte) (UNSAFE.getByte(outputBase, tokenAddress) | matchLength));
+      ByteAccess.putByte(outputBase, tokenAddress,
+        (byte) (ByteAccess.getByte(outputBase, tokenAddress) | matchLength));
     }
 
     return output;
@@ -251,7 +253,7 @@ public final class Lz4RawCompressor {
     // first, compare long at a time
     int count = 0;
     while (count < remaining - (SIZE_OF_LONG - 1)) {
-      long diff = UNSAFE.getLong(inputBase, match) ^ UNSAFE.getLong(inputBase, input);
+      long diff = ByteAccess.getLong(inputBase, match) ^ ByteAccess.getLong(inputBase, input);
       if (diff != 0) {
         return count + (Long.numberOfTrailingZeros(diff) >> 3);
       }
@@ -262,7 +264,8 @@ public final class Lz4RawCompressor {
     }
 
     while (
-      count < remaining && UNSAFE.getByte(inputBase, match) == UNSAFE.getByte(inputBase, input)
+      count < remaining
+        && ByteAccess.getByte(inputBase, match) == ByteAccess.getByte(inputBase, input)
     ) {
       count++;
       match++;
@@ -275,23 +278,23 @@ public final class Lz4RawCompressor {
   private static long emitLastLiteral(final Object outputBase, final long outputAddress,
     final Object inputBase, final long inputAddress, final long length) {
     long output = encodeRunLength(outputBase, outputAddress, length);
-    UNSAFE.copyMemory(inputBase, inputAddress, outputBase, output, length);
+    ByteAccess.copyMemory(inputBase, inputAddress, outputBase, output, length);
 
     return output + length;
   }
 
   private static long encodeRunLength(final Object base, long output, final long length) {
     if (length >= RUN_MASK) {
-      UNSAFE.putByte(base, output++, (byte) (RUN_MASK << ML_BITS));
+      ByteAccess.putByte(base, output++, (byte) (RUN_MASK << ML_BITS));
 
       long remaining = length - RUN_MASK;
       while (remaining >= 255) {
-        UNSAFE.putByte(base, output++, (byte) 255);
+        ByteAccess.putByte(base, output++, (byte) 255);
         remaining -= 255;
       }
-      UNSAFE.putByte(base, output++, (byte) remaining);
+      ByteAccess.putByte(base, output++, (byte) remaining);
     } else {
-      UNSAFE.putByte(base, output++, (byte) (length << ML_BITS));
+      ByteAccess.putByte(base, output++, (byte) (length << ML_BITS));
     }
 
     return output;

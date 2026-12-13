@@ -18,8 +18,8 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.MIN_
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.SIZE_OF_INT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.SIZE_OF_LONG;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Constants.SIZE_OF_SHORT;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.lz4.UnsafeUtil.UNSAFE;
 
+import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.yetus.audience.InterfaceAudience;
 
@@ -49,14 +49,14 @@ public final class Lz4RawDecompressor {
     }
 
     if (outputAddress == outputLimit) {
-      if (inputLimit - inputAddress == 1 && UNSAFE.getByte(inputBase, inputAddress) == 0) {
+      if (inputLimit - inputAddress == 1 && ByteAccess.getByte(inputBase, inputAddress) == 0) {
         return 0;
       }
       return -1;
     }
 
     while (input < inputLimit) {
-      final int token = UNSAFE.getByte(inputBase, input++) & 0xFF;
+      final int token = ByteAccess.getByte(inputBase, input++) & 0xFF;
 
       // decode literal length
       int literalLength = token >>> 4; // top-most 4 bits of token
@@ -66,7 +66,7 @@ public final class Lz4RawDecompressor {
         }
         int value;
         do {
-          value = UNSAFE.getByte(inputBase, input++) & 0xFF;
+          value = ByteAccess.getByte(inputBase, input++) & 0xFF;
           literalLength += value;
         } while (value == 255 && input < inputLimit - 15);
       }
@@ -92,7 +92,7 @@ public final class Lz4RawDecompressor {
         }
 
         // slow, precise copy
-        UNSAFE.copyMemory(inputBase, input, outputBase, output, literalLength);
+        ByteAccess.copyMemory(inputBase, input, outputBase, output, literalLength);
         output += literalLength;
         break;
       }
@@ -100,7 +100,7 @@ public final class Lz4RawDecompressor {
       // fast copy. We may overcopy but there's enough room in input and output to not overrun them
       int index = 0;
       do {
-        UNSAFE.putLong(outputBase, output, UNSAFE.getLong(inputBase, input));
+        ByteAccess.putLong(outputBase, output, ByteAccess.getLong(inputBase, input));
         output += SIZE_OF_LONG;
         input += SIZE_OF_LONG;
         index += SIZE_OF_LONG;
@@ -112,7 +112,7 @@ public final class Lz4RawDecompressor {
       // get offset
       // we know we can read two bytes because of the bounds check performed before copying the
       // literal above
-      int offset = UNSAFE.getShort(inputBase, input) & 0xFFFF;
+      int offset = ByteAccess.getShort(inputBase, input) & 0xFFFF;
       input += SIZE_OF_SHORT;
 
       long matchAddress = output - offset;
@@ -130,7 +130,7 @@ public final class Lz4RawDecompressor {
             throw new MalformedInputException(input - inputAddress);
           }
 
-          value = UNSAFE.getByte(inputBase, input++) & 0xFF;
+          value = ByteAccess.getByte(inputBase, input++) & 0xFF;
           matchLength += value;
         } while (value == 255);
       }
@@ -150,18 +150,21 @@ public final class Lz4RawDecompressor {
         int increment32 = DEC_32_TABLE[offset];
         int decrement64 = DEC_64_TABLE[offset];
 
-        UNSAFE.putByte(outputBase, output, UNSAFE.getByte(outputBase, matchAddress));
-        UNSAFE.putByte(outputBase, output + 1, UNSAFE.getByte(outputBase, matchAddress + 1));
-        UNSAFE.putByte(outputBase, output + 2, UNSAFE.getByte(outputBase, matchAddress + 2));
-        UNSAFE.putByte(outputBase, output + 3, UNSAFE.getByte(outputBase, matchAddress + 3));
+        ByteAccess.putByte(outputBase, output, ByteAccess.getByte(outputBase, matchAddress));
+        ByteAccess.putByte(outputBase, output + 1,
+          ByteAccess.getByte(outputBase, matchAddress + 1));
+        ByteAccess.putByte(outputBase, output + 2,
+          ByteAccess.getByte(outputBase, matchAddress + 2));
+        ByteAccess.putByte(outputBase, output + 3,
+          ByteAccess.getByte(outputBase, matchAddress + 3));
         output += SIZE_OF_INT;
         matchAddress += increment32;
 
-        UNSAFE.putInt(outputBase, output, UNSAFE.getInt(outputBase, matchAddress));
+        ByteAccess.putInt(outputBase, output, ByteAccess.getInt(outputBase, matchAddress));
         output += SIZE_OF_INT;
         matchAddress -= decrement64;
       } else {
-        UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+        ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
         matchAddress += SIZE_OF_LONG;
         output += SIZE_OF_LONG;
       }
@@ -173,18 +176,18 @@ public final class Lz4RawDecompressor {
         }
 
         while (output < fastOutputLimit) {
-          UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+          ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
           matchAddress += SIZE_OF_LONG;
           output += SIZE_OF_LONG;
         }
 
         while (output < matchOutputLimit) {
-          UNSAFE.putByte(outputBase, output++, UNSAFE.getByte(outputBase, matchAddress++));
+          ByteAccess.putByte(outputBase, output++, ByteAccess.getByte(outputBase, matchAddress++));
         }
       } else {
         int i = 0;
         do {
-          UNSAFE.putLong(outputBase, output, UNSAFE.getLong(outputBase, matchAddress));
+          ByteAccess.putLong(outputBase, output, ByteAccess.getLong(outputBase, matchAddress));
           output += SIZE_OF_LONG;
           matchAddress += SIZE_OF_LONG;
           i += SIZE_OF_LONG;
