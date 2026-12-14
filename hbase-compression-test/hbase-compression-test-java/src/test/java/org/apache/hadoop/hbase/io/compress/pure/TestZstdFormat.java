@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import org.apache.hadoop.conf.Configuration;
@@ -121,5 +122,28 @@ public class TestZstdFormat {
     conf.set(ZstdFormat.ZSTD_FORMAT_KEY, "block");
     codec.setConf(conf);
     assertFalse(codec.isWritingFrames());
+  }
+
+  @Test
+  public void testByteBuffBlockLengthBoundary() throws Exception {
+    // The ByteBuff decompressor's check of a block length, at the limit, with no buffer of that
+    // size
+    int max = FramedByteBuffDecompressor.maxBlockLength(true);
+    assertEquals(ZstdFormat.MAX_BLOCK_LENGTH - 1, max);
+    assertEquals(Integer.MAX_VALUE, FramedByteBuffDecompressor.maxBlockLength(false));
+    FramedByteBuffDecompressor.checkBlockLength(ZstdFormat.MAX_BLOCK_LENGTH - 1, Integer.MAX_VALUE,
+      max);
+    FramedByteBuffDecompressor.checkBlockLength(0, 0, max);
+    assertThrows(IOException.class, () -> FramedByteBuffDecompressor
+      .checkBlockLength(ZstdFormat.MAX_BLOCK_LENGTH, Integer.MAX_VALUE, max));
+    assertThrows(IOException.class,
+      () -> FramedByteBuffDecompressor.checkBlockLength(-1, Integer.MAX_VALUE, max));
+    // and never more than the output space left
+    FramedByteBuffDecompressor.checkBlockLength(1000, 1000, max);
+    assertThrows(IOException.class,
+      () -> FramedByteBuffDecompressor.checkBlockLength(1001, 1000, max));
+    // Other kernels accept any block length the output holds
+    FramedByteBuffDecompressor.checkBlockLength(ZstdFormat.MAX_BLOCK_LENGTH, Integer.MAX_VALUE,
+      FramedByteBuffDecompressor.maxBlockLength(false));
   }
 }

@@ -36,17 +36,16 @@ import org.apache.yetus.audience.InterfaceAudience;
  * decompressor serves: frames follow one another, skippable frames are skipped, and the data may
  * end only at the end of a frame, as with Hadoop's native codec.
  * <p>
- * Data in the block format is read here, with the codec's decompressor, exactly as Hadoop's block
- * decompressor stream reads it, which is how this codec read it before it read both formats: the
- * same calls to the decompressor, the same handling of a block of length zero and of the end of the
- * data, and the same buffer, which starts small and grows to the largest chunk. The four bytes read
- * for detection are the first block length. Reading the block format here rather than through
- * Hadoop's stream keeps the cost per block as it was, which matters for WAL values, many small
- * blocks read through one long-lived stream. It also checks every length it reads: a block length
- * must be less than {@link ZstdFormat#MAX_BLOCK_LENGTH}, so that frame format data met after block
- * format data in one stream fails rather than being read as an impossible block, and a chunk length
- * must be at least zero and at most {@link #MAX_CHUNK_LENGTH}, so that a corrupt length cannot make
- * the stream allocate more than a valid chunk needs.
+ * Data in the block format is read here, with the codec's decompressor, with the logic of Hadoop's
+ * block decompressor stream: the same calls to the decompressor, the same handling of a block of
+ * length zero and of the end of the data, and a buffer that starts small and grows to the largest
+ * chunk. The four bytes read for detection are the first block length, so detection adds no read
+ * and no copy per block, which matters for WAL values, many small blocks read through one
+ * long-lived stream. It also checks every length it reads: a block length must be less than
+ * {@link ZstdFormat#MAX_BLOCK_LENGTH}, so that frame format data met after block format data in one
+ * stream fails rather than being read as an impossible block, and a chunk length must be at least
+ * zero and at most {@link #MAX_CHUNK_LENGTH}, so that a corrupt length cannot make the stream
+ * allocate more than a valid chunk needs.
  * <p>
  * The underlying stream may report its end and later supply more data, as the stream over one WAL
  * value at a time does; reading then continues where it stopped, in either format. A read before

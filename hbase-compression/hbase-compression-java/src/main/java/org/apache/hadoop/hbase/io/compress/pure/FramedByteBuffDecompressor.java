@@ -100,7 +100,7 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
     this.allowByDefault = allowByDefault;
     this.allowByteBuffDecompression = allowByDefault;
     this.zstdFrames = zstdFrames;
-    this.maxBlockLength = zstdFrames ? ZstdFormat.MAX_BLOCK_LENGTH - 1 : Integer.MAX_VALUE;
+    this.maxBlockLength = maxBlockLength(zstdFrames);
   }
 
   @Override
@@ -137,10 +137,7 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
       }
       final int blockLength = readInt(input, inPos);
       inPos += INT_SIZE;
-      if (blockLength < 0 || blockLength > outEnd - outPos || blockLength > maxBlockLength) {
-        throw new IOException("Invalid uncompressed block length " + blockLength + " with "
-          + (outEnd - outPos) + " bytes of output space left");
-      }
+      checkBlockLength(blockLength, outEnd - outPos, maxBlockLength);
       if (blockLength == 0) {
         // the end of the data, as for the block decompressor stream
         break;
@@ -177,6 +174,24 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
     input.position(inEnd);
     output.position(outPos);
     return outPos - outStart;
+  }
+
+  /**
+   * Checks a block length read from the data: it must be at least zero, at most the output space
+   * left, and at most the largest block length accepted, {@link ZstdFormat#MAX_BLOCK_LENGTH} - 1
+   * for the Zstandard kernel.
+   */
+  static void checkBlockLength(int blockLength, int outputLeft, int maxBlockLength)
+    throws IOException {
+    if (blockLength < 0 || blockLength > outputLeft || blockLength > maxBlockLength) {
+      throw new IOException("Invalid uncompressed block length " + blockLength + " with "
+        + outputLeft + " bytes of output space left");
+    }
+  }
+
+  /** The largest block length accepted, for the Zstandard kernel or another. */
+  static int maxBlockLength(boolean zstdFrames) {
+    return zstdFrames ? ZstdFormat.MAX_BLOCK_LENGTH - 1 : Integer.MAX_VALUE;
   }
 
   /**

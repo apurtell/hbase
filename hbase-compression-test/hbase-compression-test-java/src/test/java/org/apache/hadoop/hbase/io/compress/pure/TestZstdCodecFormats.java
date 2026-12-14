@@ -618,6 +618,32 @@ public class TestZstdCodecFormats extends CompressionTestBase {
     assertTrue(bound <= ZstdDecompressorStream.MAX_CHUNK_LENGTH);
   }
 
+  @Test
+  public void testStreamBlockLengthBoundary() throws Exception {
+    // A block length of 2^29 - 1 is accepted and sizes nothing: the stream reads the chunks that
+    // follow, here one of 100 bytes, and the data ends where they do. 2^29 is refused before any
+    // chunk is read.
+    byte[] a = data(100, 1);
+    byte[] chunk = Zstd.compress(a, 3);
+    for (int length : new int[] { ZstdFormat.MAX_BLOCK_LENGTH - 1, ZstdFormat.MAX_BLOCK_LENGTH }) {
+      ByteArrayOutputStream baos = new ByteArrayOutputStream();
+      DataOutputStream out = new DataOutputStream(baos);
+      out.writeInt(length);
+      out.writeInt(chunk.length);
+      out.write(chunk);
+      out.flush();
+      byte[] in = baos.toByteArray();
+      for (ZstdCodec codec : new ZstdCodec[] { blockCodec(), frameCodec() }) {
+        if (length < ZstdFormat.MAX_BLOCK_LENGTH) {
+          assertArrayEquals(a, decompress(codec, in));
+        } else {
+          IOException e = assertThrows(IOException.class, () -> decompress(codec, in));
+          assertTrue(e.getMessage().contains("block length"), e.getMessage());
+        }
+      }
+    }
+  }
+
   /** A stream over one segment at a time, which reports its end at the end of each. */
   private static final class SegmentStream extends InputStream {
     private byte[] buf = new byte[0];
