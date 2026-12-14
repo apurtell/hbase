@@ -255,6 +255,29 @@ public class TestZstdCodecFormats extends CompressionTestBase {
   }
 
   @Test
+  public void testResetReleasesFrameDecoderBuffers() throws Exception {
+    // A pooled decompressor that read a frame with a large window keeps at most the retained
+    // amount once reset, as the codec pool resets it when it is returned
+    ZstdCodec codec = frameCodec();
+    ZstdCodec.HadoopZstdDecompressor d =
+      (ZstdCodec.HadoopZstdDecompressor) codec.createDecompressor();
+    byte[] in = data(6_000_000, 3);
+    // Streamed at level 19, with an 8 MiB window and no content size, so the decoder holds its
+    // window buffer until the window is full
+    assertArrayEquals(in, decompress(codec, d, zstdJniStream(in, 19, false)));
+    long used = d.getStreamDecoder().bufferCapacity();
+    assertTrue(used > 4L * ZstdCodec.STREAM_DECODER_RETAINED_BUFFER, "used " + used);
+    d.reset();
+    long kept = d.getStreamDecoder().bufferCapacity();
+    assertTrue(kept <= 2L * ZstdCodec.STREAM_DECODER_RETAINED_BUFFER, "kept " + kept);
+    // and it reads on as before
+    assertArrayEquals(in, decompress(codec, d, zstdJniStream(in, 19, false)));
+    byte[] small = data(10_000, 4);
+    d.reset();
+    assertArrayEquals(small, decompress(codec, d, compress(frameCodec(), small)));
+  }
+
+  @Test
   public void testReadsStreamingFrames() throws Exception {
     // Frames without a content size, with windows as Hadoop's native codec writes them
     byte[] in = data(1_500_000, 11);

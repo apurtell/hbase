@@ -237,12 +237,10 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   @InterfaceAudience.Private
   public class HadoopZstdDecompressor extends HadoopDecompressor<ZstdDecompressor> {
 
-    private final int streamBufferSize;
     private ZstdStreamDecoder streamDecoder;
 
     HadoopZstdDecompressor(ZstdDecompressor decompressor) {
       super(decompressor, getBufferSize(conf));
-      this.streamBufferSize = getBufferSize(conf);
     }
 
     HadoopZstdDecompressor() {
@@ -257,12 +255,32 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     /** The decoder for the frame format, created when first needed. */
     ZstdStreamDecoder getStreamDecoder() {
       if (streamDecoder == null) {
-        streamDecoder = newStreamDecoder(streamBufferSize);
+        streamDecoder = newStreamDecoder();
       }
       return streamDecoder;
     }
 
+    /**
+     * Prepares for a new stream, as the codec pool does when the decompressor is borrowed and when
+     * it is returned. The frame format decoder releases its buffers beyond
+     * {@link #STREAM_DECODER_RETAINED_BUFFER}, so a pooled decompressor holds little memory however
+     * large the frames it last read.
+     */
+    @Override
+    public void reset() {
+      super.reset();
+      if (streamDecoder != null) {
+        streamDecoder.reset();
+      }
+    }
+
   }
+
+  /**
+   * The largest window buffer, and the largest input buffer, that the frame format decoder of a
+   * decompressor keeps from one stream to the next.
+   */
+  static final int STREAM_DECODER_RETAINED_BUFFER = 1 << 20;
 
   // Package private
 
@@ -291,11 +309,11 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   }
 
   /**
-   * A decoder for the frame format, which keeps window and input buffers of up to twice the buffer
-   * size, and at least 1 MiB, from one stream to the next.
+   * A decoder for the frame format, which keeps window and input buffers of up to
+   * {@link #STREAM_DECODER_RETAINED_BUFFER} each from one stream to the next.
    */
-  static ZstdStreamDecoder newStreamDecoder(int bufferSize) {
-    return new ZstdStreamDecoder(Math.max(2 * bufferSize, 1 << 20));
+  static ZstdStreamDecoder newStreamDecoder() {
+    return new ZstdStreamDecoder(STREAM_DECODER_RETAINED_BUFFER);
   }
 
 }
