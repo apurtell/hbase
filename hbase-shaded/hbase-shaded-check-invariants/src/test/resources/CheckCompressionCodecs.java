@@ -28,8 +28,10 @@ import java.util.List;
 import java.util.Random;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
+import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.io.IOUtils;
+import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
 import org.apache.hadoop.io.compress.Compressor;
 import org.apache.hadoop.io.compress.Decompressor;
@@ -37,7 +39,8 @@ import org.apache.hadoop.io.compress.Decompressor;
 /**
  * Checks that the default SNAPPY, LZ4, LZO and BZIP2 codecs, HBase's Java codecs, work when loaded
  * from a shaded artifact, with no other HBase jar and no snappy-java or lz4-java on the classpath,
- * and that the artifact carries no library-backed codec or native codec library. Run with the
+ * that the Java ZSTD codec works too, that the Java codecs use their tier 17 kernels, and that the
+ * artifact carries no library-backed codec or native codec library. Run with the
  * single-file source launcher in a fresh JVM:
  * {@code java -cp <shaded jar>:<other jars> CheckCompressionCodecs.java <shaded jar>}
  */
@@ -128,6 +131,13 @@ public class CheckCompressionCodecs {
     }
   }
 
+  /** Every concern of the Java codecs that varies by tier, by the name of its type. */
+  private static final List<String> TIER_CONCERNS =
+    Arrays.asList("MemoryAccess", "lz4.Lz4RawArrayCompressor", "lz4.Lz4RawArrayDecompressor",
+      "lzo.LzoRawArrayCompressor", "lzo.LzoRawArrayDecompressor",
+      "snappy.SnappyRawArrayCompressor", "snappy.SnappyRawArrayDecompressor",
+      "zstd.HuffmanArrayDecoder", "zstd.ZstdArraySequenceDecoder");
+
   /**
    * The Java codecs use their tier 17 kernels on Java 17 and later, the tier 17 classes having been
    * moved to the root of the shaded jar, which is not a multi-release jar.
@@ -135,7 +145,13 @@ public class CheckCompressionCodecs {
   private static void checkTier(String shadedJar) throws Exception {
     Class<?> tier = Class.forName(JAVA_CODEC_PACKAGE + ".lib.Tier");
     checkSource(tier, shadedJar);
-    // resolve every concern that varies by tier
+    // Resolve every concern that varies by tier. The input is compressible but not trivial, so
+    // that Zstandard writes Huffman coded literals and sequences, whose decoders are concerns.
+    byte[] data = new byte[64 * 1024];
+    Random rand = new Random(17);
+    for (int i = 0; i < data.length; i++) {
+      data[i] = (byte) ('a' + rand.nextInt(8));
+    }
     for (Compression.Algorithm algo : new Compression.Algorithm[] { Compression.Algorithm.SNAPPY,
       Compression.Algorithm.LZ4, Compression.Algorithm.LZO }) {
       Compressor compressor = algo.getCompressor();
@@ -143,25 +159,55 @@ public class CheckCompressionCodecs {
       try {
         ByteArrayOutputStream compressed = new ByteArrayOutputStream();
         try (OutputStream os = algo.createCompressionStream(compressed, compressor, 0)) {
-          os.write(new byte[4096]);
+          os.write(data);
         }
-        roundTrip(algo, decompressor, compressed.toByteArray(), new byte[4096], "tier");
+        roundTrip(algo, decompressor, compressed.toByteArray(), data, "tier");
       } finally {
         algo.returnCompressor(compressor);
         algo.returnDecompressor(decompressor);
       }
     }
+    // The default ZSTD codec is Hadoop's native one, so use the Java ZSTD codec directly
+    zstdRoundTrip(data, shadedJar);
     Object selected = tier.getMethod("selected").invoke(null);
-    Object loaded = tier.getMethod("loaded").invoke(null);
+    java.util.Map<?, ?> loaded = (java.util.Map<?, ?>) tier.getMethod("loaded").invoke(null);
     if (!Integer.valueOf(17).equals(selected)) {
       throw new AssertionError("The Java codecs use tier " + selected + ", expected 17: " + loaded);
     }
-    for (Object t : ((java.util.Map<?, ?>) loaded).values()) {
+    for (String concern : TIER_CONCERNS) {
+      Object t = loaded.get(JAVA_CODEC_PACKAGE + ".lib." + concern);
+      if (!Integer.valueOf(17).equals(t)) {
+        throw new AssertionError(
+          "The Java codecs use tier " + t + " for " + concern + ", expected 17: " + loaded);
+      }
+    }
+    for (Object t : loaded.values()) {
       if (!Integer.valueOf(17).equals(t)) {
         throw new AssertionError("The Java codecs use tiers " + loaded + ", expected 17");
       }
     }
     System.out.println("Java codecs in " + new File(shadedJar).getName() + " use tiers " + loaded);
+  }
+
+  private static void zstdRoundTrip(byte[] data, String shadedJar) throws Exception {
+    Class<?> clazz = Class.forName(JAVA_CODEC_PACKAGE + ".ZstdCodec");
+    checkSource(clazz, shadedJar);
+    CompressionCodec codec = (CompressionCodec) clazz.getDeclaredConstructor().newInstance();
+    ((org.apache.hadoop.conf.Configurable) codec).setConf(new Configuration());
+    Compressor compressor = codec.createCompressor();
+    Decompressor decompressor = codec.createDecompressor();
+    ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+    try (OutputStream os = codec.createOutputStream(compressed, compressor)) {
+      os.write(data);
+    }
+    byte[] result = new byte[data.length];
+    try (InputStream is =
+      codec.createInputStream(new ByteArrayInputStream(compressed.toByteArray()), decompressor)) {
+      IOUtils.readFully(is, result, 0, result.length);
+    }
+    if (!Arrays.equals(data, result)) {
+      throw new AssertionError("ZSTD with " + clazz.getName() + " did not round trip");
+    }
   }
 
   private static void checkSource(Class<?> clazz, String shadedJar) {
