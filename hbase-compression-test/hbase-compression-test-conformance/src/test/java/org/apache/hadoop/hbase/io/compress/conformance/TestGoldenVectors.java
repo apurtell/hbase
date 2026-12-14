@@ -51,8 +51,11 @@ import org.junit.jupiter.api.TestInstance;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class TestGoldenVectors {
 
-  /** The most the committed vectors may take, in bytes. */
-  static final long MAX_TOTAL = 1_500_000;
+  /**
+   * The most the committed vectors of every set may take together, in bytes: the main set, the
+   * vectors written by hadoop-lzo, and those written by Hadoop's native Zstandard codec.
+   */
+  static final long MAX_TOTAL = 1_750_000;
 
   private Report report;
   private List<Vector> vectors;
@@ -78,6 +81,18 @@ public class TestGoldenVectors {
       a.getAlgorithm().reload(new Configuration());
     }
     report.write();
+  }
+
+  /** The bytes the committed vectors of every set take together. See {@link #MAX_TOTAL}. */
+  static long committedTotal() {
+    long total = 0;
+    for (List<Vector> set : Arrays.asList(GoldenVectors.committed(),
+      GoldenVectors.committed(GoldenVectors.HADOOP_LZO_MANIFEST), HadoopZstdGolden.committed())) {
+      for (Vector v : set) {
+        total += v.length;
+      }
+    }
+    return total;
   }
 
   static Path scratch() {
@@ -163,8 +178,10 @@ public class TestGoldenVectors {
     for (Vector v : vectors) {
       total += v.length;
     }
-    report.note("Committed golden vectors: " + vectors.size() + " files, " + total + " bytes.");
-    assertTrue(total <= MAX_TOTAL, "Golden vectors take " + total + " bytes");
+    long all = committedTotal();
+    report.note("Committed golden vectors: " + vectors.size() + " files, " + total
+      + " bytes; with the other sets, " + all + " bytes.");
+    assertTrue(all <= MAX_TOTAL, "Golden vectors take " + all + " bytes");
     List<String> missing = new ArrayList<>();
     for (Plan p : GoldenVectors.plans()) {
       boolean found = false;

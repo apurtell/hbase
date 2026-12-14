@@ -89,13 +89,7 @@ public class TestHadoopLzoGoldenVectors {
         missing.add(p.path());
       }
     }
-    long total = 0;
-    for (Vector v : vectors) {
-      total += v.length;
-    }
-    for (Vector v : GoldenVectors.committed()) {
-      total += v.length;
-    }
+    long total = TestGoldenVectors.committedTotal();
     report.note("Committed hadoop-lzo golden vectors: " + vectors.size() + " files.");
     assertTrue(missing.isEmpty(), "Planned hadoop-lzo vectors not committed: " + missing);
     assertTrue(total <= TestGoldenVectors.MAX_TOTAL, "Golden vectors take " + total + " bytes");

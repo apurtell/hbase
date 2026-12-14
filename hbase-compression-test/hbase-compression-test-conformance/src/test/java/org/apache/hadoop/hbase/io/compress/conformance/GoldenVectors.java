@@ -92,7 +92,7 @@ final class GoldenVectors {
   static final long TIME = 1_765_500_000_000L;
 
   /**
-   * The stream vector items. Kept few, so all vectors stay under 1.5 MB; HBase data is covered by
+   * The stream vector items. Kept few, so that all vector sets stay small; HBase data is covered by
    * the HFile and WAL vectors. The larger items span more than one block of the block stream.
    */
   static final List<String> STREAM_ITEMS = Arrays.asList("empty", "one-byte", "mixed-4096",
