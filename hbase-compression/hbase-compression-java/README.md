@@ -86,7 +86,8 @@ The tier 8 sources are in `src/main/java`, the tier 17 sources in `src/main/java
 `--release 17`. Tier 21 is compiled with `--release 21` only when the build runs on JDK 21 or
 later (profile `build-tier-21`); a build on JDK 17 produces a jar with tiers 8 and 17.
 
-**Release builds must run on JDK 21 or later**, so that the released jar carries every tier.
+**Release builds must run on JDK 21 or later**, so that the released jar carries every tier. The
+`release` profile enforces this for this module.
 
 The tests in `hbase-compression-test/hbase-compression-test-java` run once at the
 highest tier the test JVM supports and again with each lower tier forced, and check the jar's

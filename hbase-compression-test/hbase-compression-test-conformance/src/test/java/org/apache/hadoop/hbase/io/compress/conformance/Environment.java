@@ -88,7 +88,7 @@ public final class Environment {
       } catch (NumberFormatException e) {
         tier = -1;
       }
-      if (tier != 8 && tier != 17 && tier != 21 || tier > highest) {
+      if ((tier != 8 && tier != 17 && tier != 21) || tier > highest) {
         return TIER_PROPERTY + "=" + requested + " requests a tier Java " + runtime
           + " cannot run: the tier must be 8, 17 or 21 and at most " + highest;
       }
