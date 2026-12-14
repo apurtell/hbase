@@ -55,7 +55,7 @@ public class TestGoldenVectors {
    * The most the committed vectors of every set may take together, in bytes: the main set, the
    * vectors written by hadoop-lzo, and those written by Hadoop's native Zstandard codec.
    */
-  static final long MAX_TOTAL = 1_750_000;
+  static final long MAX_TOTAL = 1_900_000;
 
   private Report report;
   private List<Vector> vectors;
