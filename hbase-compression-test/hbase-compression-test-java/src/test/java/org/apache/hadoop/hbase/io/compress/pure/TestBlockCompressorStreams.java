@@ -47,8 +47,9 @@ import org.junit.jupiter.api.function.Executable;
 
 /**
  * The compressor streams of the Snappy, LZ4 and LZO codecs write the same bytes as Hadoop's
- * {@link BlockCompressorStream} with the same buffer size and compression overhead, for every
- * sequence of writes, flushes, finishes and resets, and their output decodes to the input.
+ * {@link BlockCompressorStream} with the same buffer size and compression overhead, and the block
+ * format stream of the Zstandard codec the same bytes as {@link ZstdBlockCompressorStream}, for
+ * every sequence of writes, flushes, finishes and resets, and their output decodes to the input.
  * <p>
  * The write sequences are generated from fixed seeds and cover single byte writes, writes that fill
  * a block exactly, writes one byte over and under the largest block, and writes several blocks
@@ -63,7 +64,8 @@ public class TestBlockCompressorStreams {
   enum Codec {
     SNAPPY(SnappyCodec::new, SnappyCodec.SNAPPY_BUFFER_SIZE_KEY),
     LZ4(Lz4Codec::new, Lz4Codec.LZ4_BUFFER_SIZE_KEY),
-    LZO(LzoCodec::new, LzoCodec.LZO_BUFFER_SIZE_KEY);
+    LZO(LzoCodec::new, LzoCodec.LZO_BUFFER_SIZE_KEY),
+    ZSTD(ZstdCodec::new, ZstdCodec.ZSTD_BUFFER_SIZE_KEY);
 
     final Supplier<CompressionCodec> codec;
     final String bufferSizeKey;
@@ -83,9 +85,17 @@ public class TestBlockCompressorStreams {
       ((Configurable) c).setConf(conf);
       return c;
     }
+
+    /** The stream whose bytes the codec's stream must write. */
+    OutputStream expected(OutputStream out, Compressor compressor, int bufferSize) {
+      int overhead = CompressionUtil.compressionOverhead(bufferSize);
+      return this == ZSTD
+        ? new ZstdBlockCompressorStream(out, compressor, bufferSize, overhead)
+        : new BlockCompressorStream(out, compressor, bufferSize, overhead);
+    }
   }
 
-  /** 0 is the codec's default (256 KB for Snappy and LZ4, 64 KB for LZO). */
+  /** 0 is the codec's default (256 KB for Snappy, LZ4 and Zstandard, 64 KB for LZO). */
   private static final int[] BUFFER_SIZES = { 0, 65536, 4096, 1000, 257, 64 };
 
   /** One step of a write sequence. */
@@ -302,6 +312,36 @@ public class TestBlockCompressorStreams {
     }
   }
 
+  /**
+   * The Zstandard stream splits a write longer than its largest write as
+   * {@link ZstdBlockCompressorStream} does, here with a largest write of a few blocks.
+   */
+  @Test
+  public void testZstdLargestWrite() throws IOException {
+    Random rand = new Random(SEED + 1);
+    CompressionCodec c = Codec.ZSTD.create(4096);
+    int overhead = CompressionUtil.compressionOverhead(4096);
+    for (int maxWrite : new int[] { 1, 1000, 4096 - overhead, 4096 - overhead + 1, 10_000 }) {
+      ByteArrayOutputStream expectedOut = new ByteArrayOutputStream();
+      ByteArrayOutputStream actualOut = new ByteArrayOutputStream();
+      try (
+        OutputStream expected = new ZstdBlockCompressorStream(expectedOut, c.createCompressor(),
+          4096, overhead, maxWrite);
+        OutputStream actual = new BlockCompressorStreams.SizedBlockCompressorStream(actualOut,
+          (HadoopCompressor<?>) c.createCompressor(), 4096, overhead, maxWrite)) {
+        for (int len : new int[] { 1, maxWrite, maxWrite + 1, 3 * maxWrite + 7, 25_000 }) {
+          byte[] data = data(rand, len);
+          expected.write(data, 0, len);
+          actual.write(data, 0, len);
+          assertArrayEquals(expectedOut.toByteArray(), actualOut.toByteArray(),
+            "largest write " + maxWrite + " write " + len);
+        }
+      }
+      assertArrayEquals(expectedOut.toByteArray(), actualOut.toByteArray(),
+        "largest write " + maxWrite);
+    }
+  }
+
   /** A compressor that is not one of these codecs' gets Hadoop's stream. */
   @Test
   public void testOtherCompressorGetsHadoopStream() {
@@ -323,6 +363,10 @@ public class TestBlockCompressorStreams {
     for (Codec codec : Codec.values()) {
       Compressor compressor = codec.create(0).createCompressor();
       for (int bufferSize : new int[] { Integer.MIN_VALUE, -1, 0, 1, 2, 37, 38 }) {
+        if (codec == Codec.ZSTD && bufferSize <= 0) {
+          // The Zstandard codec reads a size that is not positive as its default
+          continue;
+        }
         CompressionCodec c = codec.codec.get();
         Configuration conf = new Configuration();
         conf.setInt(codec.bufferSizeKey, bufferSize);
@@ -387,6 +431,8 @@ public class TestBlockCompressorStreams {
       return SnappyCodec.getBufferSize(((Configurable) c).getConf());
     } else if (c instanceof Lz4Codec) {
       return Lz4Codec.getBufferSize(((Configurable) c).getConf());
+    } else if (c instanceof ZstdCodec) {
+      return ZstdCodec.getBufferSize(((Configurable) c).getConf());
     }
     return LzoCodec.getBufferSize(((Configurable) c).getConf());
   }
@@ -394,8 +440,7 @@ public class TestBlockCompressorStreams {
   private static void check(Codec codec, CompressionCodec c, int bufferSize, byte[] data,
     Step[] steps, boolean decode, String what) throws IOException {
     ByteArrayOutputStream expectedOut = new ByteArrayOutputStream();
-    OutputStream expected = new BlockCompressorStream(expectedOut, c.createCompressor(), bufferSize,
-      CompressionUtil.compressionOverhead(bufferSize));
+    OutputStream expected = codec.expected(expectedOut, c.createCompressor(), bufferSize);
     ByteArrayOutputStream actualOut = new ByteArrayOutputStream();
     CompressionOutputStream actual = c.createOutputStream(actualOut, c.createCompressor());
     assertTrue(actual instanceof BlockCompressorStreams.SizedBlockCompressorStream, what);

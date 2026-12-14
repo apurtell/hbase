@@ -139,6 +139,8 @@ final class BlockCompressorStreams {
     private final int bufferSize;
     /** The most input a block holds: the buffer size less the compression overhead. */
     private final int maxInputSize;
+    /** The largest piece of one write that is written as one call, see {@link #write}. */
+    private final int maxWrite;
 
     /**
      * @throws IllegalArgumentException if the buffer size is not positive, or a block holds no
@@ -146,11 +148,27 @@ final class BlockCompressorStreams {
      */
     SizedBlockCompressorStream(OutputStream out, Compressor compressor, int bufferSize,
       int compressionOverhead) {
+      this(out, compressor, bufferSize, compressionOverhead, Integer.MAX_VALUE);
+    }
+
+    /**
+     * With a largest write: a longer write is written as consecutive writes of at most
+     * {@code maxWrite} bytes, the last one shorter, as {@link ZstdBlockCompressorStream} hands them
+     * to {@link BlockCompressorStream}.
+     * @throws IllegalArgumentException as the other constructor does, or if the largest write is
+     *                                  not positive
+     */
+    SizedBlockCompressorStream(OutputStream out, Compressor compressor, int bufferSize,
+      int compressionOverhead, int maxWrite) {
       super(out);
       if (out == null || compressor == null) {
         throw new NullPointerException();
       }
       this.maxInputSize = maxInputSize(bufferSize, compressionOverhead);
+      if (maxWrite <= 0) {
+        throw new IllegalArgumentException("Illegal largest write " + maxWrite);
+      }
+      this.maxWrite = maxWrite;
       this.compressor = compressor;
       this.pendingInputCompressor = (PendingInputCompressor) compressor;
       this.bufferSize = bufferSize;
@@ -167,12 +185,21 @@ final class BlockCompressorStreams {
       }
       if (b == null) {
         throw new NullPointerException();
-      } else if ((off < 0) || (off > b.length) || (len < 0) || ((off + len) > b.length)) {
+      } else if ((off < 0) || (off > b.length) || (len < 0) || (len > b.length - off)) {
         throw new IndexOutOfBoundsException();
       } else if (len == 0) {
         return;
       }
+      while (len > maxWrite) {
+        writePiece(b, off, maxWrite);
+        off += maxWrite;
+        len -= maxWrite;
+      }
+      writePiece(b, off, len);
+    }
 
+    /** Writes {@code len > 0} bytes as {@link BlockCompressorStream} writes one write. */
+    private void writePiece(byte[] b, int off, int len) throws IOException {
       long pending = compressor.getBytesRead();
       if (len + pending > maxInputSize && pending > 0) {
         // This write would make the block too large: end the block first

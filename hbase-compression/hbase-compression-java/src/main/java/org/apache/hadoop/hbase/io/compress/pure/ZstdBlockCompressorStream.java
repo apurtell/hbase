@@ -30,6 +30,10 @@ import org.apache.yetus.audience.InterfaceAudience;
  * one write larger than its buffer as one block of that length, so a larger write is given to it in
  * pieces of at most {@link #MAX_WRITE}, each of which becomes a block of its own. Readers of the
  * block format read a sequence of blocks as the concatenation of their data.
+ * <p>
+ * The codec writes with this stream for a compressor other than its own. For its own compressor it
+ * writes with {@link BlockCompressorStreams}, given the same largest piece, which writes the same
+ * bytes.
  */
 @InterfaceAudience.Private
 final class ZstdBlockCompressorStream extends BlockCompressorStream {
