@@ -75,10 +75,10 @@ public class HadoopDecompressor<T extends Decompressor>
    * A chunk can decompress to more than the configured buffer size when it was written by a codec
    * configured with a larger buffer, for example by another implementation of the same format with
    * a larger default. If the chunk does not fit, the decompressed length is computed from the
-   * chunk's format, the output buffer grows to hold it, and the chunk is decompressed again. The
-   * larger buffer is kept for later chunks of the same stream and returns to the configured size on
-   * {@link #reset()}, so the memory a pooled decompressor holds stays in proportion to the input it
-   * is given. Malformed input fails with an IOException.
+   * chunk's format, the output buffer grows to hold it, and the chunk is decompressed again (see
+   * {@link #decompressLarge(int)}). The larger buffer is kept for later chunks of the same stream
+   * and returns to the configured size on {@link #reset()}, so the memory a pooled decompressor
+   * holds stays in proportion to the input it is given. Malformed input fails with an IOException.
    */
   private void decompressInput() throws IOException {
     outBuf.clear();
@@ -92,13 +92,28 @@ public class HadoopDecompressor<T extends Decompressor>
       if (length <= outBuf.capacity()) {
         throw new IOException("Malformed compressed input", e);
       }
-      outBuf = ByteBuffer.allocate(length < (1 << 30) ? CompressionUtil.roundInt2(length) : length);
+      decompressLarge(length);
     }
+  }
+
+  /**
+   * Decompresses the accumulated input, a chunk that decompresses to at most {@code length} bytes,
+   * more than the output buffer holds, into a larger output buffer. Leaves the output buffer's
+   * position at the end of the output. The length is exact for formats that record it, and for
+   * others a bound computed from the input's size.
+   */
+  void decompressLarge(int length) throws IOException {
+    outBuf = ByteBuffer.allocate(length < (1 << 30) ? CompressionUtil.roundInt2(length) : length);
     try {
       decompressor.decompress(inBuf, outBuf);
     } catch (RuntimeException e) {
       throw new IOException("Malformed compressed input", e);
     }
+  }
+
+  /** The capacity of the output buffer, which tests use to check memory use. */
+  int outputBufferCapacity() {
+    return outBuf.capacity();
   }
 
   /**

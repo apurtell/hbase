@@ -439,4 +439,50 @@ public class TestZstdFrameLimits {
       }
     }
   }
+
+  @Test
+  public void testLargeChunkBufferFollowsData() throws Exception {
+    // A block format chunk whose frame records no content size and has many small compressed
+    // blocks counts as up to 128 KiB per block, here 500 MiB. The chunk is larger than the output
+    // buffer, so it is decoded into a buffer that grows with the data decoded, and the first
+    // malformed block fails it
+    int blocks = 4000;
+    ByteArrayOutputStream f = new ByteArrayOutputStream();
+    // Magic, no content size, a 1 KiB window
+    f.write(new byte[] { 0x28, (byte) 0xB5, 0x2F, (byte) 0xFD, 0x00, 0x00 });
+    for (int i = 0; i < blocks; i++) {
+      // A compressed block of one byte, whose literals section declares 31 raw literals
+      int header = (1 << 3) | (2 << 1) | (i == blocks - 1 ? 1 : 0);
+      f.write(
+        new byte[] { (byte) header, (byte) (header >>> 8), (byte) (header >>> 16), (byte) 0xF8 });
+    }
+    byte[] block = inBlockFormat(1000, f.toByteArray());
+    ZstdCodec codec = ZstdFormatTestUtil.blockCodec();
+    ZstdCodec.HadoopZstdDecompressor d =
+      (ZstdCodec.HadoopZstdDecompressor) codec.createDecompressor();
+    try (java.io.InputStream in = codec.createInputStream(new ByteArrayInputStream(block), d)) {
+      assertThrows(IOException.class, () -> in.read(new byte[1000], 0, 1000));
+    }
+    assertTrue(d.outputBufferCapacity() <= 2 * ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT,
+      "output buffer " + d.outputBufferCapacity());
+    // A valid chunk larger than the output buffer, without a content size, is read in full, and
+    // the buffer it grows for is released on reset
+    byte[] data = data(3 << 20, 5);
+    block = inBlockFormat(data.length, jniFrame(data, false, true));
+    d.reset();
+    try (java.io.InputStream in = codec.createInputStream(new ByteArrayInputStream(block), d)) {
+      byte[] out = new byte[data.length + 1];
+      int n = 0;
+      int m;
+      while ((m = in.read(out, n, out.length - n)) > 0) {
+        n += m;
+      }
+      assertEquals(data.length, n);
+      assertArrayEquals(data, Arrays.copyOf(out, n));
+    }
+    assertTrue(d.outputBufferCapacity() <= 2 * data.length,
+      "output buffer " + d.outputBufferCapacity());
+    d.reset();
+    assertEquals(ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT, d.outputBufferCapacity());
+  }
 }

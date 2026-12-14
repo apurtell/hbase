@@ -17,10 +17,12 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CommonConfigurationKeys;
@@ -301,6 +303,48 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     @Override
     int getDecompressedLength(ByteBuffer input) throws IOException {
       return DecompressedLength.zstd(input);
+    }
+
+    /**
+     * Decompresses a chunk larger than the output buffer with the frame decoder, into a buffer that
+     * grows with the data decoded. The length is the chunk's content size when its frames record
+     * one, and otherwise counts each compressed block as the largest a block may be, so it can be
+     * far more than the chunk decompresses to; the buffer is never sized by it alone. The frame
+     * decoder applies the window limit, the content size and the checksum as it does for the frame
+     * format, and holds a window no larger than the limit.
+     */
+    @Override
+    void decompressLarge(int length) throws IOException {
+      ZstdStreamDecoder decoder = getStreamDecoder();
+      decoder.reset();
+      try {
+        InputStream in = new ByteArrayInputStream(inBuf.array(),
+          inBuf.arrayOffset() + inBuf.position(), inBuf.remaining());
+        byte[] out = new byte[(int) Math.min(length, 2L * outBuf.capacity())];
+        int pos = 0;
+        while (true) {
+          if (pos == out.length && pos < length) {
+            out = Arrays.copyOf(out, (int) Math.min(length, 2L * pos));
+          }
+          int n = pos < out.length
+            ? decoder.read(in, out, pos, out.length - pos)
+            : decoder.read(in, new byte[1], 0, 1);
+          if (n < 0) {
+            break;
+          }
+          if (pos == out.length) {
+            throw new IOException(
+              "Malformed compressed input: decompresses to more than " + length + " bytes");
+          }
+          pos += n;
+        }
+        outBuf = ByteBuffer.wrap(out);
+        outBuf.position(pos);
+      } finally {
+        // Releases the buffers the decoder grew for the chunk beyond what a pooled decompressor
+        // keeps
+        decoder.reset();
+      }
     }
 
     /** The decoder for the frame format, created when first needed. */
