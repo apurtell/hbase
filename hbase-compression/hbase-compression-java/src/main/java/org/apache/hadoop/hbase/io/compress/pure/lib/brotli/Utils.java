@@ -114,14 +114,6 @@ final class Utils {
     return src.asReadOnlyBuffer();
   }
 
-  static int isReadOnly(ByteBuffer src) {
-    return src.isReadOnly() ? 1 : 0;
-  }
-
-  static int isDirect(ByteBuffer src) {
-    return src.isDirect() ? 1 : 0;
-  }
-
   // Crazy pills factory: code compiled for JDK8 does not work on JRE9.
   static void flipBuffer(Buffer buffer) {
     buffer.flip();

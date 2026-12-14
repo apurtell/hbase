@@ -1123,11 +1123,11 @@ final class Decode {
       if (wordLength > Dictionary.MAX_DICTIONARY_WORD_LENGTH) {
         return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
       }
-      final int shift = Dictionary.sizeBits[wordLength];
+      final int shift = Dictionary.sizeBits(wordLength);
       if (shift == 0) {
         return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
       }
-      int offset = Dictionary.offsets[wordLength];
+      int offset = Dictionary.offset(wordLength);
       final int mask = (1 << shift) - 1;
       final int wordIdx = address & mask;
       final int transformIdx = address >> shift;

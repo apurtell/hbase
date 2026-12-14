@@ -13,8 +13,8 @@ import java.nio.ByteBuffer;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Built-in dictionary data. When this class is loaded, it sets its data:
- * {@link Dictionary#setData(ByteBuffer)}.
+ * Built-in dictionary data, unpacked once when this class is initialized. {@link Dictionary} reads
+ * it through {@link #data()} and {@link #sizeBits()}.
  */
 @SuppressWarnings("checkstyle:LineLength")
 @InterfaceAudience.Private
@@ -40,17 +40,13 @@ final class DictionaryData {
    */
   private static final String SIZE_BITS_DATA = "AAAAKKLLKKKKKJJIHHIHHGGFF";
 
-  private static final int DICTIONARY_DATA_DEBUG = Utils.isDebugMode();
-
   private static void unpackDictionaryData(ByteBuffer dictionary, String data0, String data1,
     String skipFlip, int[] sizeBits, String sizeBitsData) {
     // Initialize lower 7 bits of every byte in the dictionary.
     final byte[] dict = Utils.toUsAsciiBytes(data0 + data1);
     final int[] skipFlipRunes = Utils.toUtf8Runes(skipFlip);
-    if (DICTIONARY_DATA_DEBUG != 0) {
-      if (dict.length != dictionary.capacity()) {
-        throw new RuntimeException("Corrupted brotli dictionary");
-      }
+    if (dict.length != dictionary.capacity()) {
+      throw new IllegalStateException("Corrupted brotli dictionary");
     }
 
     // Toggle high bit using run-length delta encoded "skipFlip".
@@ -76,12 +72,29 @@ final class DictionaryData {
     dictionary.put(dict);
   }
 
+  /** The dictionary words, read only. */
+  private static final ByteBuffer DATA;
+  /** The number of words of each length, as a power of two, or 0 for lengths without words. */
+  private static final int[] SIZE_BITS = new int[25];
+
   static {
     final ByteBuffer dictionaryData = ByteBuffer.allocateDirect(122784);
-    final int[] dictionarySizeBits = new int[25];
-    unpackDictionaryData(dictionaryData, DATA0, DATA1, SKIP_FLIP, dictionarySizeBits,
-      SIZE_BITS_DATA);
+    unpackDictionaryData(dictionaryData, DATA0, DATA1, SKIP_FLIP, SIZE_BITS, SIZE_BITS_DATA);
     Utils.flipBuffer(dictionaryData);
-    Dictionary.setData(Utils.asReadOnlyBuffer(dictionaryData), dictionarySizeBits);
+    DATA = Utils.asReadOnlyBuffer(dictionaryData);
+  }
+
+  /** The dictionary words, as a read only buffer. */
+  static ByteBuffer data() {
+    return DATA.duplicate();
+  }
+
+  /** A copy of the number of words of each length, as a power of two, or 0 if none. */
+  static int[] sizeBits() {
+    return SIZE_BITS.clone();
+  }
+
+  /** Non-instantiable. */
+  private DictionaryData() {
   }
 }

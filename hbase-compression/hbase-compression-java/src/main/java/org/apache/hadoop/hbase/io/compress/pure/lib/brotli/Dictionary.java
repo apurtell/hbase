@@ -13,99 +13,56 @@ import java.nio.ByteBuffer;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Collection of static dictionary words.
+ * The static dictionary of RFC 7932: words of 4 to 24 bytes, grouped by length.
  * <p>
- * Dictionary content is loaded from binary resource when {@link #getData()} is executed for the
- * first time. Consequently, it saves memory and CPU in case dictionary is not required.
- * <p>
- * One possible drawback is that multiple threads that need dictionary data may be blocked (only
- * once in each classworld). To avoid this, it is enough to call {@link #getData()} proactively.
+ * The words are unpacked from {@link DictionaryData} once, when this class is initialized, which
+ * happens the first time a stream refers to the dictionary. They are held in a read only buffer and
+ * their layout in arrays that are not exposed, so the dictionary cannot be changed or replaced.
  */
 @InterfaceAudience.Private
-public final class Dictionary {
+final class Dictionary {
   static final int MIN_DICTIONARY_WORD_LENGTH = 4;
   static final int MAX_DICTIONARY_WORD_LENGTH = 31;
 
-  private static ByteBuffer data = ByteBuffer.allocateDirect(0);
-  static final int[] offsets = new int[32];
-  static final int[] sizeBits = new int[32];
+  /** The words, read only; readers use absolute positions only, so it can be shared. */
+  private static final ByteBuffer DATA = DictionaryData.data();
+  /** The offset in {@link #DATA} of the first word of each length. */
+  private static final int[] OFFSETS = new int[MAX_DICTIONARY_WORD_LENGTH + 1];
+  /** The number of words of each length, as a power of two, or 0 for lengths without words. */
+  private static final int[] SIZE_BITS = new int[MAX_DICTIONARY_WORD_LENGTH + 1];
 
-  private static final class DataLoader {
-    static final boolean OK;
-
-    static {
-      boolean ok = true;
-      try {
-        Class.forName(Dictionary.class.getPackage().getName() + ".DictionaryData");
-      } catch (Throwable ex) {
-        ok = false;
-      }
-      OK = ok;
-    }
-  }
-
-  private static final int DICTIONARY_DEBUG = Utils.isDebugMode();
-
-  /** Initialize static dictionary. */
-  public static void setData(ByteBuffer newData, int[] newSizeBits) {
-    if (DICTIONARY_DEBUG != 0) {
-      if ((Utils.isDirect(newData) == 0) || (Utils.isReadOnly(newData) == 0)) {
-        throw new BrotliRuntimeException("newData must be a direct read-only byte buffer");
-      }
-      // TODO: is that so?
-      if (newSizeBits.length > MAX_DICTIONARY_WORD_LENGTH) {
-        throw new BrotliRuntimeException(
-          "sizeBits length must be at most " + String.valueOf(MAX_DICTIONARY_WORD_LENGTH));
-      }
-      for (int i = 0; i < MIN_DICTIONARY_WORD_LENGTH; ++i) {
-        if (newSizeBits[i] != 0) {
-          throw new BrotliRuntimeException(
-            "first " + String.valueOf(MIN_DICTIONARY_WORD_LENGTH) + " must be 0");
-        }
-      }
-    }
-    final int[] dictionaryOffsets = Dictionary.offsets;
-    final int[] dictionarySizeBits = Dictionary.sizeBits;
-    for (int i = 0; i < newSizeBits.length; ++i) {
-      dictionarySizeBits[i] = newSizeBits[i];
-    }
+  static {
+    final int[] sizeBits = DictionaryData.sizeBits();
     int pos = 0;
-    for (int i = 0; i < newSizeBits.length; ++i) {
-      dictionaryOffsets[i] = pos;
-      final int bits = dictionarySizeBits[i];
+    for (int i = 0; i < sizeBits.length; ++i) {
+      OFFSETS[i] = pos;
+      final int bits = sizeBits[i];
+      SIZE_BITS[i] = bits;
       if (bits != 0) {
-        pos += i << (bits & 31);
-        if (DICTIONARY_DEBUG != 0) {
-          if (bits >= 31) {
-            throw new BrotliRuntimeException("newSizeBits values must be less than 31");
-          }
-          if (pos <= 0 || pos > newData.capacity()) {
-            throw new BrotliRuntimeException("newSizeBits is inconsistent: overflow");
-          }
-        }
+        pos += i << bits;
       }
     }
-    for (int i = newSizeBits.length; i < 32; ++i) {
-      dictionaryOffsets[i] = pos;
+    for (int i = sizeBits.length; i <= MAX_DICTIONARY_WORD_LENGTH; ++i) {
+      OFFSETS[i] = pos;
     }
-    if (DICTIONARY_DEBUG != 0) {
-      if (pos != newData.capacity()) {
-        throw new BrotliRuntimeException("newSizeBits is inconsistent: underflow");
-      }
+    if (pos != DATA.capacity()) {
+      throw new IllegalStateException("Brotli dictionary layout does not match its data");
     }
-    Dictionary.data = newData;
   }
 
-  /** Access static dictionary. */
-  public static ByteBuffer getData() {
-    if (data.capacity() != 0) {
-      return data;
-    }
-    if (!DataLoader.OK) {
-      throw new BrotliRuntimeException("brotli dictionary is not set");
-    }
-    /* Might have been set when {@link DictionaryData} was loaded. */
-    return data;
+  /** The words, as a read only buffer; read it with absolute positions only. */
+  static ByteBuffer getData() {
+    return DATA;
+  }
+
+  /** The offset of the first word of the given length, from 0 to 31. */
+  static int offset(int wordLength) {
+    return OFFSETS[wordLength];
+  }
+
+  /** The number of words of the given length, from 0 to 31, as a power of two, or 0 if none. */
+  static int sizeBits(int wordLength) {
+    return SIZE_BITS[wordLength];
   }
 
   /** Non-instantiable. */
