@@ -78,6 +78,22 @@ public class TestZstdFrameLimits {
     return concat(blockHeader(last, RLE, size), new byte[] { (byte) value });
   }
 
+  /**
+   * A last or not last compressed block of four raw literals, ABCD, and one sequence, with
+   * predefined tables in RLE mode: four literals, the given offset code and extra bits, and a match
+   * of three bytes. Offset code 10 with 10 extra bits of value v is the offset 1021 + v.
+   */
+  private static byte[] sequenceBlock(boolean last, int offsetCode, int extraBits, int extra) {
+    byte[] literals = { 0x20, 'A', 'B', 'C', 'D' };
+    // one sequence; literal length, offset and match length modes RLE; their symbols
+    byte[] sequences = { 1, 0x54, 4, (byte) offsetCode, 0 };
+    int v = (1 << extraBits) | extra;
+    byte[] bits =
+      extraBits < 8 ? new byte[] { (byte) v } : new byte[] { (byte) v, (byte) (v >>> 8) };
+    byte[] body = concat(literals, sequences, bits);
+    return concat(blockHeader(last, COMPRESSED, body.length), body);
+  }
+
   /** A frame with no content size, the given window descriptor, and the given blocks. */
   private static byte[] windowFrame(int windowDescriptor, byte[]... blocks) {
     return concat(MAGIC, new byte[] { 0x00, (byte) windowDescriptor }, concat(blocks));
@@ -221,6 +237,32 @@ public class TestZstdFrameLimits {
   }
 
   // Tests
+
+  @Test
+  public void testMatchesWithinWindow() throws Exception {
+    // A frame with a 1 KiB window: two raw blocks of 1000 bytes, then four literals and a match of
+    // three bytes. Every path decodes a match at an offset of the window, and refuses one that
+    // starts more than the window before the block, though within the frame's output
+    byte[] d = data(2000, 1);
+    byte[] first = rawBlock(false, Arrays.copyOf(d, 1000));
+    byte[] second = rawBlock(false, Arrays.copyOfRange(d, 1000, 2000));
+    byte[] within = windowFrame(0x00, first, second, sequenceBlock(true, 10, 10, 3));
+    int from = 2004 - 1024;
+    byte[] expected =
+      concat(d, new byte[] { 'A', 'B', 'C', 'D' }, Arrays.copyOfRange(d, from, from + 3));
+    assertDecodes(within, expected, "match at an offset of the window");
+    // offset 1029, from 975, one byte more than the window before the block
+    byte[] beyond = windowFrame(0x00, first, second, sequenceBlock(true, 10, 10, 8));
+    assertRejected(beyond, expected.length, "Input is corrupted", 4096,
+      "match from before the window");
+    // A match in a second frame that reaches into the first frame's output
+    byte[] previous = windowFrame(0x00, first, rawBlock(true, Arrays.copyOfRange(d, 1000, 2000)));
+    byte[] next = windowFrame(0x00, sequenceBlock(true, 10, 10, 0));
+    byte[] both = concat(previous, next);
+    assertThrows(MalformedInputException.class, () -> oneShot(both, 2007), "one-shot");
+    assertThrows(IOException.class, () -> streamDecoder(new ZstdStreamDecoder(0), both), "stream");
+    assertThrows(IOException.class, () -> byteBuff(both, 2007), "ByteBuff");
+  }
 
   @Test
   public void testWindowLimit() throws Exception {

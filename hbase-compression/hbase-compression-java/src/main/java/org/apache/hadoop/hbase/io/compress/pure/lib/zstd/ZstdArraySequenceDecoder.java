@@ -52,7 +52,7 @@ interface ZstdArraySequenceDecoder {
    * inputLimit)}, writing their literals, taken from {@code literals[literalsOffset,
    * literalsLimit)}, and matches to {@code output} from {@code outputOffset}, followed by the
    * literals left over. Returns the number of bytes written. Matches may refer back to
-   * {@code outputStart}, the start of the frame's output.
+   * {@code outputStart}, the earliest output of the frame within its window.
    */
   int decode(byte[] input, int inputOffset, int inputLimit, int sequenceCount,
     long[] literalsLengthDecode, int literalsLengthLog, long[] offsetCodesDecode,

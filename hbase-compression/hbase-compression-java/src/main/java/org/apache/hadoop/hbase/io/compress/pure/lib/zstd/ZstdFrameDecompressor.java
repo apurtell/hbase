@@ -188,6 +188,7 @@ class ZstdFrameDecompressor {
       FrameHeader frameHeader = readFrameHeader(inputBase, input, inputLimit);
       input += frameHeader.headerSize;
       final int blockSizeMax = frameHeader.blockSizeMax();
+      final int lookBack = frameHeader.computeRequiredOutputBufferLookBackSize();
 
       boolean lastBlock;
       do {
@@ -219,8 +220,10 @@ class ZstdFrameDecompressor {
             break;
           case COMPRESSED_BLOCK:
             verify(input + blockSize <= inputLimit, input, "Not enough input bytes");
+            // Matches may copy from the frame's output, at most the window before the block, as
+            // the streaming decoder allows
             decodedSize = decodeCompressedBlock(inputBase, input, blockSize, outputBase, output,
-              outputLimit, outputAddress);
+              outputLimit, Math.max(outputStart, output - lookBack));
             verify(decodedSize <= blockSizeMax, input, "Decoded block size too large");
             input += blockSize;
             break;
