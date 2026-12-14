@@ -24,7 +24,7 @@ import org.apache.yetus.audience.InterfaceAudience;
 public enum Impl {
   /** HBase's Java code, in hbase-compression-java. */
   JAVA,
-  /** The library-backed codec: snappy-java, lz4-java or zstd-jni. */
+  /** The library-backed codec: snappy-java, lz4-java, zstd-jni or Brotli4j. */
   JNI,
   /** Apache Hadoop's own codec for the algorithm. */
   HADOOP,
@@ -104,6 +104,9 @@ public enum Impl {
             return "org.apache.hadoop.hbase.io.compress.pure.ZstdCodec";
           case BZIP2:
             return "org.apache.hadoop.hbase.io.compress.pure.BZip2Codec";
+          case BROTLI:
+            // Decompression only
+            return "org.apache.hadoop.hbase.io.compress.pure.BrotliCodec";
           default:
             break;
         }
@@ -117,6 +120,8 @@ public enum Impl {
             return "org.apache.hadoop.hbase.io.compress.lz4.Lz4Codec";
           case ZSTD:
             return "org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec";
+          case BROTLI:
+            return "org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec";
           default:
             break;
         }

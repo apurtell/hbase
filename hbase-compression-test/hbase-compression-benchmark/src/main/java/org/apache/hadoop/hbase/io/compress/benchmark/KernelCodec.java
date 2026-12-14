@@ -17,6 +17,11 @@
  */
 package org.apache.hadoop.hbase.io.compress.benchmark;
 
+import com.aayushatharva.brotli4j.Brotli4jLoader;
+import com.aayushatharva.brotli4j.decoder.Decoder;
+import com.aayushatharva.brotli4j.decoder.DecoderJNI;
+import com.aayushatharva.brotli4j.decoder.DirectDecompress;
+import com.aayushatharva.brotli4j.encoder.Encoder;
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdCompressCtx;
 import com.github.luben.zstd.ZstdDecompressCtx;
@@ -25,12 +30,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Decompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoCompressor;
@@ -107,6 +114,8 @@ public abstract class KernelCodec {
             return new Lz4JniKernel();
           case ZSTD:
             return new ZstdJniKernel(algo.getLevel());
+          case BROTLI:
+            return new Brotli4jKernel(algo.getLevel());
           default:
             break;
         }
@@ -145,6 +154,9 @@ public abstract class KernelCodec {
         return new JavaKernel(algo.getLevel() == Algo.ZSTD_DEFAULT_LEVEL
           ? new ZstdCompressor()
           : new ZstdLevelCompressor(algo.getLevel()), new ZstdDecompressor(), true);
+      case BROTLI:
+        // The Java Brotli code only decompresses
+        return new JavaKernel(null, new BrotliDecompressor(), false);
       default:
         return null;
     }
@@ -164,11 +176,14 @@ public abstract class KernelCodec {
 
     @Override
     public int maxCompressedLength(int length) {
-      return compressor.maxCompressedLength(length);
+      return compressor == null ? length : compressor.maxCompressedLength(length);
     }
 
     @Override
     public int compress(byte[] src, int srcLength, byte[] dst) {
+      if (compressor == null) {
+        throw new UnsupportedOperationException(describe());
+      }
       return compressor.compress(src, 0, srcLength, dst, 0, dst.length);
     }
 
@@ -184,6 +199,9 @@ public abstract class KernelCodec {
 
     @Override
     public String describe() {
+      if (compressor == null) {
+        return decompressor.getClass().getSimpleName() + " (decompression only)";
+      }
       String name = compressor.getClass().getSimpleName();
       if (compressor instanceof ZstdLevelCompressor) {
         name += " level " + ((ZstdLevelCompressor) compressor).getLevel();
@@ -345,6 +363,58 @@ public abstract class KernelCodec {
     @Override
     public String describe() {
       return "zstd-jni level " + level;
+    }
+  }
+
+  /**
+   * Brotli4j, through the byte array calls HBase's Brotli4j codec makes: one encoder call per
+   * buffer, at the quality and with Brotli4j's default window, and one decoder call per buffer.
+   * Both return a new array, which is copied into the destination, as the codec copies them.
+   */
+  static final class Brotli4jKernel extends KernelCodec {
+    private final int quality;
+    private final Encoder.Parameters params;
+
+    Brotli4jKernel(int quality) {
+      // Fail here, not in the benchmark, if the native library cannot load
+      Brotli4jLoader.ensureAvailability();
+      this.quality = quality;
+      this.params = new Encoder.Parameters().setQuality(quality);
+    }
+
+    @Override
+    public int maxCompressedLength(int length) {
+      return length + (length >> 2) + 1024;
+    }
+
+    @Override
+    public int compress(byte[] src, int srcLength, byte[] dst) throws IOException {
+      byte[] out = Encoder.compress(src, 0, srcLength, params);
+      if (out.length > dst.length) {
+        throw new IOException("Output buffer too small: " + out.length + " > " + dst.length);
+      }
+      System.arraycopy(out, 0, dst, 0, out.length);
+      return out.length;
+    }
+
+    @Override
+    public int decompress(byte[] src, int srcLength, byte[] dst, int dstLength) throws IOException {
+      DirectDecompress result =
+        Decoder.decompress(srcLength == src.length ? src : Arrays.copyOf(src, srcLength));
+      if (result.getResultStatus() != DecoderJNI.Status.DONE) {
+        throw new IOException("Brotli4j: " + result.getResultStatus());
+      }
+      byte[] out = result.getDecompressedData();
+      if (out.length > dstLength) {
+        throw new IOException("Output buffer too small: " + out.length + " > " + dstLength);
+      }
+      System.arraycopy(out, 0, dst, 0, out.length);
+      return out.length;
+    }
+
+    @Override
+    public String describe() {
+      return "Brotli4j quality " + quality + " Encoder.compress/Decoder.decompress (byte arrays)";
     }
   }
 

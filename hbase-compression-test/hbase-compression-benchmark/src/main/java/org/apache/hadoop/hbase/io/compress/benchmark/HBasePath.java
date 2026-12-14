@@ -118,8 +118,11 @@ public abstract class HBasePath {
         conf.set("hbase.io.compress.zstd.format", "frame");
       }
     }
+    if (algo.isBrotli()) {
+      conf.setInt("hbase.io.compress.brotli.level", algo.getLevel());
+    }
     if (impl.isStream()) {
-      for (String name : new String[] { "snappy", "lz4", "lzo", "zstd" }) {
+      for (String name : new String[] { "snappy", "lz4", "lzo", "zstd", "brotli" }) {
         conf.setBoolean("hbase.io.compress." + name + ".allowByteBuffDecompression", false);
       }
     }
@@ -138,6 +141,8 @@ public abstract class HBasePath {
         return Compression.ZSTD_CODEC_CLASS_KEY;
       case BZIP2:
         return Compression.BZIP2_CODEC_CLASS_KEY;
+      case BROTLI:
+        return Compression.BROTLI_CODEC_CLASS_KEY;
       default:
         throw new IllegalArgumentException(algorithm.toString());
     }
@@ -145,8 +150,9 @@ public abstract class HBasePath {
 
   /** Whether the implementation's codec compresses at the algorithm's level. */
   static boolean canCompress(Algo algo, Impl impl) {
-    // Every implementation compresses at every level the benchmarks use
-    return true;
+    // Every implementation compresses at every level the benchmarks use, except the Java Brotli
+    // codec, which only decompresses
+    return !(algo.isBrotli() && impl.isJava());
   }
 
   /**
@@ -178,7 +184,7 @@ public abstract class HBasePath {
     // output
     Configuration refConf =
       configure(algo, impl.readsHadoopOutput() ? Impl.HADOOP : algo.getReferenceImpl());
-    HBasePath ref = create(algorithm, refConf, algorithm.reload(refConf), input);
+    HBasePath ref = create(algorithm, refConf, algorithm.reload(refConf), input, true);
     byte[][][] refCompressed;
     try {
       refCompressed = ref.compressForDecompression();
@@ -186,7 +192,8 @@ public abstract class HBasePath {
       ref.close();
     }
     Configuration conf = configure(algo, impl);
-    HBasePath path = create(algorithm, conf, algorithm.reload(conf), input);
+    HBasePath path =
+      create(algorithm, conf, algorithm.reload(conf), input, canCompress(algo, impl));
     boolean ownFormat = writesOwnFormat(algo, impl);
     if (!ownFormat) {
       path.setCompressed(refCompressed);
@@ -202,13 +209,17 @@ public abstract class HBasePath {
     return path;
   }
 
+  /**
+   * Creates the path. A path that does not compress, for a codec that only decompresses, takes no
+   * compressor, since HBase's block encoding context and WAL compression take one when created.
+   */
   private static HBasePath create(Compression.Algorithm algorithm, Configuration conf,
-    CompressionCodec codec, List<Inputs.Input> input) {
+    CompressionCodec codec, List<Inputs.Input> input, boolean compresses) {
     switch (input.get(0).getInputClass().getPath()) {
       case HFILE_BLOCK:
-        return new HFileBlockPath(algorithm, conf, codec, input);
+        return new HFileBlockPath(algorithm, conf, codec, input, compresses);
       case WAL_VALUES:
-        return new WalValuePath(algorithm, conf, codec, input);
+        return new WalValuePath(algorithm, conf, codec, input, compresses);
       case CELL_BLOCK:
         return new CellBlockPath(algorithm, conf, codec, input);
       default:
@@ -299,7 +310,7 @@ public abstract class HBasePath {
     private int lastVariant;
 
     HFileBlockPath(Compression.Algorithm algorithm, Configuration conf, CompressionCodec codec,
-      List<Inputs.Input> input) {
+      List<Inputs.Input> input, boolean compresses) {
       super(algorithm, conf, codec, input);
       // The block writer passes the block with room for the header in front of it
       withHeader = new byte[variants][];
@@ -312,14 +323,19 @@ public abstract class HBasePath {
         new HFileContextBuilder(Inputs.blockLayoutContext()).withCompression(algorithm)
           .withDecompressionContext(algorithm.getHFileDecompressionContextForConfiguration(conf))
           .build();
-      encodingContext = new HFileBlockDefaultEncodingContext(conf, DataBlockEncoding.NONE,
-        HConstants.HFILEBLOCK_DUMMY_HEADER, context);
+      encodingContext = compresses
+        ? new HFileBlockDefaultEncodingContext(conf, DataBlockEncoding.NONE,
+          HConstants.HFILEBLOCK_DUMMY_HEADER, context)
+        : null;
       decodingContext = new HFileBlockDefaultDecodingContext(conf, context);
       outBuff = new SingleByteBuff(ByteBuffer.allocateDirect(maxLength));
     }
 
     @Override
     int compress(int variant) throws IOException {
+      if (encodingContext == null) {
+        throw new UnsupportedOperationException(codec.getClass().getName());
+      }
       byte[] w = withHeader[variant];
       return encodingContext.compressAndEncrypt(w, 0, w.length).getLength() - HEADER_SIZE;
     }
@@ -369,7 +385,9 @@ public abstract class HBasePath {
 
     @Override
     void close() {
-      encodingContext.close();
+      if (encodingContext != null) {
+        encodingContext.close();
+      }
     }
   }
 
@@ -387,7 +405,7 @@ public abstract class HBasePath {
     private int lastVariant;
 
     WalValuePath(Compression.Algorithm algorithm, Configuration conf, CompressionCodec codec,
-      List<Inputs.Input> input) {
+      List<Inputs.Input> input, boolean compresses) {
       super(algorithm, conf, codec, input);
       bounds = new int[variants][];
       for (int v = 0; v < variants; v++) {
@@ -395,8 +413,10 @@ public abstract class HBasePath {
       }
       output = new byte[maxLength];
       try {
-        compressor = algorithm.getCompressor();
-        compressedOut = algorithm.createCompressionStream(lowerOut, compressor, WAL_IO_BUFFER_SIZE);
+        compressor = compresses ? algorithm.getCompressor() : null;
+        compressedOut = compresses
+          ? algorithm.createCompressionStream(lowerOut, compressor, WAL_IO_BUFFER_SIZE)
+          : null;
         decompressor = algorithm.getDecompressor();
         compressedIn =
           algorithm.createDecompressionStream(lowerIn, decompressor, WAL_IO_BUFFER_SIZE);
@@ -407,6 +427,9 @@ public abstract class HBasePath {
 
     @Override
     int compress(int variant) throws IOException {
+      if (compressedOut == null) {
+        throw new UnsupportedOperationException(codec.getClass().getName());
+      }
       byte[] data = data(variant);
       int[] bounds = this.bounds[variant];
       int total = 0;
@@ -474,7 +497,9 @@ public abstract class HBasePath {
 
     @Override
     void close() {
-      algorithm.returnCompressor(compressor);
+      if (compressor != null) {
+        algorithm.returnCompressor(compressor);
+      }
       algorithm.returnDecompressor(decompressor);
     }
   }

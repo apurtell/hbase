@@ -62,7 +62,7 @@ Options are passed as `--name=value`, lists separated by commas:
 | Option | Default | Meaning |
 |---|---|---|
 | `--suites` | `KERNEL,HBASE` | which benchmark classes to run |
-| `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_NEG5,ZSTD_1,ZSTD_3,ZSTD_5,ZSTD_6,ZSTD_7,ZSTD_9,ZSTD_16,BZIP2` |
+| `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_NEG5,ZSTD_1,ZSTD_3,ZSTD_5,ZSTD_6,ZSTD_7,ZSTD_9,ZSTD_16,BZIP2,BROTLI_1,BROTLI_6` |
 | `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM,JAVA_FRAMES,JAVA_FRAMES_STREAM,JAVA_FROM_HADOOP,JAVA_FROM_HADOOP_STREAM` |
 | `--inputs` | all | input classes, see below |
 | `--directions` | both | `COMPRESS,DECOMPRESS` |
@@ -84,14 +84,16 @@ about 300 benchmarks, so a full run takes one to two hours. Restrict
 ## What is measured
 
 Algorithms: SNAPPY, LZ4, LZO, ZSTD at levels -5, 1, 3 (the default), 5, 6, 7, 9 and
-16, and BZIP2. For sources of up to 128 KiB, such as 64 KiB HFile blocks, the
+16, BZIP2, and BROTLI at qualities 1 and 6 (the default). For sources of up to 128 KiB, such as 64 KiB HFile blocks, the
 reference parameter table selects the fast strategy at levels -5 and 1, double
 fast at 3, greedy at 5, lazy at 6, lazy2 at 7 and 9, and btultra at 16. Sources
 of up to 16 KiB, such as WAL values and RPC cell blocks, select lazy at 5,
 lazy2 at 6 and 7, btlazy2 at 9 and btultra2 at 16. Both HBase codecs give the
 source size: each compresses a whole buffer in one call. At level 3 the Java
 codec uses its original double fast compressor; at other levels it follows the
-reference strategies and parameters.
+reference strategies and parameters. For BROTLI the JNI implementation is
+Brotli4j, which writes the reference output, and the Java implementation only
+decompresses.
 
 Implementations:
 
