@@ -69,11 +69,13 @@ public final class Environment {
    * multi-release overlay does not apply and only tier 8 is available, whatever the runtime.
    */
   static String tierProblem() {
+    int selected = Tier.selected();
     File location = codecLocation();
     if (location.isDirectory()) {
       return "The Java codec classes were loaded from the directory " + location + ", not from"
         + " their multi-release jar. The multi-release overlay does not apply to a directory, so"
-        + " only tier 8 would be tested, and the conformance tests refuse to run. Run them against"
+        + " the codecs run tier " + selected + " whatever the JVM, and the conformance tests"
+        + " refuse to run. Run them against"
         + " the packaged jar: install hbase-compression-java first and run this module on"
         + " its own, or run mvn verify or mvn install, not mvn test, over both modules.";
     }
@@ -94,10 +96,10 @@ public final class Environment {
       }
       expected = tier;
     }
-    if (Tier.selected() != expected) {
-      return "The Java codecs selected tier " + Tier.selected() + ", but this run tests tier "
-        + expected + " (" + TIER_PROPERTY + ": " + (requested == null ? "unset" : requested)
-        + ", Java " + runtime + "); the codec jar at " + location + " may lack the tier " + expected
+    if (selected != expected) {
+      return "The Java codecs selected tier " + selected + ", but this run tests tier " + expected
+        + " (" + TIER_PROPERTY + ": " + (requested == null ? "unset" : requested) + ", Java "
+        + runtime + "); the codec jar at " + location + " may lack the tier " + expected
         + " classes";
     }
     return null;
