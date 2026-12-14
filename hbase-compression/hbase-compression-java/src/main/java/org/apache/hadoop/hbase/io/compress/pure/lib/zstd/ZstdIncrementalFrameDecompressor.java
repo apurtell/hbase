@@ -28,8 +28,10 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.fail;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.MAX_WINDOW_SIZE;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.SKIPPABLE_FRAME_HEADER_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.decodeRawBlock;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.decodeRleBlock;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.isSkippableMagic;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.readFrameHeader;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.verifyMagic;
 
@@ -47,6 +49,7 @@ public class ZstdIncrementalFrameDecompressor {
   private enum State {
     INITIAL,
     READ_FRAME_MAGIC,
+    SKIP_FRAME,
     READ_FRAME_HEADER,
     READ_BLOCK_HEADER,
     READ_BLOCK,
@@ -73,6 +76,30 @@ public class ZstdIncrementalFrameDecompressor {
   private long windowPosition = 0;
 
   private XxHash64 partialHash;
+
+  // what remains to be skipped of the current skippable frame
+  private long skipRemaining;
+
+  /**
+   * Prepares for a new stream, keeping working memory: the window buffer, if it is no larger than
+   * the given size, and the tables of the frame decoder.
+   */
+  public void resetStream(int maxRetainedWindowBuffer) {
+    state = State.INITIAL;
+    frameHeader = null;
+    blockHeader = -1;
+    inputConsumed = 0;
+    outputBufferUsed = 0;
+    inputRequired = 0;
+    requestedOutputSize = 0;
+    partialHash = null;
+    skipRemaining = 0;
+    reset();
+    if (windowBase.length > maxRetainedWindowBuffer) {
+      windowBase = new byte[0];
+      windowLimit = 0;
+    }
+  }
 
   public boolean isAtStoppingPoint() {
     return state == State.READ_FRAME_MAGIC;
@@ -140,8 +167,31 @@ public class ZstdIncrementalFrameDecompressor {
           inputRequired(inputAddress, outputOffset, input, output, 4);
           return;
         }
-        input += verifyMagic(inputBase, input, inputLimit);
-        state = State.READ_FRAME_HEADER;
+        if (isSkippableMagic(MEM.getInt(inputBase, input))) {
+          // Skipped, as the reference decoder skips skippable frames
+          if (inputLimit - input < SKIPPABLE_FRAME_HEADER_SIZE) {
+            inputRequired(inputAddress, outputOffset, input, output, SKIPPABLE_FRAME_HEADER_SIZE);
+            return;
+          }
+          skipRemaining = MEM.getInt(inputBase, input + SIZE_OF_INT) & 0xFFFF_FFFFL;
+          input += SKIPPABLE_FRAME_HEADER_SIZE;
+          state = State.SKIP_FRAME;
+        } else {
+          input += verifyMagic(inputBase, input, inputLimit);
+          state = State.READ_FRAME_HEADER;
+        }
+      }
+
+      if (state == State.SKIP_FRAME) {
+        long skip = min(skipRemaining, inputLimit - input);
+        input += skip;
+        skipRemaining -= skip;
+        if (skipRemaining > 0) {
+          inputRequired(inputAddress, outputOffset, input, output, 1);
+          return;
+        }
+        state = State.READ_FRAME_MAGIC;
+        continue;
       }
 
       if (state == State.READ_FRAME_HEADER) {
@@ -176,11 +226,10 @@ public class ZstdIncrementalFrameDecompressor {
         if (inputBufferSize >= SIZE_OF_INT) {
           blockHeader = MEM.getInt(inputBase, input) & 0xFF_FFFF;
         } else {
+          // Only the three bytes of the header may be read: the input may end after them
           blockHeader =
             MEM.getByte(inputBase, input) & 0xFF | (MEM.getByte(inputBase, input + 1) & 0xFF) << 8
               | (MEM.getByte(inputBase, input + 2) & 0xFF) << 16;
-          int expected = MEM.getInt(inputBase, input) & 0xFF_FFFF;
-          verify(blockHeader == expected, input, "oops");
         }
         input += SIZE_OF_BLOCK_HEADER;
         state = State.READ_BLOCK;

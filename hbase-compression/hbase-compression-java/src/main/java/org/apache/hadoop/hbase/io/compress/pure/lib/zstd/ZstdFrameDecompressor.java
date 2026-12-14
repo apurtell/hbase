@@ -66,7 +66,19 @@ class ZstdFrameDecompressor {
 
   private static final int V07_MAGIC_NUMBER = 0xFD2FB527;
 
-  static final int MAX_WINDOW_SIZE = 1 << 23;
+  /**
+   * The largest window this decoder accepts, 2^27 (128 MiB), the default limit of the reference
+   * decoder (ZSTD_WINDOWLOG_LIMIT_DEFAULT). The reference compressor writes windows up to this size
+   * at levels 20 to 22 when the content size is not known in advance, as when Hadoop's codec
+   * streams. The decoding of a whole frame into its output buffer needs no window buffer; the
+   * streaming decoder grows its window buffer with the data it decodes, up to this size.
+   */
+  static final int MAX_WINDOW_SIZE = 1 << 27;
+
+  /** Skippable frames: magic numbers 0x184D2A50 to 0x184D2A5F, then a four byte content size. */
+  static final int SKIPPABLE_MAGIC_NUMBER = 0x184D2A50;
+  static final int SKIPPABLE_MAGIC_MASK = 0xFFFF_FFF0;
+  static final int SKIPPABLE_FRAME_HEADER_SIZE = 8;
 
   static final int[] LITERALS_LENGTH_BASE =
     { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64,
@@ -160,9 +172,15 @@ class ZstdFrameDecompressor {
     long output = outputAddress;
 
     while (input < inputLimit) {
+      verify(inputLimit - input >= SIZE_OF_INT, input, "Not enough input bytes");
+      if (MEM.getInt(inputBase, input) != MAGIC_NUMBER) {
+        // A skippable frame, which is skipped, or not a frame
+        input += skipSkippableFrame(inputBase, input, inputLimit);
+        continue;
+      }
+      input += SIZE_OF_INT;
       reset();
       long outputStart = output;
-      input += verifyMagic(inputBase, input, inputLimit);
 
       FrameHeader frameHeader = readFrameHeader(inputBase, input, inputLimit);
       input += frameHeader.headerSize;
@@ -1014,6 +1032,32 @@ class ZstdFrameDecompressor {
     long input = inputAddress;
     input += verifyMagic(inputBase, input, inputLimit);
     return readFrameHeader(inputBase, input, inputLimit).contentSize;
+  }
+
+  /**
+   * Returns the size of the skippable frame at the given address, as the reference decoder skips
+   * skippable frames wherever a frame may start.
+   * @throws MalformedInputException if there is no skippable frame at the address, or it is
+   *                                 truncated
+   */
+  static long skipSkippableFrame(Object inputBase, long inputAddress, long inputLimit) {
+    verify(inputLimit - inputAddress >= SIZE_OF_INT, inputAddress, "Not enough input bytes");
+    int magic = MEM.getInt(inputBase, inputAddress);
+    if (!isSkippableMagic(magic)) {
+      // Fails with the reason
+      verifyMagic(inputBase, inputAddress, inputLimit);
+    }
+    verify(inputLimit - inputAddress >= SKIPPABLE_FRAME_HEADER_SIZE, inputAddress,
+      "Not enough input bytes");
+    long size = MEM.getInt(inputBase, inputAddress + SIZE_OF_INT) & 0xFFFF_FFFFL;
+    verify(size <= inputLimit - inputAddress - SKIPPABLE_FRAME_HEADER_SIZE, inputAddress,
+      "Not enough input bytes");
+    return SKIPPABLE_FRAME_HEADER_SIZE + size;
+  }
+
+  /** Whether the little-endian integer is one of the sixteen skippable frame magic numbers. */
+  static boolean isSkippableMagic(int magic) {
+    return (magic & SKIPPABLE_MAGIC_MASK) == SKIPPABLE_MAGIC_NUMBER;
   }
 
   static int verifyMagic(Object inputBase, long inputAddress, long inputLimit) {
