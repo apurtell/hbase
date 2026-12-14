@@ -275,7 +275,7 @@ public class TestZstdCodecFormats extends CompressionTestBase {
     d.reset();
     long kept = d.getStreamDecoder().bufferCapacity();
     assertTrue(kept <= 2L * ZstdCodec.STREAM_DECODER_RETAINED_BUFFER, "kept " + kept);
-    // and it reads on as before
+    // and it reads the next stream after the reset
     assertArrayEquals(in, decompress(codec, d, zstdJniStream(in, 19, false)));
     byte[] small = data(10_000, 4);
     d.reset();

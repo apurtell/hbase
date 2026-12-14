@@ -251,9 +251,9 @@ public class TestZstdFrameReading {
   }
 
   @Test
-  public void testBlockFormatUnchanged() throws IOException {
-    // Block format data written by this codec reads as before on every path, including data whose
-    // first block length is small, and empty data
+  public void testBlockFormat() throws IOException {
+    // Block format data written by this codec reads on every path, including data whose first
+    // block length is small, and empty data
     ZstdCodec codec = codec(false);
     for (int n : new int[] { 0, 1, 3, 4, 255, 70_000, 600_000 }) {
       byte[] in = data(n, n);
