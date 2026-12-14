@@ -19,7 +19,8 @@ limitations under the License.
 # hbase-compression-java
 
 Pure Java implementations of the LZ4, LZO, Snappy and Zstandard codecs, derived from
-[aircompressor](https://github.com/airlift/aircompressor), with HBase codec glue.
+[aircompressor](https://github.com/airlift/aircompressor), with HBase codec glue, and a pure Java
+Brotli decoder (see [Brotli](#brotli)).
 
 ## Implementation tiers
 
@@ -131,3 +132,34 @@ Two limits of the tiered surface matter when planning variants:
   not an edit of one class.
 * Each tier 21 class extends its tier 17 class, so a change to a tier 17 class also changes tier
   21. Measure both tiers when changing tier 17.
+
+## Brotli
+
+`BrotliCodec` reads the Brotli data that HBase's Brotli codec in `hbase-compression-brotli`, built
+on Brotli4j, writes: Hadoop's block stream framing, with one complete Brotli stream per chunk. It
+needs no native library. It does not compress: `createCompressor()` and the output stream methods
+throw `UnsupportedOperationException`, naming the Brotli4j codec.
+
+A process that only reads Brotli data, such as a tool or a MapReduce job reading HFiles, can use it
+by setting:
+
+| Key | Value |
+|-----|-------|
+| `hbase.io.compress.brotli.codec` | `org.apache.hadoop.hbase.io.compress.pure.BrotliCodec` |
+
+A process that writes Brotli data keeps the default, the Brotli4j codec. The codec also reads
+`hbase.io.compress.brotli.buffersize` (default 256 KiB), the stream buffer size, and
+`hbase.io.compress.brotli.allowByteBuffDecompression` (default true), which decompresses HFile
+blocks directly between ByteBuffs.
+
+The decoder, in `lib/brotli`, is adapted from the Java decoder of the
+[Brotli](https://github.com/google/brotli) project, under the MIT license (see `LICENSE.txt`). It
+decodes streams held in memory into output bounded by the caller: a stream that declares more
+output than the caller accepts is refused before its window is allocated, and the window is at
+most twice the stream's declared output, or 16 KiB if that is larger, and never larger than the
+stream's window size. Large window streams and compound dictionaries are
+not supported. Malformed input, including bytes after the end of a stream, ends in an
+`IOException`. A decoder keeps its window and tables from one stream to the next, so that decoding
+the blocks of an HFile allocates little after the first; a window larger than 1 MiB is released
+when the next stream starts. The decoder exists once, compiled for Java 8, and is not tiered: it
+uses checked array access only, and its static dictionary is immutable.
