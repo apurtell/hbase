@@ -111,7 +111,8 @@ public class TestZstdHadoopCompatibility {
     report = new Report("6-ZSTD-HADOOP", "Zstandard: Java codec and Hadoop's ZStandardCodec");
     report.preamble("Probes of format detection and of the edges of the Zstandard frame format,"
       + " read with the Java codec (java, writing the block framing, its default, and"
-      + " java-frame, configured to write frames; both read either format) and with Hadoop's native ZStandardCodec (hadoop)."
+      + " java-frame, configured to write frames; both read either format) and with Hadoop's"
+      + " native ZStandardCodec (hadoop)."
       + " Each row passes when the reader does what the probe expects: ok, decompressing to the"
       + " expected bytes, or error. Rows for hadoop need the Hadoop native library.");
   }
