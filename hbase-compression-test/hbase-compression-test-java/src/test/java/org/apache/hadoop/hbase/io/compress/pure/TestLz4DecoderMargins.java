@@ -44,11 +44,12 @@ import org.junit.jupiter.api.Test;
  * The array decoder decodes most sequences in a fast loop that runs only while a sequence starts at
  * least 23 bytes before the end of the input and at least 66 bytes before the end of the output,
  * and every other sequence with every check. Matches of 19 to 40 bytes take the fast loop on some
- * platforms and not on others; the lengths below cover both sides of each limit of that range. The general rules of the format put further margins
- * near the end of a block: the last five bytes are literals, and every sequence but the last leaves
- * 12 bytes of output and 8 bytes of input after its literals. Blocks are built sequence by sequence
- * so that a sequence of every kind falls one byte inside, exactly at, and one byte past each of
- * these margins, in the input and, through the output capacity, in the output.
+ * platforms and not on others; the lengths below cover both sides of each limit of that range. The
+ * general rules of the format put further margins near the end of a block: the last five bytes are
+ * literals, and every sequence but the last leaves 12 bytes of output and 8 bytes of input after
+ * its literals. Blocks are built sequence by sequence so that a sequence of every kind falls one
+ * byte inside, exactly at, and one byte past each of these margins, in the input and, through the
+ * output capacity, in the output.
  * <p>
  * For every input both decoders must have the same outcome: the same output and return value, or
  * both rejecting it with the same exception type. The input ends its array, so a read past it fails
