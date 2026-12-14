@@ -264,6 +264,44 @@ public class TestBlockCompressorStreams {
       ((BlockCompressorStreams.SizedBlockCompressorStream) actual).bufferLength(), what);
   }
 
+  /**
+   * The stream writes each length in one call with the bytes that follow it, or alone in one call,
+   * never a byte at a time: a block of one chunk takes two writes to the output.
+   */
+  @Test
+  public void testLengthsAreWrittenWhole() throws IOException {
+    for (Codec codec : Codec.values()) {
+      CompressionCodec c = codec.create(0);
+      int[] writes = new int[1];
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      OutputStream out = new OutputStream() {
+        @Override
+        public void write(int b) {
+          throw new AssertionError(codec + ": a single byte write");
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+          writes[0]++;
+          bytes.write(b, off, len);
+        }
+      };
+      CompressionOutputStream os = c.createOutputStream(out, c.createCompressor());
+      byte[] data = "a WAL value, a WAL value, a WAL value".getBytes(StandardCharsets.UTF_8);
+      for (int i = 0; i < 3; i++) {
+        os.write(data);
+        os.finish();
+        os.resetState();
+      }
+      assertEquals(6, writes[0], codec.name());
+      CompressionInputStream in =
+        c.createInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+      byte[] back = new byte[data.length];
+      IOUtils.readFully(in, back, 0, back.length);
+      assertArrayEquals(data, back, codec.name());
+    }
+  }
+
   /** A compressor that is not one of these codecs' gets Hadoop's stream. */
   @Test
   public void testOtherCompressorGetsHadoopStream() {

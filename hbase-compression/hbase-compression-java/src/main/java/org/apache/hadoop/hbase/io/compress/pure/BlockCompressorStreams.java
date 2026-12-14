@@ -32,9 +32,13 @@ import org.apache.yetus.audience.InterfaceAudience;
  * The streams write Hadoop's block format: each block is the uncompressed length followed by
  * length-prefixed compressed chunks, and a block holds at most the buffer size less
  * {@link CompressionUtil#compressionOverhead(int)} bytes of input. For the compressors of these
- * codecs the stream's output buffer starts empty and grows as the pending input needs it, up to the
- * buffer size, so a stream that writes a few KB of data, such as an RPC cell block, holds a buffer
- * of about that size whatever the codec's buffer size.
+ * codecs the stream's output buffer starts with room for no data and grows as the pending input
+ * needs it, up to the buffer size, so a stream that writes a few KB of data, such as an RPC cell
+ * block, holds a buffer of about that size whatever the codec's buffer size.
+ * <p>
+ * The stream writes each length in one write to the output, together with the chunk that follows it
+ * or alone, rather than a byte at a time. That matters where the output is a synchronized stream
+ * written after every small write, as in WAL value compression.
  */
 @InterfaceAudience.Private
 final class BlockCompressorStreams {
@@ -121,10 +125,15 @@ final class BlockCompressorStreams {
    * pieces of the buffer size, each written as a chunk of its own. The compressors' output does not
    * depend on room beyond the compressed length, so the bytes written depend only on the calls
    * made, the buffer size and the compression overhead, and not on the buffer's length at the time.
+   * <p>
+   * The buffer has four more bytes in front of the part handed to the compressor, where the stream
+   * puts each length before writing it; the lengths above count only the part handed to the
+   * compressor.
    */
   static final class SizedBlockCompressorStream extends CompressorStream {
 
-    private static final byte[] EMPTY = new byte[0];
+    /** The size of a length in the block format: a big-endian int. */
+    private static final int LENGTH_SIZE = 4;
 
     private final PendingInputCompressor pendingInputCompressor;
     private final int bufferSize;
@@ -145,7 +154,10 @@ final class BlockCompressorStreams {
       this.compressor = compressor;
       this.pendingInputCompressor = (PendingInputCompressor) compressor;
       this.bufferSize = bufferSize;
-      this.buffer = EMPTY;
+      // The output buffer starts with room for a length: the length of the chunk the compressor
+      // writes after it, so that both go to the output in one write, or a block's uncompressed
+      // length, written alone. It grows when there is pending input.
+      this.buffer = new byte[LENGTH_SIZE];
     }
 
     @Override
@@ -209,28 +221,34 @@ final class BlockCompressorStreams {
     @Override
     protected void compress() throws IOException {
       int needed = Math.min(bufferSize, pendingInputCompressor.maxCompressedLengthOfPendingInput());
-      if (buffer.length < needed) {
+      if (buffer.length - LENGTH_SIZE < needed) {
         // The next power of two, so a stream over growing blocks allocates a few times at most,
-        // but never more than the buffer size
-        buffer = new byte[Math.min(bufferSize, CompressionUtil.roundInt2(needed))];
+        // but never more than the buffer size, after the room for the length
+        buffer = new byte[LENGTH_SIZE + Math.min(bufferSize, CompressionUtil.roundInt2(needed))];
       }
-      int len = compressor.compress(buffer, 0, buffer.length);
+      int len = compressor.compress(buffer, LENGTH_SIZE, buffer.length - LENGTH_SIZE);
       if (len > 0) {
-        rawWriteInt(len);
-        out.write(buffer, 0, len);
+        putInt(buffer, len);
+        out.write(buffer, 0, LENGTH_SIZE + len);
       }
     }
 
-    /** The length of the output buffer, for tests. */
+    /** The length of the output buffer handed to the compressor, for tests. */
     int bufferLength() {
-      return buffer.length;
+      return buffer.length - LENGTH_SIZE;
     }
 
     private void rawWriteInt(int v) throws IOException {
-      out.write((v >>> 24) & 0xFF);
-      out.write((v >>> 16) & 0xFF);
-      out.write((v >>> 8) & 0xFF);
-      out.write(v & 0xFF);
+      putInt(buffer, v);
+      out.write(buffer, 0, LENGTH_SIZE);
+    }
+
+    /** Writes {@code v} big-endian into the first four bytes of {@code b}. */
+    private static void putInt(byte[] b, int v) {
+      b[0] = (byte) (v >>> 24);
+      b[1] = (byte) (v >>> 16);
+      b[2] = (byte) (v >>> 8);
+      b[3] = (byte) v;
     }
   }
 }
