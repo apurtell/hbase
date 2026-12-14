@@ -27,6 +27,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.function.Supplier;
 import org.apache.hadoop.conf.Configurable;
@@ -184,6 +186,84 @@ public class TestBlockCompressorStreams {
     }
   }
 
+  /**
+   * A compressed chunk longer than the buffer size comes back from the compressor in pieces of the
+   * buffer size, each written as a chunk of its own, with the same bytes as
+   * {@link BlockCompressorStream} writes. That happens when the compressor already holds input when
+   * the stream is created, or when the stream is built with a smaller compression overhead than the
+   * codecs use.
+   */
+  @Test
+  public void testChunkLongerThanBufferWrittenInPieces() throws IOException {
+    Random rand = new Random(SEED + 2);
+    for (Codec codec : Codec.values()) {
+      for (int bufferSize : new int[] { 64, 257, 1000, 4096, 65536 }) {
+        CompressionCodec c = codec.create(bufferSize);
+        int codecOverhead = CompressionUtil.compressionOverhead(bufferSize);
+        byte[] random = new byte[8 * bufferSize];
+        rand.nextBytes(random);
+        // A compressor that already holds input
+        for (int pending : new int[] { bufferSize, 3 * bufferSize + 7 }) {
+          HadoopCompressor<?> e = (HadoopCompressor<?>) c.createCompressor();
+          HadoopCompressor<?> a = (HadoopCompressor<?>) c.createCompressor();
+          e.setInput(random, 0, pending);
+          a.setInput(random, 0, pending);
+          assertTrue(a.maxCompressedLengthOfPendingInput() > bufferSize);
+          ByteArrayOutputStream expectedOut = new ByteArrayOutputStream();
+          ByteArrayOutputStream actualOut = new ByteArrayOutputStream();
+          List<Step> steps = new ArrayList<>();
+          steps.add(os -> os.write(random, pending, 10));
+          steps.add(os -> os.write(random, pending + 10, bufferSize));
+          steps.add(OutputStream::close);
+          assertPieces(new BlockCompressorStream(expectedOut, e, bufferSize, codecOverhead),
+            expectedOut, c.createOutputStream(actualOut, a), actualOut, steps, bufferSize,
+            codec + " buffer " + bufferSize + " pending " + pending);
+        }
+        // A smaller overhead
+        for (int overhead : new int[] { 0, -1, -bufferSize / 2 }) {
+          int maxInput = bufferSize - overhead;
+          ByteArrayOutputStream expectedOut = new ByteArrayOutputStream();
+          ByteArrayOutputStream actualOut = new ByteArrayOutputStream();
+          List<Step> steps = new ArrayList<>();
+          steps.add(os -> os.write(random, 0, maxInput));
+          steps.add(os -> os.write(random[maxInput]));
+          steps.add(os -> os.write(random, 1, 2 * maxInput + 1));
+          steps.add(os -> ((CompressionOutputStream) os).finish());
+          steps.add(os -> ((CompressionOutputStream) os).resetState());
+          steps.add(os -> os.write(random, 5, maxInput - 1));
+          steps.add(OutputStream::close);
+          assertPieces(
+            new BlockCompressorStream(expectedOut, c.createCompressor(), bufferSize, overhead),
+            expectedOut,
+            new BlockCompressorStreams.SizedBlockCompressorStream(actualOut,
+              (HadoopCompressor<?>) c.createCompressor(), bufferSize, overhead),
+            actualOut, steps, bufferSize,
+            codec + " buffer " + bufferSize + " overhead " + overhead);
+        }
+      }
+    }
+  }
+
+  /**
+   * Applies the steps to both streams, checking the output after each, and checks that the first
+   * chunk of the first block was a piece of the buffer size.
+   */
+  private static void assertPieces(CompressionOutputStream expected,
+    ByteArrayOutputStream expectedOut, CompressionOutputStream actual,
+    ByteArrayOutputStream actualOut, List<Step> steps, int bufferSize, String what)
+    throws IOException {
+    for (Step s : steps) {
+      s.apply(expected);
+      s.apply(actual);
+      assertArrayEquals(expectedOut.toByteArray(), actualOut.toByteArray(), what);
+    }
+    byte[] b = actualOut.toByteArray();
+    int firstChunk = (b[4] & 0xff) << 24 | (b[5] & 0xff) << 16 | (b[6] & 0xff) << 8 | (b[7] & 0xff);
+    assertEquals(bufferSize, firstChunk, what);
+    assertEquals(bufferSize,
+      ((BlockCompressorStreams.SizedBlockCompressorStream) actual).bufferLength(), what);
+  }
+
   /** A compressor that is not one of these codecs' gets Hadoop's stream. */
   @Test
   public void testOtherCompressorGetsHadoopStream() {
@@ -305,7 +385,7 @@ public class TestBlockCompressorStreams {
 
   /** Writes all of the data once, in pieces chosen to fall on and around the block boundaries. */
   private static Step[] sequence(Random rand, byte[] data, int maxInput, int trial) {
-    java.util.List<Step> steps = new java.util.ArrayList<>();
+    List<Step> steps = new ArrayList<>();
     int pos = 0;
     while (pos < data.length) {
       int left = data.length - pos;

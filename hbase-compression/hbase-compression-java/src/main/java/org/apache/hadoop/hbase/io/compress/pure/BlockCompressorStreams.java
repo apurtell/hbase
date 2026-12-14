@@ -27,16 +27,14 @@ import org.apache.hadoop.io.compress.CompressorStream;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Creates the compressor streams of the Java codecs.
+ * Creates the compressor streams of the Java Snappy, LZ4 and LZO codecs.
  * <p>
- * The streams write Hadoop's block format, as {@link BlockCompressorStream} does: each block is the
- * uncompressed length followed by length-prefixed compressed chunks, and a block holds at most the
- * buffer size less {@link CompressionUtil#compressionOverhead(int)} bytes of input. For the
- * compressors of these codecs the stream sizes its output buffer to what the pending input can
- * compress to, rather than allocating and zeroing a buffer of the full size when the stream is
- * created. That matters where a stream is created for a few KB of data, such as an RPC cell block,
- * with a codec buffer of 256 KB. The bytes written are the same as {@link BlockCompressorStream}
- * writes for the same calls.
+ * The streams write Hadoop's block format: each block is the uncompressed length followed by
+ * length-prefixed compressed chunks, and a block holds at most the buffer size less
+ * {@link CompressionUtil#compressionOverhead(int)} bytes of input. For the compressors of these
+ * codecs the stream's output buffer starts empty and grows as the pending input needs it, up to the
+ * buffer size, so a stream that writes a few KB of data, such as an RPC cell block, holds a buffer
+ * of about that size whatever the codec's buffer size.
  */
 @InterfaceAudience.Private
 final class BlockCompressorStreams {
@@ -113,14 +111,18 @@ final class BlockCompressorStreams {
    * A block compressor stream whose output buffer is sized to the compressed length of the pending
    * input, up to the buffer size.
    * <p>
-   * {@link BlockCompressorStream} hands the compressor a buffer of the full buffer size on every
-   * call. {@link HadoopCompressor} writes a whole compressed chunk into the buffer it is handed
-   * when the buffer can hold {@link HadoopCompressor#maxCompressedLengthOfPendingInput()} bytes,
-   * and otherwise holds the chunk itself and returns it in pieces of the buffer's length. So this
-   * stream hands it a buffer of at least that length, grown to the next power of two, or of the
-   * full buffer size when that is smaller: in the first case both streams receive the whole chunk
-   * from one call, in the second the buffers have the same length. Either way the same bytes reach
-   * the output.
+   * Before each call to the compressor the stream makes sure its buffer holds the smaller of the
+   * buffer size and {@link HadoopCompressor#maxCompressedLengthOfPendingInput()}, growing it when
+   * it does not to the next power of two above that length, but never past the buffer size. The
+   * buffer only grows, and holds no data between calls.
+   * <p>
+   * When the buffer holds the compressed length of the pending input, {@link HadoopCompressor}
+   * writes the whole compressed chunk into it in one call. When that length is more than the buffer
+   * size, the buffer is exactly the buffer size, and the compressor holds the chunk itself and
+   * returns it in pieces of the buffer size, each written as a chunk of its own. The compressors'
+   * output does not depend on room beyond the compressed length, so the bytes written depend only
+   * on the calls made, the buffer size and the compression overhead, and not on the buffer's length
+   * at the time.
    */
   static final class SizedBlockCompressorStream extends CompressorStream {
 
@@ -128,7 +130,7 @@ final class BlockCompressorStreams {
 
     private final HadoopCompressor<?> hadoopCompressor;
     private final int bufferSize;
-    /** The most input a block holds, as {@link BlockCompressorStream} computes it. */
+    /** The most input a block holds: the buffer size less the compression overhead. */
     private final int maxInputSize;
 
     /**
