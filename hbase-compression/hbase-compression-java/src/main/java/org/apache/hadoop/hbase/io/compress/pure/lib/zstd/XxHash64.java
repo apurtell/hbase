@@ -16,7 +16,7 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 import static java.lang.Long.rotateLeft;
 import static java.lang.Math.min;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkPositionIndexes;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkFromIndexSize;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -68,7 +68,7 @@ final class XxHash64 {
   }
 
   public XxHash64 update(byte[] data, int offset, int length) {
-    checkPositionIndexes(offset, offset + length, data.length);
+    checkFromIndexSize(offset, length, data.length);
     updateHash(data, offset, length);
     return this;
   }

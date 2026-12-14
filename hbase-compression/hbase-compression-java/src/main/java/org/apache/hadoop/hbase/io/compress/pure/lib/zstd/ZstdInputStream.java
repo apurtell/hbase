@@ -15,7 +15,7 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static java.lang.Math.max;
 import static java.util.Objects.requireNonNull;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkPositionIndexes;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkFromIndexSize;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
 
 import java.io.IOException;
@@ -67,7 +67,7 @@ public class ZstdInputStream extends InputStream {
     if (outputBuffer == null) {
       throw new NullPointerException();
     }
-    checkPositionIndexes(outputOffset, outputOffset + outputLength, outputBuffer.length);
+    checkFromIndexSize(outputOffset, outputLength, outputBuffer.length);
     if (outputLength == 0) {
       return 0;
     }

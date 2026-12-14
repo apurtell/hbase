@@ -19,6 +19,7 @@ import static java.util.Objects.requireNonNull;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.CompressionParameters.DEFAULT_COMPRESSION_LEVEL;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_BLOCK_HEADER;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkFromIndexSize;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
 
 import java.io.IOException;
@@ -80,6 +81,8 @@ public class ZstdOutputStream extends OutputStream {
     if (closed) {
       throw new IOException("Stream is closed");
     }
+    requireNonNull(buffer, "buffer is null");
+    checkFromIndexSize(offset, length, buffer.length);
 
     growBufferIfNecessary(length);
 
