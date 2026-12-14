@@ -404,6 +404,112 @@ public class TestZstdFrameReading {
     assertEquals(live, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get());
   }
 
+  /**
+   * A frame of one raw block holding the data, whose header, after the magic number, is the given
+   * bytes: the frame header descriptor, then the window descriptor and the content size as the
+   * descriptor says.
+   */
+  private static byte[] rawBlockFrame(byte[] data, int... header) {
+    byte[] b = new byte[4 + header.length + 3 + data.length];
+    ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0xFD2FB528);
+    for (int i = 0; i < header.length; i++) {
+      b[4 + i] = (byte) header[i];
+    }
+    // Last block, raw, of the data's length
+    int blockHeader = 1 | data.length << 3;
+    int pos = 4 + header.length;
+    b[pos] = (byte) blockHeader;
+    b[pos + 1] = (byte) (blockHeader >>> 8);
+    b[pos + 2] = (byte) (blockHeader >>> 16);
+    System.arraycopy(data, 0, b, pos + 3, data.length);
+    return b;
+  }
+
+  /** Streaming frames without content size, with the given window. */
+  private static byte[] streamFramesWithWindow(byte[] data, int windowLog) throws IOException {
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    try (ZstdOutputStream out = new ZstdOutputStream(baos, 3)) {
+      out.setWindowLog(windowLog);
+      out.write(data);
+    }
+    return baos.toByteArray();
+  }
+
+  /** Returns at most one byte per read. */
+  private static final class OneByteStream extends InputStream {
+    private final byte[] b;
+    private int pos;
+
+    OneByteStream(byte[] b) {
+      this.b = b;
+    }
+
+    @Override
+    public int read() {
+      return pos < b.length ? b[pos++] & 0xFF : -1;
+    }
+
+    @Override
+    public int read(byte[] buf, int off, int len) {
+      if (len == 0) {
+        return 0;
+      }
+      int c = read();
+      if (c < 0) {
+        return -1;
+      }
+      buf[off] = (byte) c;
+      return 1;
+    }
+  }
+
+  @Test
+  public void testFrameContextFreedAfterLargeWindow() throws IOException {
+    // Reset frees the frame format context after a frame that declared a window larger than the
+    // retained size, bounded by its content size, however small the frame, and keeps it after
+    // frames that declared at most that. The header is read wherever the input is split, after a
+    // skippable frame, and in a frame that follows another
+    ZstdCodec codec = codec(false);
+    byte[] v = data(1000, 9);
+    int fcs = v.length - 256;
+    byte[] small = Zstd.compress(v, 3);
+    byte[] window27 = rawBlockFrame(v, 0x00, 0x88);
+    List<Object[]> cases = new ArrayList<>();
+    // window 2^20
+    cases.add(new Object[] { rawBlockFrame(v, 0x00, 0x50), v, false });
+    // window 2^27, content size 1000 in two bytes
+    cases.add(new Object[] { rawBlockFrame(v, 0x40, 0x88, fcs & 0xFF, fcs >>> 8), v, false });
+    // a single segment frame with content size, written by the one-shot compressor
+    cases.add(new Object[] { small, v, false });
+    cases.add(new Object[] { streamFramesWithWindow(v, 20), v, false });
+    // window 2^27, 2^20 + 2^17, and the default window of a streaming compressor at level 3, 2^21
+    cases.add(new Object[] { window27, v, true });
+    cases.add(new Object[] { rawBlockFrame(v, 0x00, 0x51), v, true });
+    cases.add(new Object[] { streamFrames(v, 3, false), v, true });
+    cases.add(new Object[] { concat(skippable(10), window27), v, true });
+    cases.add(new Object[] { concat(small, window27), concat(v, v), true });
+    cases.add(new Object[] { concat(small, skippable(3), small), concat(v, v), false });
+    for (Object[] c : cases) {
+      byte[] compressed = (byte[]) c[0];
+      byte[] expected = (byte[]) c[1];
+      boolean freed = (Boolean) c[2];
+      for (boolean oneByte : new boolean[] { false, true }) {
+        String what = "case " + cases.indexOf(c) + ", one byte reads " + oneByte;
+        int live = ZstdDecompressor.LIVE_FRAME_CONTEXTS.get();
+        Decompressor d = codec.createDecompressor();
+        InputStream lower =
+          oneByte ? new OneByteStream(compressed) : new ByteArrayInputStream(compressed);
+        try (CompressionInputStream in = codec.createInputStream(lower, d)) {
+          assertArrayEquals(expected, readAll(in), what);
+        }
+        d.reset();
+        assertEquals(freed ? 0 : 1, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get() - live, what);
+        d.end();
+        assertEquals(live, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get(), what);
+      }
+    }
+  }
+
   @Test
   public void testReadAfterContextFreed() throws IOException {
     // A stream whose decompressor freed the frame format context, by a reset after a frame larger

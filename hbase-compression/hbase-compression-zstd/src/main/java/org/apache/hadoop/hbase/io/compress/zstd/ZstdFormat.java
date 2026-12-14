@@ -69,7 +69,77 @@ final class ZstdFormat {
    */
   static final int MAX_WINDOW_LOG = 27;
 
+  /** The frame magic number, 0xFD2FB528, as read little-endian. */
+  static final int FRAME_MAGIC = 0xFD2FB528;
+
+  /**
+   * The longest frame header: the magic number, the frame header descriptor, the window descriptor,
+   * a dictionary id of four bytes and a content size of eight bytes.
+   */
+  static final int MAX_FRAME_HEADER = 18;
+
+  /** The length of a skippable frame header: the magic number and the content length. */
+  static final int SKIPPABLE_HEADER = 8;
+
+  /** The lengths of the dictionary id field, by the dictionary id flag of the descriptor. */
+  private static final int[] DICTIONARY_ID_LENGTH = { 0, 1, 2, 4 };
+
   private ZstdFormat() {
+  }
+
+  /** Whether the four bytes, read little-endian, are a skippable frame magic number. */
+  static boolean isSkippableMagic(int littleEndian) {
+    return (littleEndian & SKIPPABLE_MAGIC_MASK) == SKIPPABLE_MAGIC;
+  }
+
+  /**
+   * The length of a frame header, from the magic number to the end of the content size field, given
+   * its frame header descriptor, the byte after the magic number.
+   */
+  static int frameHeaderLength(byte descriptor) {
+    int d = descriptor & 0xFF;
+    boolean singleSegment = (d & 0x20) != 0;
+    int contentSizeFlag = d >>> 6;
+    int contentSizeLength = contentSizeFlag == 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag;
+    return 5 + (singleSegment ? 0 : 1) + DICTIONARY_ID_LENGTH[d & 3] + contentSizeLength;
+  }
+
+  /**
+   * The window a complete frame header declares, bounded by the content size where the header
+   * declares one; a single segment frame's window is its content size. This is what the reference
+   * streaming decoder sizes its window buffer by. A content size of 2^63 bytes or more is returned
+   * as {@link Long#MAX_VALUE}.
+   * @param header a frame header, of at least {@link #frameHeaderLength(byte)} bytes
+   */
+  static long frameWindow(byte[] header) {
+    int d = header[4] & 0xFF;
+    boolean singleSegment = (d & 0x20) != 0;
+    int pos = 5;
+    long window = Long.MAX_VALUE;
+    if (!singleSegment) {
+      int descriptor = header[pos++] & 0xFF;
+      long base = 1L << (10 + (descriptor >>> 3));
+      window = base + (base >>> 3) * (descriptor & 7);
+    }
+    pos += DICTIONARY_ID_LENGTH[d & 3];
+    int contentSizeFlag = d >>> 6;
+    int length = contentSizeFlag == 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag;
+    if (length > 0) {
+      long contentSize = 0;
+      for (int i = length - 1; i >= 0; i--) {
+        contentSize = (contentSize << 8) | (header[pos + i] & 0xFF);
+      }
+      if (length == 2) {
+        contentSize += 256;
+      }
+      window = Math.min(window, contentSize < 0 ? Long.MAX_VALUE : contentSize);
+    }
+    return window;
+  }
+
+  static int readIntLE(byte[] b, int off) {
+    return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8) | ((b[off + 2] & 0xFF) << 16)
+      | ((b[off + 3] & 0xFF) << 24);
   }
 
   /**

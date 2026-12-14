@@ -35,16 +35,20 @@ import org.apache.yetus.audience.InterfaceAudience;
  * decompressor holds the streaming context that the codec's input streams read the frame format
  * with, without a dictionary. That context is created when a stream first reads frames, and is
  * reused by later frames and streams. {@link #reset()}, which the codec pool calls when a
- * decompressor is returned, starts a new session on it, or frees it if a frame it decoded since the
- * last reset was larger than {@value #FRAME_CONTEXT_RETAINED_OUTPUT} bytes, so that a pooled
- * decompressor keeps little native memory for frames. {@link #end()} frees it.
+ * decompressor is returned, starts a new session on it, or frees it if a frame it started since the
+ * last reset decoded more than {@value #FRAME_CONTEXT_RETAINED_OUTPUT} bytes or declared a window
+ * larger than that, so that a pooled decompressor keeps little native memory for frames.
+ * {@link #end()} frees it.
  */
 @InterfaceAudience.Private
 public class ZstdDecompressor implements CanReinit, Decompressor {
 
   /**
-   * The largest frame, by decoded size, that the frame format context may have decoded since the
-   * last reset for {@link #reset()} to keep it; one that decoded a larger frame is freed.
+   * The largest frame, by decoded size and by declared window, that the frame format context may
+   * have started since the last reset for {@link #reset()} to keep it; one that decoded a larger
+   * frame, or started a frame that declared a larger window, is freed. The window counted is the
+   * declared window bounded by the declared content size, which is what the context sizes its
+   * window buffer by.
    */
   static final int FRAME_CONTEXT_RETAINED_OUTPUT = 1 << 20;
 
@@ -65,6 +69,11 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
   private ZstdDecompressCtx frameCtx;
   /** The largest frame the frame format context has decoded since the last reset, in bytes. */
   private long largestFrame;
+  /**
+   * The largest window, bounded by the content size, declared by a frame the frame format context
+   * started since the last reset, in bytes.
+   */
+  private long largestWindow;
 
   ZstdDecompressor(final int bufferSize, final byte[] dictionary) {
     this.bufferSize = bufferSize;
@@ -131,15 +140,27 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
     largestFrame = Math.max(largestFrame, size);
   }
 
+  /**
+   * Notes the window, bounded by the content size, that the header of a frame the frame context
+   * reads declares. See {@link ZstdFormat#frameWindow(byte[])}.
+   */
+  void frameWindow(long size) {
+    largestWindow = Math.max(largestWindow, size);
+  }
+
   private void resetFrames() {
     if (frameCtx != null) {
-      if (largestFrame > FRAME_CONTEXT_RETAINED_OUTPUT) {
+      if (
+        largestFrame > FRAME_CONTEXT_RETAINED_OUTPUT
+          || largestWindow > FRAME_CONTEXT_RETAINED_OUTPUT
+      ) {
         freeFrames();
       } else {
         frameCtx.reset();
       }
     }
     largestFrame = 0;
+    largestWindow = 0;
   }
 
   private void freeFrames() {
@@ -156,6 +177,7 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
   public void end() {
     freeFrames();
     largestFrame = 0;
+    largestWindow = 0;
   }
 
   @Override

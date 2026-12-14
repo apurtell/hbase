@@ -50,9 +50,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * the codec pool resets and which frees it on {@link Decompressor#end()}; the stream holds no
  * native memory of its own. The stream starts a new session on the context when it detects the
  * frame format, and again after a failure; data that ends at the end of a frame leaves the context
- * ready for the next frame. A read of frames after the decompressor freed the context, when it was
- * reset or ended, fails with an IOException, until {@link #resetState()}. A stream created without
- * a decompressor ends its own on close.
+ * ready for the next frame. The stream reads the header of each frame as it passes, and tells the
+ * decompressor the window the frame declares, which the decompressor's reset takes into account. A
+ * read of frames after the decompressor freed the context, when it was reset or ended, fails with
+ * an IOException, until {@link #resetState()}. A stream created without a decompressor ends its own
+ * on close.
  * <p>
  * A read of the underlying stream that returns no data, neither data nor its end, is repeated, at
  * most {@value #MAX_EMPTY_READS} times in a row before the read fails. A call of the decompression
@@ -97,6 +99,14 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   private boolean frameDone = true;
   /** Whether the last call of the context filled the output buffer, so it may have more. */
   private boolean frameOutputPending;
+  /** The header of the frame that starts at the scan position, as far as it has been seen. */
+  private final byte[] frameHeader = new byte[ZstdFormat.MAX_FRAME_HEADER];
+  /** The bytes of the frame header seen so far, or -1 when no frame header is being read. */
+  private int frameHeaderLength = -1;
+  /** The bytes of a skippable frame still to pass before the next frame header. */
+  private long frameSkip;
+  /** The position in the frame format input of the next byte the header scan has not seen. */
+  private int frameScan;
   private boolean closed;
 
   /**
@@ -150,6 +160,7 @@ final class ZstdDecompressorStream extends CompressionInputStream {
       frames = ((ZstdDecompressor) decompressor).startFrames();
       frameBytes = 0;
       frameFormat = true;
+      startFrameHeader(0);
     } else {
       // The block format, as Hadoop's stream reads it from the first byte
       blocks = new BlockDecompressorStream(source, decompressor, bufferSize);
@@ -185,6 +196,9 @@ final class ZstdDecompressorStream extends CompressionInputStream {
         failFrames();
         throw new EOFException("Zstandard stream ends inside a frame");
       }
+      if (frameHeaderLength >= 0) {
+        scanFrameHeader();
+      }
       int inputBefore = frameIn.position();
       boolean done;
       try {
@@ -207,6 +221,8 @@ final class ZstdDecompressorStream extends CompressionInputStream {
         ((ZstdDecompressor) decompressor).frameDecoded(frameBytes);
         if (done) {
           frameBytes = 0;
+          // The next frame, if there is one, starts where this one ended
+          startFrameHeader(frameIn.position());
         }
       } else if (++stalls >= MAX_EMPTY_READS) {
         failFrames();
@@ -222,6 +238,7 @@ final class ZstdDecompressorStream extends CompressionInputStream {
    */
   private boolean fillFrameInput() throws IOException {
     int n = source.read(frameInput, 0, frameInput.length);
+    frameScan = 0;
     frameIn.clear();
     if (n < 0) {
       frameIn.limit(0);
@@ -230,6 +247,64 @@ final class ZstdDecompressorStream extends CompressionInputStream {
     frameIn.put(frameInput, 0, n);
     frameIn.flip();
     return true;
+  }
+
+  /** Starts to read a frame header at the given position of the frame format input. */
+  private void startFrameHeader(int position) {
+    frameHeaderLength = 0;
+    frameSkip = 0;
+    frameScan = position;
+  }
+
+  /**
+   * Reads the frame header that starts at the scan position, from the input the context has not yet
+   * been given, as far as it is buffered. When a frame header is complete, tells the decompressor
+   * the window it declares. A skippable frame is passed over, with its content, to the header of
+   * the next frame. Data that is not a frame ends the scan, and the context fails on it.
+   */
+  private void scanFrameHeader() {
+    int limit = frameIn.limit();
+    while (frameHeaderLength >= 0) {
+      if (frameSkip > 0) {
+        if (frameScan >= limit) {
+          return;
+        }
+        int n = (int) Math.min(frameSkip, limit - frameScan);
+        frameScan += n;
+        frameSkip -= n;
+        continue;
+      }
+      int magic = frameHeaderLength < 4 ? 0 : ZstdFormat.readIntLE(frameHeader, 0);
+      boolean skippable = frameHeaderLength >= 4 && ZstdFormat.isSkippableMagic(magic);
+      int needed;
+      if (frameHeaderLength < 4) {
+        needed = 4;
+      } else if (skippable) {
+        needed = ZstdFormat.SKIPPABLE_HEADER;
+      } else if (magic == ZstdFormat.FRAME_MAGIC) {
+        needed = frameHeaderLength < 5 ? 5 : ZstdFormat.frameHeaderLength(frameHeader[4]);
+      } else {
+        frameHeaderLength = -1;
+        return;
+      }
+      if (frameHeaderLength == needed) {
+        if (skippable) {
+          frameSkip = ZstdFormat.readIntLE(frameHeader, 4) & 0xFFFFFFFFL;
+          frameHeaderLength = 0;
+        } else {
+          ((ZstdDecompressor) decompressor).frameWindow(ZstdFormat.frameWindow(frameHeader));
+          frameHeaderLength = -1;
+        }
+        continue;
+      }
+      if (frameScan >= limit) {
+        return;
+      }
+      int n = Math.min(needed - frameHeaderLength, limit - frameScan);
+      System.arraycopy(frameInput, frameScan, frameHeader, frameHeaderLength, n);
+      frameScan += n;
+      frameHeaderLength += n;
+    }
   }
 
   /**
@@ -247,6 +322,7 @@ final class ZstdDecompressorStream extends CompressionInputStream {
     }
     frameDone = true;
     frameOutputPending = false;
+    startFrameHeader(0);
   }
 
   @Override
