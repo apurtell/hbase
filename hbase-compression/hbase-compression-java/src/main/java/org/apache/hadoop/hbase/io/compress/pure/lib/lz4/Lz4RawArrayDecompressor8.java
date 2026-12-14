@@ -130,7 +130,17 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
    * again from the same ip and op; those bytes lie at or past op, so nothing has read them.
    */
   private static final int FAST_INPUT_MARGIN = TOKEN_SIZE + MAX_SHORT_LITERAL + INPUT_MARGIN;
-  /** The output margin of the fast loop; see {@link #FAST_INPUT_MARGIN}. */
+  /**
+   * The output margin of the fast loop; see {@link #FAST_INPUT_MARGIN}. It covers at most 14
+   * literal bytes, then the longest match the fast loop takes, then the 12 bytes of room
+   * decodeSequence needs to copy that match with no check near the end of the output:
+   * <ul>
+   * <li>with {@link #LONG_FAST_MATCHES}, matches of up to 40 bytes: 14 + 40 + 12 = 66;</li>
+   * <li>without, matches of up to 18 bytes: 14 + 18 + 12 = 44 would be enough.</li>
+   * </ul>
+   * Both variants use 66, which the proof above assumes: with 44 when long matches are off, HBase
+   * block decoding measured no faster on any input, and slower on one.
+   */
   private static final int FAST_OUTPUT_MARGIN = MAX_SHORT_LITERAL + MAX_FAST_MATCH + OUTPUT_MARGIN;
 
   // For a match at a distance shorter than eight bytes, how far to move the source after the

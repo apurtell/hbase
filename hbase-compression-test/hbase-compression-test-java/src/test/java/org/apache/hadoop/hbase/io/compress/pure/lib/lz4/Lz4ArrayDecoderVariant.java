@@ -34,7 +34,10 @@ public final class Lz4ArrayDecoderVariant {
    * The fast loop's output margin: 14 literal bytes, a match of up to 40, then 12 bytes of room.
    */
   public static final int FAST_OUTPUT_MARGIN_LONG = 66;
-  /** The fast loop's output margin without matches of 19 to 40 bytes: the same. */
+  /**
+   * The fast loop's output margin without matches of 19 to 40 bytes: the same, although 14 + 18 +
+   * 12 = 44 would be enough there.
+   */
   public static final int FAST_OUTPUT_MARGIN_SHORT = 66;
 
   private Lz4ArrayDecoderVariant() {
