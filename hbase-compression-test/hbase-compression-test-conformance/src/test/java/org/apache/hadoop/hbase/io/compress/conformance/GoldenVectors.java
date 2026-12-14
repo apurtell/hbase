@@ -205,10 +205,11 @@ final class GoldenVectors {
    * The existing codec that writes the HFile and WAL vectors of an algorithm: the codec HBase used
    * for the algorithm by default as of commit 84030cd235a where that codec writes the block stream
    * format, otherwise the existing codec HBase provides for it. Hadoop's ZStandardCodec, HBase's
-   * default for ZSTD, writes plain Zstandard frames, which the Java codec cannot read, so ZSTD uses
-   * zstd-jni. The pure Java mode of Hadoop's BZip2Codec cannot be used through HBase's compressor
-   * pool, so BZIP2 uses the native mode, and its HFile and WAL vectors exist only if they were
-   * generated with the Hadoop native library.
+   * default for ZSTD, writes plain Zstandard frames, so ZSTD uses zstd-jni here; the vectors of
+   * Hadoop's ZStandardCodec are kept apart, see {@link HadoopZstdGolden}. The pure Java mode of
+   * Hadoop's BZip2Codec cannot be used through HBase's compressor pool, so BZIP2 uses the native
+   * mode, and its HFile and WAL vectors exist only if they were generated with the Hadoop native
+   * library.
    */
   static String fileProducer(Algo algo) {
     switch (algo) {
@@ -227,13 +228,14 @@ final class GoldenVectors {
   }
 
   /**
-   * The stream vector producers of an algorithm: every existing codec of the new codec's format.
+   * The stream vector producers of an algorithm: every existing codec of a format the new codec
+   * reads. Hadoop's ZStandardCodec has its own vectors, see {@link HadoopZstdGolden}.
    */
   static List<CodecSpec> streamProducers(Algo algo) {
     List<CodecSpec> list = new ArrayList<>();
     CodecSpec java = Codecs.of(algo).get(0);
     for (CodecSpec c : Codecs.of(algo)) {
-      if (c.isNew() || !c.getFormat().equals(java.getFormat())) {
+      if (c.isNew() || !java.reads(c.getFormat()) || HadoopZstdGolden.isProducer(c)) {
         continue;
       }
       if (algo == Algo.ZSTD && c.getId().startsWith("zstd-jni@")) {

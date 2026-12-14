@@ -20,7 +20,9 @@ package org.apache.hadoop.hbase.io.compress.conformance;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.HBaseConfiguration;
@@ -47,6 +49,7 @@ public final class CodecSpec {
   private final String className;
   private final Map<String, String> settings;
   private final String format;
+  private final Set<String> alsoReads;
   private final String library;
   private final boolean reader;
   private final boolean streamOnly;
@@ -62,6 +65,7 @@ public final class CodecSpec {
     this.className = b.className;
     this.settings = Collections.unmodifiableMap(new LinkedHashMap<>(b.settings));
     this.format = b.format;
+    this.alsoReads = Collections.unmodifiableSet(new LinkedHashSet<>(b.alsoReads));
     this.library = b.library;
     this.reader = b.reader;
     this.streamOnly = b.streamOnly;
@@ -102,6 +106,19 @@ public final class CodecSpec {
    */
   public String getFormat() {
     return format;
+  }
+
+  /**
+   * Whether the codec, as a reader, is expected to read the given format: its own, or one it also
+   * reads, as the Java Zstandard codec reads both Zstandard formats.
+   */
+  public boolean reads(String writerFormat) {
+    return format.equals(writerFormat) || alsoReads.contains(writerFormat);
+  }
+
+  /** The formats other than its own that the codec reads. */
+  public Set<String> getAlsoReads() {
+    return alsoReads;
   }
 
   public String getLibrary() {
@@ -193,6 +210,7 @@ public final class CodecSpec {
     private final String className;
     private final Map<String, String> settings = new LinkedHashMap<>();
     private String format;
+    private final Set<String> alsoReads = new LinkedHashSet<>();
     private String library;
     private boolean reader = true;
     private boolean streamOnly;
@@ -215,6 +233,12 @@ public final class CodecSpec {
 
     Builder format(String format) {
       this.format = format;
+      return this;
+    }
+
+    /** A format other than the one it writes that the codec reads. */
+    Builder alsoReads(String format) {
+      alsoReads.add(format);
       return this;
     }
 

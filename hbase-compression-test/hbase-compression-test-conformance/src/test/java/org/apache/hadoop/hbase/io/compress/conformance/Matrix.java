@@ -194,7 +194,7 @@ public final class Matrix {
         if (w == null) {
           continue;
         }
-        boolean compatible = writer.getFormat().equals(reader.getFormat());
+        boolean compatible = reader.reads(writer.getFormat());
         if (!compatible && surface != Surface.STREAM) {
           continue;
         }
@@ -263,7 +263,7 @@ public final class Matrix {
           }
           continue;
         }
-        boolean compatible = writer.getFormat().equals(reader.getFormat());
+        boolean compatible = reader.reads(writer.getFormat());
         if (!compatible && surface != Surface.STREAM) {
           report.add(w, r, s, 0, 0, Outcome.EXPECTED_INCOMPATIBLE,
             "formats differ (" + writer.getFormat() + ", " + reader.getFormat()

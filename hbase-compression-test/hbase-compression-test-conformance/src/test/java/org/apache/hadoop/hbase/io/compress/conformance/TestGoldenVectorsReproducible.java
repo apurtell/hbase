@@ -45,7 +45,8 @@ import org.slf4j.LoggerFactory;
  * Hadoop's native bzip2, may legitimately differ from one platform or native library version to
  * another. It must decode, with the Java codec of its algorithm, to the vector's plain content. A
  * difference in its bytes is reported, not failed: {@link TestGoldenVectors} already checks that
- * the Java codec reads the committed bytes.</li>
+ * the Java codec reads the committed bytes. {@link TestHadoopZstdGolden} applies the same rule to
+ * the vectors of Hadoop's native ZStandardCodec.</li>
  * </ul>
  * Vectors whose producer is not available, such as those of Hadoop's native bzip2 without
  * libhadoop, are counted and reported as not checked.
