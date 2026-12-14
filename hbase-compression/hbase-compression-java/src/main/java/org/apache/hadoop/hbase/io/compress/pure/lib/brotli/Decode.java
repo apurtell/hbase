@@ -339,7 +339,9 @@ final class Decode {
       }
     }
     s.metaBlockLength++;
-    if (s.inputEnd == 0) {
+    // The header of a metadata block ends with its length: the bits to the next byte boundary,
+    // which must be zero, follow it. Only other blocks that are not last have ISUNCOMPRESSED.
+    if (s.inputEnd == 0 && s.isMetadata == 0) {
       s.isUncompressed = BitReader.readFewBits(s, 1);
     }
     return BROTLI_OK;
