@@ -19,11 +19,38 @@ import static java.util.Objects.requireNonNull;
 import java.nio.ByteBuffer;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.DirectBufferScratch;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
 public class SnappyDecompressor implements Decompressor {
+  /** Whether buffers without an accessible array are staged through arrays. */
+  private final boolean stageBuffers;
+  /** Arrays for buffers without an accessible array, created when first needed. */
+  private DirectBufferScratch scratch;
+
+  /** Creates a decompressor that stages buffers without an accessible array through arrays. */
+  public SnappyDecompressor() {
+    this(true);
+  }
+
+  /**
+   * Creates a decompressor. With {@code stageBuffers} false, buffers without an accessible array
+   * are always decoded by the kernel for any kind of memory, as buffers too large to stage are in
+   * any case; tests use that to cover that kernel with small buffers.
+   */
+  public SnappyDecompressor(boolean stageBuffers) {
+    this.stageBuffers = stageBuffers;
+  }
+
+  private DirectBufferScratch scratch() {
+    if (scratch == null) {
+      scratch = new DirectBufferScratch();
+    }
+    return scratch;
+  }
+
   public static int getUncompressedLength(byte[] compressed, int compressedOffset) {
     long compressedAddress = compressedOffset;
     long compressedLimit = compressed.length;
@@ -50,19 +77,50 @@ public class SnappyDecompressor implements Decompressor {
     }
   }
 
+  /**
+   * Decompresses the bytes between the position and the limit of the input buffer into the output
+   * buffer from its position, and advances the position of the output buffer past the bytes
+   * written. Buffers without an accessible array, such as direct buffers, are staged through arrays
+   * this instance keeps, see {@link DirectBufferScratch}, unless they are too large or staging is
+   * off; so an instance is not thread safe.
+   */
   @Override
   public void decompress(ByteBuffer inputBuffer, ByteBuffer outputBuffer)
     throws MalformedInputException {
-    if (inputBuffer.hasArray() && outputBuffer.hasArray()) {
-      int inputOffset = inputBuffer.arrayOffset() + inputBuffer.position();
-      int outputOffset = outputBuffer.arrayOffset() + outputBuffer.position();
+    int inputLength = inputBuffer.remaining();
+    int maxOutputLength = outputBuffer.remaining();
+    if (
+      (inputBuffer.hasArray() && outputBuffer.hasArray())
+        || (stageBuffers && DirectBufferScratch.fits(inputLength, maxOutputLength))
+    ) {
+      final byte[] input;
+      final int inputOffset;
+      if (inputBuffer.hasArray()) {
+        input = inputBuffer.array();
+        inputOffset = inputBuffer.arrayOffset() + inputBuffer.position();
+      } else {
+        input = scratch().copyInput(inputBuffer);
+        inputOffset = 0;
+      }
+      final byte[] output;
+      final int outputOffset;
+      final boolean stagedOutput = !outputBuffer.hasArray();
+      if (stagedOutput) {
+        output = scratch().output(maxOutputLength);
+        outputOffset = 0;
+      } else {
+        output = outputBuffer.array();
+        outputOffset = outputBuffer.arrayOffset() + outputBuffer.position();
+      }
       int written;
       try {
-        written = SnappyRawArrayDecompressor.INSTANCE.decompress(inputBuffer.array(), inputOffset,
-          inputOffset + inputBuffer.remaining(), outputBuffer.array(), outputOffset,
-          outputOffset + outputBuffer.remaining());
+        written = SnappyRawArrayDecompressor.INSTANCE.decompress(input, inputOffset,
+          inputOffset + inputLength, output, outputOffset, outputOffset + maxOutputLength);
       } catch (IndexOutOfBoundsException e) {
         throw new MalformedInputException(inputOffset, e);
+      }
+      if (stagedOutput && written > 0) {
+        DirectBufferScratch.copyOutput(output, written, outputBuffer);
       }
       outputBuffer.position(outputBuffer.position() + written);
       return;

@@ -31,6 +31,7 @@ import java.util.Random;
 import java.util.function.Supplier;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.DirectBufferScratch;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Decompressor;
@@ -53,7 +54,9 @@ import org.junit.jupiter.api.Test;
  * are given and never read outside the input range, for valid and for corrupted input. They also
  * check that the byte array kernels, used for arrays and heap buffers, and the kernels used for
  * direct buffers agree on every input: the encoders produce the same bytes, and the decoders
- * produce the same output or both reject the input.
+ * produce the same output or both reject the input. The LZO and Snappy decoders stage direct
+ * buffers through arrays for the array kernels, so their direct kernels are checked through
+ * decoders with staging off, and staging itself is checked with direct buffers as well.
  * <p>
  * Every call runs twice: once with input and output in the middle of larger arrays or buffers whose
  * other bytes are checked afterwards, and once with both at the very end of their arrays, so that
@@ -71,24 +74,31 @@ public class TestAircompressorKernelBounds {
   private static final int CORRUPTION_TRIALS = 600;
 
   enum Codec {
-    LZ4(Lz4Compressor::new, Lz4Decompressor::new),
-    LZO(LzoCompressor::new, LzoDecompressor::new),
-    SNAPPY(SnappyCompressor::new, SnappyDecompressor::new),
-    ZSTD(ZstdCompressor::new, ZstdDecompressor::new);
+    LZ4(Lz4Compressor::new, Lz4Decompressor::new, Lz4Decompressor::new),
+    LZO(LzoCompressor::new, LzoDecompressor::new, () -> new LzoDecompressor(false)),
+    SNAPPY(SnappyCompressor::new, SnappyDecompressor::new, () -> new SnappyDecompressor(false)),
+    ZSTD(ZstdCompressor::new, ZstdDecompressor::new, ZstdDecompressor::new);
 
     final Supplier<Compressor> compressor;
     final Supplier<Decompressor> decompressor;
+    /** A decompressor that decodes direct buffers in place, without staging them through arrays. */
+    final Supplier<Decompressor> unstagedDecompressor;
 
-    Codec(Supplier<Compressor> compressor, Supplier<Decompressor> decompressor) {
+    Codec(Supplier<Compressor> compressor, Supplier<Decompressor> decompressor,
+      Supplier<Decompressor> unstagedDecompressor) {
       this.compressor = compressor;
       this.decompressor = decompressor;
+      this.unstagedDecompressor = unstagedDecompressor;
     }
   }
 
   enum Memory {
     ARRAY,
     HEAP_BUFFER,
-    DIRECT_BUFFER
+    /** Direct buffers, which the decompressors stage through arrays for the array kernels. */
+    DIRECT_BUFFER,
+    /** Direct buffers decoded in place by the kernels for any kind of memory. */
+    DIRECT_BUFFER_UNSTAGED
   }
 
   /** What a decode did: the decoded bytes and return value, or a rejection. */
@@ -230,7 +240,9 @@ public class TestAircompressorKernelBounds {
     int inTail = guarded ? GUARD : 0;
     int outStart = guarded ? GUARD : 5;
     int outTail = guarded ? GUARD : 0;
-    Decompressor decompressor = codec.decompressor.get();
+    Decompressor decompressor = memory == Memory.DIRECT_BUFFER_UNSTAGED
+      ? codec.unstagedDecompressor.get()
+      : codec.decompressor.get();
     try {
       if (memory == Memory.ARRAY) {
         byte[] in = new byte[inStart + input.length + inTail];
@@ -248,7 +260,7 @@ public class TestAircompressorKernelBounds {
         assertTrue(n <= capacity, what + ": returned more than the capacity");
         return new Outcome(Arrays.copyOfRange(out, outStart, outStart + Math.max(n, 0)), n);
       }
-      boolean direct = memory == Memory.DIRECT_BUFFER;
+      boolean direct = memory != Memory.HEAP_BUFFER;
       ByteBuffer in = direct
         ? ByteBuffer.allocateDirect(inStart + input.length + inTail)
         : ByteBuffer.allocate(inStart + input.length + inTail);
@@ -333,7 +345,7 @@ public class TestAircompressorKernelBounds {
       assertTrue(n <= capacity, what + ": returned more than the capacity");
       return Arrays.copyOfRange(out, outStart, outStart + n);
     }
-    boolean direct = memory == Memory.DIRECT_BUFFER;
+    boolean direct = memory != Memory.HEAP_BUFFER;
     ByteBuffer in = direct
       ? ByteBuffer.allocateDirect(inStart + data.length + inTail)
       : ByteBuffer.allocate(inStart + data.length + inTail);
@@ -448,6 +460,86 @@ public class TestAircompressorKernelBounds {
         }
       }
     }
+  }
+
+  /**
+   * One decompressor reused for direct buffers of growing and shrinking sizes, with heap buffers
+   * and malformed input between them, decodes each input as a fresh decoder of arrays does: nothing
+   * left in the staging arrays by one call shows in the output of a later one. A buffer too large
+   * to stage is decoded in place.
+   */
+  @Test
+  public void testStagingReuse() {
+    Random rand = new Random(SEED + 3);
+    List<byte[]> inputs = inputs();
+    for (Codec codec : new Codec[] { Codec.LZO, Codec.SNAPPY }) {
+      Decompressor reused = codec.decompressor.get();
+      for (int trial = 0; trial < 300; trial++) {
+        byte[] data = inputs.get(rand.nextInt(inputs.size()));
+        if (data.length == 0) {
+          continue;
+        }
+        byte[] compressed = compress(codec, data);
+        if (rand.nextInt(3) == 0) {
+          compressed[rand.nextInt(compressed.length)] = (byte) rand.nextInt(256);
+        }
+        int capacity = data.length + rand.nextInt(40);
+        String what = codec + " reuse trial " + trial + " size " + data.length;
+        Outcome expected = decode(codec, Memory.ARRAY, compressed, capacity, true, what);
+        boolean direct = rand.nextInt(4) != 0;
+        assertEquals(expected, decodeWith(codec, reused, direct, compressed, capacity, what),
+          what + (direct ? " direct" : " heap"));
+      }
+      // Output space past the staging limit: decoded in place, with the same result
+      byte[] data = inputs.get(inputs.size() - 1);
+      int capacity = DirectBufferScratch.MAX_LENGTH + 1;
+      String what = codec + " output past the staging limit";
+      byte[] compressed = compress(codec, data);
+      assertEquals(decode(codec, Memory.ARRAY, compressed, capacity, true, what),
+        decodeWith(codec, reused, true, compressed, capacity, what), what);
+    }
+  }
+
+  /** Decodes with the given decompressor between guard bytes in buffers, as {@link #decode}. */
+  private static Outcome decodeWith(Codec codec, Decompressor decompressor, boolean direct,
+    byte[] input, int capacity, String what) {
+    ByteBuffer in = direct
+      ? ByteBuffer.allocateDirect(GUARD + input.length + GUARD)
+      : ByteBuffer.allocate(GUARD + input.length + GUARD);
+    while (in.hasRemaining()) {
+      in.put(GUARD_BYTE);
+    }
+    in.position(GUARD);
+    in.put(input);
+    in.limit(GUARD + input.length);
+    in.position(GUARD);
+    ByteBuffer out = direct
+      ? ByteBuffer.allocateDirect(GUARD + capacity + GUARD)
+      : ByteBuffer.allocate(GUARD + capacity + GUARD);
+    while (out.hasRemaining()) {
+      out.put(GUARD_BYTE);
+    }
+    out.limit(GUARD + capacity);
+    out.position(GUARD);
+    try {
+      try {
+        decompressor.decompress(in, out);
+      } finally {
+        checkGuards(out, 0, GUARD, what + " before the output");
+        checkGuards(out, GUARD + capacity, out.capacity(), what + " after the output");
+      }
+    } catch (RuntimeException e) {
+      if (!isDocumentedFailure(codec, e)) {
+        throw new AssertionError(what + ": unexpected " + e, e);
+      }
+      return Outcome.REJECTED;
+    }
+    int n = out.position() - GUARD;
+    byte[] result = new byte[Math.max(n, 0)];
+    for (int i = 0; i < result.length; i++) {
+      result[i] = out.get(GUARD + i);
+    }
+    return new Outcome(result, n);
   }
 
   @Test
