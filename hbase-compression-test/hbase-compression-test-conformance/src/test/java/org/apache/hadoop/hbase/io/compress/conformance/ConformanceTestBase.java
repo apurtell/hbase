@@ -105,6 +105,40 @@ public abstract class ConformanceTestBase {
       mine.stream().filter(c -> c.getOutcome() == Outcome.FAIL).collect(Collectors.toList());
     assertTrue(failed.isEmpty(), failed.size() + " failed cells on " + surface + ":\n"
       + failed.stream().map(Cell::toString).collect(Collectors.joining("\n")));
+    String nothingRan = nothingRan(surface);
+    assumeTrue(nothingRan == null, nothingRan);
+  }
+
+  /**
+   * Why no cell of the surface could run, because no writer or no reader of the algorithm can be
+   * used here, or null if some could. Such a surface is skipped, not passed: for BROTLI, whose only
+   * writers are backed by Brotli4j's native library, that is every surface where the library does
+   * not load.
+   */
+  private String nothingRan(Surface surface) {
+    if (!surface.appliesTo(algo())) {
+      return null;
+    }
+    List<String> reasons = new ArrayList<>();
+    boolean writer = false;
+    boolean reader = false;
+    for (CodecSpec c : Codecs.of(algo())) {
+      String reason = c.unavailableReason();
+      if (reason == null) {
+        reason = c.limitation(surface);
+      }
+      if (reason != null) {
+        reasons.add(c.getId() + ": " + reason);
+        continue;
+      }
+      writer |= c.isWriter() && !(c.isStreamOnly() && surface.isAlgorithmPath());
+      reader |= c.isReader();
+    }
+    if (writer && reader) {
+      return null;
+    }
+    return "No " + (writer ? "reader" : "writer") + " of " + algo() + " can be used on " + surface
+      + ", so its cells are skipped: " + reasons;
   }
 
   @Test

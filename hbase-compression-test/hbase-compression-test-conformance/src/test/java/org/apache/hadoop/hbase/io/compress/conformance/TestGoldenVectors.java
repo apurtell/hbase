@@ -45,7 +45,8 @@ import org.junit.jupiter.api.TestInstance;
  * Reads every committed golden vector with the Java codec of its algorithm: stream vectors through
  * the codec's stream, HFiles through the HFile reader, with and without ByteBuff decompression, and
  * WAL files through the WAL reader. The vectors were written by today's codecs, so this checks the
- * Java codecs against existing output even where the existing codec cannot run here.
+ * Java codecs against existing output even where the existing codec cannot run here. BROTLI has no
+ * Java codec yet; its vectors are read with Brotli4j, and are skipped where it does not load.
  */
 @Tag(MediumTests.TAG)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -99,7 +100,11 @@ public class TestGoldenVectors {
     return Fixtures.reportDir().resolve("scratch");
   }
 
-  /** The Java codec of the algorithm. */
+  /**
+   * The reader of the algorithm's golden vectors: its first codec, which is its Java codec where it
+   * has one. BROTLI has no Java codec yet, so its vectors are read with its existing codec, where
+   * Brotli4j's native library loads.
+   */
   static CodecSpec java(Algo algo) {
     return Codecs.of(algo).get(0);
   }
@@ -202,6 +207,7 @@ public class TestGoldenVectors {
     Map<String, List<String>> failures = new LinkedHashMap<>();
     Map<String, Integer> counts = new LinkedHashMap<>();
     Map<String, Long> bytes = new LinkedHashMap<>();
+    Map<String, String> skipped = new LinkedHashMap<>();
     for (Vector v : vectors) {
       Plan p = GoldenVectors.plan(v);
       if (p.kind != kind) {
@@ -210,7 +216,13 @@ public class TestGoldenVectors {
       String key = p.algo + "\t" + p.producer.getId();
       counts.merge(key, 1, Integer::sum);
       bytes.merge(key, (long) v.plainLength, Long::sum);
-      String f = verify(v, GoldenVectors.bytes(v), java(p.algo));
+      CodecSpec reader = java(p.algo);
+      String unavailable = reader.unavailableReason();
+      if (unavailable != null) {
+        skipped.put(key, "reader: " + unavailable);
+        continue;
+      }
+      String f = verify(v, GoldenVectors.bytes(v), reader);
       failures.computeIfAbsent(key, k -> new ArrayList<>());
       if (f != null) {
         failures.get(key).add(v.path + ": " + f);
@@ -220,9 +232,15 @@ public class TestGoldenVectors {
     for (Map.Entry<String, List<String>> e : failures.entrySet()) {
       String[] k = e.getKey().split("\t");
       List<String> f = e.getValue();
-      report.add(k[0] + "/" + k[1], k[0] + "/java", "GOLDEN_" + kind, counts.get(e.getKey()),
-        bytes.get(e.getKey()), f.isEmpty() ? Outcome.PASS : Outcome.FAIL, String.join("; ", f));
+      report.add(k[0] + "/" + k[1], k[0] + "/" + java(Algo.valueOf(k[0])).getId(), "GOLDEN_" + kind,
+        counts.get(e.getKey()), bytes.get(e.getKey()), f.isEmpty() ? Outcome.PASS : Outcome.FAIL,
+        String.join("; ", f));
       all.addAll(f);
+    }
+    for (Map.Entry<String, String> e : skipped.entrySet()) {
+      String[] k = e.getKey().split("\t");
+      report.add(k[0] + "/" + k[1], k[0] + "/" + java(Algo.valueOf(k[0])).getId(), "GOLDEN_" + kind,
+        counts.get(e.getKey()), bytes.get(e.getKey()), Outcome.SKIPPED, e.getValue());
     }
     assertTrue(all.isEmpty(), String.join("\n", all));
   }

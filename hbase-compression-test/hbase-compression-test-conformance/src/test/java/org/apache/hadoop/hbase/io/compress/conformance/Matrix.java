@@ -69,12 +69,19 @@ public final class Matrix {
     return level == null ? 3 : Integer.parseInt(level);
   }
 
+  /** The quality a Brotli writer compresses at, or HBase's default of 6. */
+  static int brotliQuality(CodecSpec spec) {
+    String quality = spec.getSettings().get(Codecs.BROTLI_LEVEL_KEY);
+    return quality == null ? Codecs.BROTLI_DEFAULT_QUALITY : Integer.parseInt(quality);
+  }
+
   /**
    * The items a writer compresses on a surface. Every item applies, with these reductions, which
    * are recorded in the report: the bzip2 codecs have no block stream, so of the block stream
    * boundary items they take only those up to 4097 bytes, and take the bzip2 block boundary items
    * instead; the other algorithms do not take the bzip2 block boundary items; Zstandard writers at
-   * the slowest levels take only the smaller items, to bound run time.
+   * the slowest levels and Brotli writers at the slowest qualities take only the smaller items, to
+   * bound run time.
    */
   static List<Corpus.Item> items(Algo algo, Surface surface, CodecSpec writer, Report report) {
     List<Corpus.Item> list = new ArrayList<>();
@@ -88,6 +95,17 @@ public final class Matrix {
       }
       if (max != Integer.MAX_VALUE) {
         report.note("Reduction: Zstandard writers at level " + level
+          + " compress only the items of up to " + max + " bytes, to bound run time.");
+      }
+    } else if (algo == Algo.BROTLI) {
+      int quality = brotliQuality(writer);
+      if (quality >= 10) {
+        max = 65537;
+      } else if (quality >= 7) {
+        max = 262145;
+      }
+      if (max != Integer.MAX_VALUE) {
+        report.note("Reduction: Brotli writers at quality " + quality
           + " compress only the items of up to " + max + " bytes, to bound run time.");
       }
     }
@@ -153,7 +171,7 @@ public final class Matrix {
     List<CodecSpec> writers = new ArrayList<>();
     for (CodecSpec c : codecs) {
       // Variants run only where compressors are created from the codec
-      if (!(c.isStreamOnly() && surface.isAlgorithmPath())) {
+      if (c.isWriter() && !(c.isStreamOnly() && surface.isAlgorithmPath())) {
         writers.add(c);
       }
     }

@@ -52,6 +52,7 @@ public final class CodecSpec {
   private final Set<String> alsoReads;
   private final String library;
   private final boolean reader;
+  private final boolean writer;
   private final boolean streamOnly;
   private final boolean pureJava;
   private final Supplier<String> unavailable;
@@ -68,6 +69,7 @@ public final class CodecSpec {
     this.alsoReads = Collections.unmodifiableSet(new LinkedHashSet<>(b.alsoReads));
     this.library = b.library;
     this.reader = b.reader;
+    this.writer = b.writer;
     this.streamOnly = b.streamOnly;
     this.pureJava = b.pureJava;
     this.unavailable = b.unavailable;
@@ -133,6 +135,11 @@ public final class CodecSpec {
     return reader;
   }
 
+  /** Whether the codec takes part as a writer. */
+  public boolean isWriter() {
+    return writer;
+  }
+
   /**
    * Whether the codec is used only on the surfaces that create compressors directly from the codec.
    * Variants of a codec class that differ in their settings are, because the surfaces that go
@@ -176,7 +183,9 @@ public final class CodecSpec {
     int bufferSize = writing ? surface.getWriterBufferSize() : surface.getReaderBufferSize();
     if (bufferSize > 0 && algo.isBlockFramed()) {
       conf.setInt(algo.getHBaseBufferSizeKey(), bufferSize);
-      conf.setInt(algo.getHadoopBufferSizeKey(), bufferSize);
+      if (algo.getHadoopBufferSizeKey() != null) {
+        conf.setInt(algo.getHadoopBufferSizeKey(), bufferSize);
+      }
     }
     if (algo.getAllowByteBuffKey() != null) {
       conf.setBoolean(algo.getAllowByteBuffKey(), surface.allowsByteBuffDecompression());
@@ -213,6 +222,7 @@ public final class CodecSpec {
     private final Set<String> alsoReads = new LinkedHashSet<>();
     private String library;
     private boolean reader = true;
+    private boolean writer = true;
     private boolean streamOnly;
     private boolean pureJava;
     private Supplier<String> unavailable;
@@ -251,6 +261,12 @@ public final class CodecSpec {
     Builder variant() {
       this.reader = false;
       this.streamOnly = true;
+      return this;
+    }
+
+    /** A reader only: a codec that reads the format but cannot write it. */
+    Builder readerOnly() {
+      this.writer = false;
       return this;
     }
 

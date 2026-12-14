@@ -54,6 +54,12 @@ Java codec. Reading `hadoop-lzo`'s output is shown instead by golden vectors tha
 wrote, which the Java codec must read (see the golden vectors). The other direction, `hadoop-lzo`
 reading the Java codec's output, is not checked by the suite's runs.
 
+BROTLI has no Java codec yet. Its only codec is HBase's Brotli4j codec, the default BROTLI codec
+class, which needs Brotli4j's native library. The suite runs it on every surface, at every
+quality and at the smallest, a middle and the largest window, as a baseline for a Java reader to
+be added, and records golden vectors it wrote. Where the native library does not load, the
+BROTLI surfaces and golden vectors are skipped, not passed.
+
 ## The codecs
 
 "Today's codecs" are the codecs that HBase as of commit 84030cd235a, with Hadoop 3.4.3, uses or
@@ -66,6 +72,7 @@ offers for each `Compression.Algorithm`:
 | LZO | `pure.LzoCodec` | `airlift`; `hadoop-lzo` through golden vectors only (see below) |
 | ZSTD | `pure.ZstdCodec`, writing the block stream framing (its default) and configured to write frames, each at level 3 and as writer at levels -5 to 22 | `airlift`; `zstd.ZstdCodec` (zstd-jni) at level 3 and at levels -5 to 22; Hadoop `ZStandardCodec` (native) at level 3 and as writer at levels -5 to 22 |
 | BZIP2 | `pure.BZip2Codec`, at block size 9 and as writer at block size 1 | Hadoop `BZip2Codec` in pure Java mode, and in native mode at block sizes 9 and 1 |
+| BROTLI | none | `brotli.BrotliCodec` (Brotli4j) at quality 6, and as writer at qualities 0 to 11 and windows 10, 16 and 24 |
 
 Notes on the existing codecs, all established by running them, not by reading their
 documentation:
@@ -94,6 +101,9 @@ documentation:
 - Block stream readers need a buffer at least as large as the writer's chunks. With a 64 KiB
   reader buffer and a 256 KiB writer buffer, every existing reader fails on chunks larger than its
   buffer, including chunks written by its own codec. The Java readers read those chunks too.
+- Hadoop has no Brotli codec. HBase's `brotli.BrotliCodec` writes HBase's block stream framing,
+  with one complete Brotli stream per chunk. It needs Brotli4j's native library, which Brotli4j
+  ships for some platforms only; the report records whether it loaded.
 - `hadoop-lzo` is not in the live matrix. It is licensed under the GPL, so it cannot be a
   dependency of an Apache project, even at test scope. Its output is covered by golden vectors
   instead; see the claim for what that does not show.
@@ -146,8 +156,9 @@ rest. They are output written by today's codecs, committed under
 `src/test/resources/conformance/golden/`:
 
 - stream vectors: a few corpus items, compressed by every existing codec of a format the Java codec
-  reads (plus zstd-jni at levels 1 and 19), and one item written with a 64 KiB buffer. Hadoop's
-  `ZStandardCodec` is the exception: its vectors are kept apart (see "Zstandard: both formats");
+  reads (plus zstd-jni at levels 1 and 19, and Brotli4j at qualities 1 and 11), and one item written
+  with a 64 KiB buffer. Hadoop's `ZStandardCodec` is the exception: its vectors are kept apart (see
+  "Zstandard: both formats");
 - one small complete HFile per algorithm with tags and no encoding, and one without tags with
   FAST_DIFF, written by the HFile writer;
 - one small WAL per algorithm, with WAL compression and value compression, written by the WAL
@@ -158,16 +169,18 @@ rest. They are output written by today's codecs, committed under
 The HFiles and WALs are written by the codec that HBase used by default for the algorithm as of
 commit 84030cd235a, where that codec can be used here. Otherwise they are written by the existing
 codec HBase provides: Hadoop's codecs for SNAPPY and LZ4, `airlift` for LZO, and Hadoop's native
-bzip2 for BZIP2. ZSTD is the exception: in this set its HFiles and WAL are written by zstd-jni, in
-the block stream framing, and those of the default, Hadoop's `ZStandardCodec`, which writes plain
-frames, are in a separate set with its own manifest, described under "Zstandard: both formats".
+bzip2 for BZIP2, and Brotli4j for BROTLI. ZSTD is the exception: in this set its HFiles and WAL are
+written by zstd-jni, in the block stream framing, and those of the default, Hadoop's
+`ZStandardCodec`, which writes plain frames, are in a separate set with its own manifest, described
+under "Zstandard: both formats".
 
-`TestGoldenVectors` reads every vector with the Java codec: stream vectors through the stream,
-HFiles through `HFile.createReader` with ByteBuff decompression on and off, and WALs through
-`WALFactory.createStreamReader`. Their plain content is regenerated and compared, by SHA-256, with
-the manifest. As in the live matrix, each HFile and WAL read and write checks that the algorithm
-uses the intended codec class, and the HFile reads check that ByteBuff decompression is taken
-exactly when it is on and the codec supports it.
+`TestGoldenVectors` reads every vector with the Java codec (for BROTLI, which has none yet, with
+Brotli4j, where it loads): stream vectors through the stream, HFiles through `HFile.createReader`
+with ByteBuff decompression on and off, and WALs through `WALFactory.createStreamReader`. Their
+plain content is regenerated and compared, by SHA-256, with the manifest. As in the live matrix,
+each HFile and WAL read and write checks that the algorithm uses the intended codec class, and the
+HFile reads check that ByteBuff decompression is taken exactly when it is on and the codec supports
+it.
 
 `golden/manifest.tsv` records, for each vector: the algorithm, the producing codec and its class,
 the library and version, the framing and the surface it went through, the parameters, the plain
@@ -183,19 +196,20 @@ mvn test -pl $M -Dtest=GoldenVectorGenerator -Dconformance.golden.generate=true 
   -Dconformance.export.dir=$PWD/$M/src/test/resources/conformance
 ```
 
-Run this with libhadoop on `LD_LIBRARY_PATH`, as described below. Vectors whose producer cannot
-load are not written, and the run logs which. To write the vectors of some algorithms only, add
+Run this with libhadoop on `LD_LIBRARY_PATH`, as described below. Vectors whose producer cannot load
+are not written, and the run logs which. To write the vectors of some algorithms only, add
 `-Dconformance.golden.generate.algorithms=` with a comma separated list of algorithms: the committed
 rows of the other algorithms are kept in the manifest unchanged, and the environment of the new
-vectors is added to its header. Production is deterministic: the HFile creation time and the WAL
-write times are fixed. `TestGoldenVectorsReproducible` produces every vector again
-with whatever producers are available. Vectors of pure Java producers (`airlift` and Hadoop's pure
-Java bzip2) must be byte-identical on any platform. The output of producers backed by native code
-(snappy-java, lz4-java, zstd-jni and Hadoop's native bzip2) can differ between platforms and
-native library versions and still be valid: snappy-java, for example, writes different bytes on
-macOS aarch64 than on Linux aarch64. For those, today's output must decode with the Java codec to
-the vector's plain content, and a difference in bytes is listed in the report, not failed. The
-vectors of Hadoop's native `ZStandardCodec` are produced again under the same rule, by
+vectors is added to its header. The BROTLI vectors were written that way, with
+`-Dconformance.golden.generate.algorithms=BROTLI`, on Linux x86-64. Production is deterministic: the
+HFile creation time and the WAL write times are fixed. `TestGoldenVectorsReproducible` produces
+every vector again with whatever producers are available. Vectors of pure Java producers (`airlift`
+and Hadoop's pure Java bzip2) must be byte-identical on any platform. The output of producers backed
+by native code (snappy-java, lz4-java, zstd-jni and Hadoop's native bzip2) can differ between
+platforms and native library versions and still be valid: snappy-java, for example, writes different
+bytes on macOS aarch64 than on Linux aarch64. For those, today's output must decode with the Java
+codec to the vector's plain content, and a difference in bytes is listed in the report, not failed.
+The vectors of Hadoop's native `ZStandardCodec` are produced again under the same rule, by
 `TestHadoopZstdGolden`.
 
 The `hadoop-lzo` vectors have their own manifest, `golden/lzo/hadoop-lzo/manifest.tsv`, which
@@ -372,7 +386,8 @@ Neither the Java codec nor Hadoop's uses Zstandard dictionaries. Data written by
 - `hadoop-lzo` in the live matrix, because it is GPL licensed (see above). The Java codec's reading
   of its output is covered by golden vectors; `hadoop-lzo`'s reading of the Java codec's output is
   not covered.
-- Brotli: there is no new Java Brotli codec, so there is nothing to compare.
+- Brotli without Brotli4j's native library: there is no other codec that reads or writes it, so
+  the BROTLI surfaces and golden vectors are skipped there.
 - Zstandard dictionaries: zstd-jni's codec supports a dictionary
   (`hbase.io.compress.zstd.dictionary`), and the Java codec does not. Data written with a
   dictionary is not readable by the Java codec.
@@ -381,7 +396,9 @@ Neither the Java codec nor Hadoop's uses Zstandard dictionaries. Data written by
 
 ## Run time
 
-A run takes about a minute per tier on a recent aarch64 machine, with or without the native
-library. To bound run time, Zstandard writers at levels 6 and 9 compress only items of up to
-256 KiB + 1, and those at levels 13 and above only items of up to 64 KiB + 1. bzip2 skips the
-larger block stream boundary items. Each reduction is listed in the report.
+A run takes about a minute per tier on a recent aarch64 machine, with or without the native library.
+To bound run time, Zstandard writers at levels 6 and 9 compress only items of up to 256 KiB + 1, and
+those at levels 13 and above only items of up to 64 KiB + 1. Brotli writers at qualities 7 to 9
+compress only items of up to 256 KiB + 1, and those at qualities 10 and 11 only items of up to
+64 KiB + 1. bzip2 skips the larger block stream boundary items. Each reduction is listed in the
+report.

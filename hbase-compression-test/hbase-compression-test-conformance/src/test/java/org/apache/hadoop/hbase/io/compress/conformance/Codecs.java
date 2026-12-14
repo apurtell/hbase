@@ -39,6 +39,22 @@ public final class Codecs {
   /** The Zstandard levels of the writer variants: one or more from each strategy family. */
   static final int[] ZSTD_LEVELS = { -5, 1, 4, 6, 9, 13, 16, 19, 22 };
 
+  /** The Brotli qualities of the writer variants: every quality other than the default. */
+  static final int[] BROTLI_QUALITIES = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11 };
+
+  /** The Brotli window sizes of the writer variants: the smallest, a middle one and the largest. */
+  static final int[] BROTLI_WINDOWS = { 10, 16, 24 };
+
+  /** HBase's default Brotli quality. */
+  static final int BROTLI_DEFAULT_QUALITY = 6;
+
+  /** The HBase Brotli codec's settings for the quality and the window. */
+  static final String BROTLI_LEVEL_KEY = "hbase.io.compress.brotli.level";
+  static final String BROTLI_WINDOW_KEY = "hbase.io.compress.brotli.window";
+
+  /** The class of HBase's Brotli codec built on Brotli4j, the default BROTLI codec class. */
+  static final String BROTLI4J = "org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec";
+
   private static final String BLOCK = "hadoop-block-stream";
 
   /** The format of Hadoop's ZStandardCodec: a plain Zstandard stream, a sequence of frames. */
@@ -60,7 +76,10 @@ public final class Codecs {
   private Codecs() {
   }
 
-  /** The codecs of an algorithm, the Java codec first. */
+  /**
+   * The codecs of an algorithm, the Java codec first where there is one. BROTLI has no Java codec
+   * yet: its codecs are HBase's Brotli4j codec and its writer variants.
+   */
   public static List<CodecSpec> of(Algo algo) {
     List<CodecSpec> list = new ArrayList<>();
     switch (algo) {
@@ -153,6 +172,16 @@ public final class Codecs {
           .library(Environment.hadoop() + " BZip2Codec, native, block size 1 (100 KB)")
           .unavailableWhen(noNative).build());
         break;
+      case BROTLI:
+        list.add(brotli4j(algo, "brotli4j", BROTLI_DEFAULT_QUALITY, -1).build());
+        for (int quality : BROTLI_QUALITIES) {
+          list.add(brotli4j(algo, "brotli4j@" + quality, quality, -1).variant().build());
+        }
+        for (int window : BROTLI_WINDOWS) {
+          list.add(brotli4j(algo, "brotli4j-w" + window, BROTLI_DEFAULT_QUALITY, window).variant()
+            .build());
+        }
+        break;
       default:
         throw new IllegalArgumentException(algo.toString());
     }
@@ -228,6 +257,35 @@ public final class Codecs {
       .alsoReads(ZSTD_FRAMES)
       .library(Environment.zstdJni() + (level == 3 ? "" : ", level " + level))
       .unavailableWhen(Codecs::zstdJniUnavailable);
+  }
+
+  /**
+   * HBase's Brotli codec on Brotli4j at a quality, and at a window size, or -1 for the codec's
+   * default, which leaves the window to the library (22).
+   */
+  private static CodecSpec.Builder brotli4j(Algo algo, String id, int quality, int window) {
+    CodecSpec.Builder b = CodecSpec.builder(algo, id, EXISTING, BROTLI4J)
+      .set(BROTLI_LEVEL_KEY, Integer.toString(quality)).format(BLOCK + "/brotli");
+    if (window >= 0) {
+      b.set(BROTLI_WINDOW_KEY, Integer.toString(window));
+    }
+    return b.library(
+      Environment.brotli4j() + (quality == BROTLI_DEFAULT_QUALITY ? "" : ", quality " + quality)
+        + (window < 0 ? "" : ", window " + window))
+      .unavailableWhen(Codecs::brotli4jUnavailable);
+  }
+
+  /** Why Brotli4j's native library cannot be used here, or null if it can. */
+  static String brotli4jUnavailable() {
+    try {
+      if (com.aayushatharva.brotli4j.Brotli4jLoader.isAvailable()) {
+        return null;
+      }
+      return "Brotli4j native library not loaded: "
+        + com.aayushatharva.brotli4j.Brotli4jLoader.getUnavailabilityCause();
+    } catch (Throwable t) {
+      return "Brotli4j native library not loaded: " + t;
+    }
   }
 
   private static String snappyJavaUnavailable() {

@@ -37,7 +37,11 @@ public enum Algo {
     "hbase.io.compress.zstd.buffersize", "io.compression.codec.zstd.buffersize",
     "hbase.io.compress.zstd.allowByteBuffDecompression"),
   /** bzip2 is a stream format with no codec buffer size and no ByteBuff decompression. */
-  BZIP2(Compression.Algorithm.BZIP2, Compression.BZIP2_CODEC_CLASS_KEY, null, null, null);
+  BZIP2(Compression.Algorithm.BZIP2, Compression.BZIP2_CODEC_CLASS_KEY, null, null, null),
+  /** Hadoop has no Brotli codec, so there is no Hadoop buffer size key. */
+  BROTLI(Compression.Algorithm.BROTLI, Compression.BROTLI_CODEC_CLASS_KEY,
+    "hbase.io.compress.brotli.buffersize", null,
+    "hbase.io.compress.brotli.allowByteBuffDecompression");
 
   private final Compression.Algorithm algorithm;
   private final String codecClassKey;
@@ -68,7 +72,10 @@ public enum Algo {
     return hbaseBufferSizeKey;
   }
 
-  /** The Hadoop codec buffer size key, or null if the algorithm's codecs have no buffer size. */
+  /**
+   * The Hadoop codec buffer size key, or null if the algorithm's codecs have no buffer size or
+   * Hadoop has no codec for the algorithm.
+   */
   public String getHadoopBufferSizeKey() {
     return hadoopBufferSizeKey;
   }

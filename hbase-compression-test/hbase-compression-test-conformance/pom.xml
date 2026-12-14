@@ -66,6 +66,11 @@
       <artifactId>hbase-compression-zstd</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-compression-brotli</artifactId>
+      <scope>test</scope>
+    </dependency>
     <!--
       The upstream library the Java codecs were derived from. HBase's earlier aircompressor codecs
       were built on it, and the reference copies of those codecs in this module's test sources
@@ -221,6 +226,7 @@
             <conformance.version.snappy-java>${snappy.version}</conformance.version.snappy-java>
             <conformance.version.lz4-java>${lz4.version}</conformance.version.lz4-java>
             <conformance.version.zstd-jni>${zstd-jni.version}</conformance.version.zstd-jni>
+            <conformance.version.brotli4j>${brotli4j.version}</conformance.version.brotli4j>
           </systemPropertyVariables>
         </configuration>
         <executions>

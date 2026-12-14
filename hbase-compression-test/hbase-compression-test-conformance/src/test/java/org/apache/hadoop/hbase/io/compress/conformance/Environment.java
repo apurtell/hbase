@@ -247,6 +247,20 @@ public final class Environment {
     }
   }
 
+  /** Brotli4j, with whether its native library loaded. */
+  static String brotli4j() {
+    String v = "Brotli4j " + declaredVersion("brotli4j");
+    try {
+      if (com.aayushatharva.brotli4j.Brotli4jLoader.isAvailable()) {
+        return v + " (native library loaded)";
+      }
+      return v + " (native library not loaded: "
+        + com.aayushatharva.brotli4j.Brotli4jLoader.getUnavailabilityCause() + ")";
+    } catch (Throwable t) {
+      return v + " (native library not loaded: " + t + ")";
+    }
+  }
+
   static String aircompressor() {
     return "aircompressor " + declaredVersion("aircompressor");
   }
@@ -271,6 +285,7 @@ public final class Environment {
     m.put("snappy-java", snappyJava());
     m.put("lz4-java", lz4Java());
     m.put("zstd-jni", zstdJni());
+    m.put("Brotli4j", brotli4j());
     m.put("aircompressor", aircompressor() + " (upstream, for the reference codecs)");
     return m;
   }

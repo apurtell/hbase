@@ -211,7 +211,7 @@ final class GoldenVectors {
    * Hadoop's ZStandardCodec are kept apart, see {@link HadoopZstdGolden}. The pure Java mode of
    * Hadoop's BZip2Codec cannot be used through HBase's compressor pool, so BZIP2 uses the native
    * mode, and its HFile and WAL vectors exist only if they were generated with the Hadoop native
-   * library.
+   * library. BROTLI uses HBase's Brotli4j codec, its default.
    */
   static String fileProducer(Algo algo) {
     switch (algo) {
@@ -224,6 +224,8 @@ final class GoldenVectors {
         return "zstd-jni";
       case BZIP2:
         return "hadoop-native";
+      case BROTLI:
+        return "brotli4j";
       default:
         throw new IllegalArgumentException(algo.toString());
     }
@@ -243,6 +245,12 @@ final class GoldenVectors {
       if (algo == Algo.ZSTD && c.getId().startsWith("zstd-jni@")) {
         // One fast and one slow level beside the default
         if (!c.getId().equals("zstd-jni@1") && !c.getId().equals("zstd-jni@19")) {
+          continue;
+        }
+      }
+      if (algo == Algo.BROTLI && !c.getId().equals("brotli4j")) {
+        // One fast and one slow quality beside the default
+        if (!c.getId().equals("brotli4j@1") && !c.getId().equals("brotli4j@11")) {
           continue;
         }
       }
