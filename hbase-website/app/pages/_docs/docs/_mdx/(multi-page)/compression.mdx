@@ -313,7 +313,7 @@ The available codec implementation options are:
 | SNAPPY | org.apache.hadoop.hbase.io.compress.pure.SnappyCodec | Pure Java implementation, the default                                                                                         |
 | SNAPPY | org.apache.hadoop.hbase.io.compress.xerial.SnappyCodec        | Implemented with [snappy-java](https://github.com/xerial/snappy-java), not in the shaded artifacts                            |
 | ZSTD   | org.apache.hadoop.io.compress.ZStandardCodec                  | Hadoop native codec                                                                                                           |
-| ZSTD   | org.apache.hadoop.hbase.io.compress.pure.ZstdCodec   | Pure Java implementation, supports all compression levels, not data compatible with the Hadoop zstd codec                     |
+| ZSTD   | org.apache.hadoop.hbase.io.compress.pure.ZstdCodec   | Pure Java implementation, supports all compression levels, reads and writes the format of the Hadoop zstd codec              |
 | ZSTD   | org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec            | Implemented with [zstd-jni](https://github.com/luben/zstd-jni), supports all compression levels, supports custom dictionaries |
 
 Specify which codec implementation option you prefer for a given compression algorithm
@@ -547,6 +547,35 @@ library. At equal levels the two codecs produce output of the same size, apart f
 content checksum that the Java codec adds to each block. The zstd-jni codec currently compresses
 faster than the Java codec at every level; measure on your own hardware and data if compression
 speed matters to you.
+
+#### ZSTD Data Formats
+
+Zstandard data in HBase is in one of two formats. Hadoop's codec,
+`org.apache.hadoop.io.compress.ZStandardCodec`, writes plain Zstandard frames. The zstd-jni codec,
+`org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec`, and earlier versions of HBase's Java codec
+wrap the frames in Hadoop's block stream framing. Neither of those codecs reads the other's
+format.
+
+HBase's Java codec reads both formats, whatever it is configured to write. It tells them apart
+from the first four bytes of each HFile block, WAL value and RPC cell block, so data written by any
+of these codecs can be read after changing to the Java codec, with no configuration.
+
+The Java codec writes plain Zstandard frames by default, which Hadoop's codec reads. To write the
+block stream framing instead, which the zstd-jni codec and earlier versions of the Java codec
+read, set `hbase.io.compress.zstd.format` to `block`:
+
+```xml
+<property>
+  <name>hbase.io.compress.zstd.format</name>
+  <value>block</value>
+</property>
+```
+
+Use `block` while any server or client that reads the data may still use the zstd-jni codec or an
+earlier version of the Java codec, for example during a rolling upgrade from a release whose Java
+codec wrote only the block framing, and for RPC cell block compression between clients and servers
+of different versions. Neither codec uses Zstandard dictionaries: data written by the zstd-jni
+codec with `hbase.io.compress.zstd.dictionary` set can only be read by the zstd-jni codec.
 
 #### CompressionTest
 
