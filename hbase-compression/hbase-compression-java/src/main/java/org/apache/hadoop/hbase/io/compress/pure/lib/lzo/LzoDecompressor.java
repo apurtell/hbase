@@ -130,9 +130,13 @@ public class LzoDecompressor implements Decompressor {
     outputBuffer.position(outputBuffer.position() + written);
   }
 
+  /**
+   * Checks that {@code [offset, offset + length)} lies within the array, without computing the end,
+   * which can overflow an int.
+   */
   private static void verifyRange(byte[] data, int offset, int length) {
     requireNonNull(data, "data is null");
-    if (offset < 0 || length < 0 || offset + length > data.length) {
+    if (offset < 0 || length < 0 || length > data.length - offset) {
       throw new IllegalArgumentException(format(
         "Invalid offset or length (%s, %s) in array of length %s", offset, length, data.length));
     }

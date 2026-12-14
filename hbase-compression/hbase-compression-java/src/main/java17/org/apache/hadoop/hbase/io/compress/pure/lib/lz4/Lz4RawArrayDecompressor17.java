@@ -164,7 +164,8 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
       return -1;
     }
 
-    // The limits cannot overflow: both are at least -FAST_OUTPUT_MARGIN
+    // The caller has checked that both ranges lie within their arrays, so the limits are between 0
+    // and the array lengths, and these differences cannot overflow
     final int fastInputLimit = inputLimit - FAST_INPUT_MARGIN;
     final int fastOutputLimit = outputLimit - FAST_OUTPUT_MARGIN;
     int ip = inputOffset;
