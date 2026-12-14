@@ -35,7 +35,6 @@ import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
 import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.DictionaryCache;
 import org.apache.hadoop.hbase.util.Pair;
-import org.apache.hadoop.io.compress.BlockCompressorStream;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.CompressionInputStream;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
@@ -126,7 +125,7 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out, Compressor c)
     throws IOException {
-    return new BlockCompressorStream(out, c, bufferSize,
+    return new ZstdBlockCompressorStream(out, c, bufferSize,
       (int) Zstd.compressBound(bufferSize) - bufferSize); // overhead only
   }
 

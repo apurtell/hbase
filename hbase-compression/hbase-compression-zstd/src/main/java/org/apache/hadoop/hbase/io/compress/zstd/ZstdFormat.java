@@ -39,12 +39,13 @@ import org.apache.yetus.audience.InterfaceAudience;
  * format, and the four bytes are its first block length. Read as a big-endian block length, the
  * magic numbers are 0x28B52FFD = 682,962,941 and 0x502A4D18 = 1,344,949,528 to 0x5F2A4D18 =
  * 1,596,607,768, all more than 2^29 = 536,870,912. A block holds at most the codec's buffer size of
- * data, 256 KiB by default, or the data of one larger write to the block compressor stream, and
- * HBase writes far less than 2^29 bytes at once: an HFile block is about the configured block size,
- * 64 KiB by default, or one cell if that is larger; a WAL value is one cell value; an RPC cell
- * block is written cell by cell; and a cell is limited by {@code hbase.server.keyvalue.maxsize}, 10
- * MiB by default, and must arrive in an RPC no larger than {@code hbase.ipc.max.request.size}, 256
- * MiB by default.
+ * data, 256 KiB by default, or the data of one larger write to the block compressor stream. The
+ * codec's block compressor stream refuses a write of {@link #MAX_BLOCK_LENGTH} bytes or more, and a
+ * buffer size larger than that, so every block length it writes is less than 2^29. HBase writes far
+ * less than that at once: an HFile block is about the configured block size, 64 KiB by default, or
+ * one cell if that is larger; a WAL value is one cell value; an RPC cell block is written cell by
+ * cell; and a cell is limited by {@code hbase.server.keyvalue.maxsize}, 10 MiB by default, and must
+ * arrive in an RPC no larger than {@code hbase.ipc.max.request.size}, 256 MiB by default.
  */
 @InterfaceAudience.Private
 final class ZstdFormat {
@@ -58,6 +59,9 @@ final class ZstdFormat {
   /** The skippable frame magic numbers, 0x184D2A50 to 0x184D2A5F, without their low four bits. */
   static final int SKIPPABLE_MAGIC = 0x184D2A50;
   static final int SKIPPABLE_MAGIC_MASK = 0xFFFFFFF0;
+
+  /** The length of the smallest block the codec does not write, 2^29 bytes. */
+  static final int MAX_BLOCK_LENGTH = 1 << 29;
 
   /**
    * The base two logarithm of the largest window a frame may declare when it is read by the
