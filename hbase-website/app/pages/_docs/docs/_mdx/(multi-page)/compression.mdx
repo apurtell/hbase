@@ -314,7 +314,7 @@ The available codec implementation options are:
 | SNAPPY | org.apache.hadoop.hbase.io.compress.xerial.SnappyCodec        | Implemented with [snappy-java](https://github.com/xerial/snappy-java), not in the shaded artifacts                            |
 | ZSTD   | org.apache.hadoop.io.compress.ZStandardCodec                  | Hadoop native codec                                                                                                           |
 | ZSTD   | org.apache.hadoop.hbase.io.compress.pure.ZstdCodec   | Pure Java implementation, supports all compression levels, reads both ZSTD formats, see ZSTD Data Formats below              |
-| ZSTD   | org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec            | Implemented with [zstd-jni](https://github.com/luben/zstd-jni), supports all compression levels, supports custom dictionaries |
+| ZSTD   | org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec            | Implemented with [zstd-jni](https://github.com/luben/zstd-jni), supports all compression levels, supports custom dictionaries, reads both ZSTD formats |
 
 Specify which codec implementation option you prefer for a given compression algorithm
 in site configuration, like so:
@@ -543,10 +543,9 @@ configuration at any other, so the level can be changed at any time; it applies 
 after the change.
 
 Lower levels trade compressed size for speed and higher levels the reverse, as with the Zstandard
-library. At equal levels the two codecs produce output of the same size, apart from a 4 byte
-content checksum that the Java codec adds to each block. The zstd-jni codec currently compresses
-faster than the Java codec at every level; measure on your own hardware and data if compression
-speed matters to you.
+library. At equal levels the two codecs produce output of about the same size. The zstd-jni codec
+currently compresses faster than the Java codec at every level; measure on your own hardware and
+data if compression speed matters to you.
 
 #### ZSTD Data Formats
 
@@ -556,13 +555,13 @@ Zstandard data in HBase is in one of two formats. HBase's Zstandard codecs, the 
 block stream framing. Hadoop's codec, `org.apache.hadoop.io.compress.ZStandardCodec`, writes plain
 Zstandard frames.
 
-HBase's Java codec reads both formats, whatever it is configured to write. It tells them apart
-from the first four bytes of each HFile block, WAL value and RPC cell block, so data written by any
-of these codecs can be read after changing to the Java codec, with no configuration.
+Both HBase codecs read both formats: the Java codec whatever it is configured to write, and the
+zstd-jni codec, which writes the block stream framing. They tell the formats apart from the first
+four bytes of each HFile block, WAL value and RPC cell block, with no configuration.
 
 The Java codec writes the block stream framing by default. The plain frame format is for
-interoperation with data written by Hadoop's codec: to have the Java codec write plain Zstandard
-frames, which Hadoop's codec reads, set `hbase.io.compress.zstd.format` to `frame`:
+interoperation with data written by Hadoop's codec. To have the Java codec write plain Zstandard
+frames, set `hbase.io.compress.zstd.format` to `frame`:
 
 ```xml
 <property>
@@ -571,9 +570,21 @@ frames, which Hadoop's codec reads, set `hbase.io.compress.zstd.format` to `fram
 </property>
 ```
 
-The Java codec writes the format this setting selects, and nothing else changes it. Neither
-Hadoop's codec nor the Java codec uses Zstandard dictionaries: data written by the zstd-jni codec
-with `hbase.io.compress.zstd.dictionary` set can only be read by the zstd-jni codec.
+The Java codec writes the format this setting selects, and nothing else changes it. In the frame
+format, each HFile block, WAL value and RPC cell block is one Zstandard frame. A frame whose data
+fits the buffer size, `hbase.io.compress.zstd.buffersize`, 256 KiB by default, records its content
+size; a larger one is written in chunks of the buffer size and records none.
+
+In the block stream framing, and in the frame format when the data fits the buffer, every frame
+the Java codec writes with data records its content size in a four byte field. A frame carries a
+4 byte content checksum only when `hbase.io.compress.zstd.checksum` is set to `true`; it is `false`
+by default. The Java codec verifies the content checksum of every frame that carries one, and the
+content size of every frame that records one.
+
+The zstd-jni codec uses a Zstandard dictionary when `hbase.io.compress.zstd.dictionary` is set: it
+writes and reads the block stream framing with the dictionary, and reads plain frames without one.
+The Java codec ignores the setting: it writes frames that need no dictionary, and fails to read
+frames that need one.
 
 #### CompressionTest
 
