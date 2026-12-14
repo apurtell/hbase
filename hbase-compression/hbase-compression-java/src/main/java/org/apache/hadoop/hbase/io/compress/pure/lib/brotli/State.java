@@ -9,7 +9,6 @@
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
-import java.io.InputStream;
 import org.apache.yetus.audience.InterfaceAudience;
 
 @InterfaceAudience.Private
@@ -77,22 +76,16 @@ final class State {
   int outputUsed;
   int ringBufferBytesWritten;
   int ringBufferBytesReady;
-  int isEager;
-  int isLargeWindow;
 
-  // Compound dictionary
-  int cdNumChunks;
-  int cdTotalSize;
-  int cdBrIndex;
-  int cdBrOffset;
-  int cdBrLength;
-  int cdBrCopied;
-  byte[][] cdChunks;
-  int[] cdChunkOffsets;
-  int cdBlockBits;
-  byte[] cdBlockMap;
+  /** The input: the bit reader reads the stream from input[inputPos, inputLimit). */
+  byte[] input;
+  int inputPos;
+  int inputLimit;
 
-  InputStream input = Utils.makeEmptyInput(); // BitReader
+  /** The most the stream may decompress to; the meta-block lengths it declares are checked. */
+  long outputLimit;
+  /** The sum of the lengths of the meta-blocks read so far, metadata excluded. */
+  long declaredOutput;
 
   State() {
     this.ringBuffer = new byte[0];

@@ -2140,7 +2140,6 @@
               <!-- MIT: the Brotli Java decoder, https://github.com/google/brotli/blob/master/LICENSE -->
               <exclude>**/pure/lib/brotli/BitReader.java</exclude>
               <exclude>**/pure/lib/brotli/BrotliError.java</exclude>
-              <exclude>**/pure/lib/brotli/BrotliInputStream.java</exclude>
               <exclude>**/pure/lib/brotli/BrotliRuntimeException.java</exclude>
               <exclude>**/pure/lib/brotli/Context.java</exclude>
               <exclude>**/pure/lib/brotli/Decode.java</exclude>

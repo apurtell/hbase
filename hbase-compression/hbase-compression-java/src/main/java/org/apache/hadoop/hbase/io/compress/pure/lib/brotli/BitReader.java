@@ -25,13 +25,11 @@ import org.apache.yetus.audience.InterfaceAudience;
 @InterfaceAudience.Private
 final class BitReader {
 
-  // Possible values: {5, 6}. 5 corresponds to 32-bit build, 6 to 64-bit. This value is used for
-  // JIT conditional compilation.
-  private static final int LOG_BITNESS = Utils.getLogBintness();
+  // 6: the accumulator is a long, and the input is read into it 32 bits at a time.
+  private static final int LOG_BITNESS = 6;
 
-  // Not only Java compiler prunes "if (const false)" code, but JVM as well.
-  // Code under "if (BIT_READER_DEBUG != 0)" have zero performance impact (outside unit tests).
-  private static final int BIT_READER_DEBUG = Utils.isDebugMode();
+  // Code under "if (BIT_READER_DEBUG != 0)" is pruned by the compiler.
+  private static final int BIT_READER_DEBUG = 0;
 
   static final int BITNESS = 1 << LOG_BITNESS;
 
@@ -104,6 +102,25 @@ final class BitReader {
     }
     if ((endOfStream != 0) && (byteOffset != s.tailBytes)) {
       return Utils.makeError(s, BROTLI_ERROR_UNUSED_BYTES_AFTER_END);
+    }
+    return BROTLI_OK;
+  }
+
+  /**
+   * Checks, at the end of a stream, that the input holds no bytes after it, neither in the buffer
+   * nor still to be read into it.
+   */
+  static int checkEndOfInput(State s) {
+    if (s.endOfStreamReached != 0) {
+      return checkHealth(s, 1);
+    }
+    final int byteOffset = (s.halfOffset << LOG_HALF_SIZE) + ((s.bitOffset + 7) >> 3) - BYTENESS;
+    final long unused = (long) (s.inputLimit - s.inputPos) + CAPACITY - byteOffset;
+    if (unused > 0) {
+      return Utils.makeError(s, BROTLI_ERROR_UNUSED_BYTES_AFTER_END);
+    }
+    if (unused < 0) {
+      return Utils.makeError(s, BROTLI_ERROR_READ_AFTER_END);
     }
     return BROTLI_OK;
   }

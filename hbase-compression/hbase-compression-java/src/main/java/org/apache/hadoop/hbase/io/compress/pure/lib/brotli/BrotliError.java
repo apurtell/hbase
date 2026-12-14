@@ -13,7 +13,7 @@ import org.apache.yetus.audience.InterfaceAudience;
 
 /** Possible errors from decoder. */
 @InterfaceAudience.Private
-public final class BrotliError {
+final class BrotliError {
   /** Success; anything greater is also success. */
   public static final int BROTLI_OK = 0;
   /** Success; decoder has finished decompressing the input. */
@@ -57,6 +57,8 @@ public final class BrotliError {
   public static final int BROTLI_ERROR_UNUSED_BYTES_AFTER_END = BROTLI_ERROR - 16;
   /** Stream error: unused Huffman space. */
   public static final int BROTLI_ERROR_UNUSED_HUFFMAN_SPACE = BROTLI_ERROR - 17;
+  /** Stream error: the meta-blocks declare more output than the output limit. */
+  public static final int BROTLI_ERROR_OUTPUT_LIMIT = BROTLI_ERROR - 18;
 
   /** Exception code threshold. */
   public static final int BROTLI_PANIC = -21;
@@ -78,6 +80,50 @@ public final class BrotliError {
   public static final int BROTLI_PANIC_UNREACHABLE = BROTLI_PANIC - 8;
   /** Exception: unaligned copy bytes. */
   public static final int BROTLI_PANIC_UNALIGNED_COPY_BYTES = BROTLI_PANIC - 9;
+
+  /** A description of an error code, for exception messages. */
+  static String describe(int code) {
+    switch (code) {
+      case BROTLI_ERROR_CORRUPTED_CODE_LENGTH_TABLE:
+        return "corrupted code length table";
+      case BROTLI_ERROR_CORRUPTED_CONTEXT_MAP:
+        return "corrupted context map";
+      case BROTLI_ERROR_CORRUPTED_HUFFMAN_CODE_HISTOGRAM:
+        return "corrupted Huffman code histogram";
+      case BROTLI_ERROR_CORRUPTED_PADDING_BITS:
+        return "corrupted padding bits";
+      case BROTLI_ERROR_CORRUPTED_RESERVED_BIT:
+        return "corrupted reserved bit";
+      case BROTLI_ERROR_DUPLICATE_SIMPLE_HUFFMAN_SYMBOL:
+        return "duplicate simple Huffman symbol";
+      case BROTLI_ERROR_EXUBERANT_NIBBLE:
+        return "exuberant nibble";
+      case BROTLI_ERROR_INVALID_BACKWARD_REFERENCE:
+        return "invalid backward reference";
+      case BROTLI_ERROR_INVALID_METABLOCK_LENGTH:
+        return "invalid meta-block length";
+      case BROTLI_ERROR_INVALID_WINDOW_BITS:
+        return "invalid or unsupported window bits";
+      case BROTLI_ERROR_NEGATIVE_DISTANCE:
+        return "negative distance";
+      case BROTLI_ERROR_READ_AFTER_END:
+        return "read after the end of the input";
+      case BROTLI_ERROR_READ_FAILED:
+        return "read failed";
+      case BROTLI_ERROR_SYMBOL_OUT_OF_RANGE:
+        return "symbol out of range";
+      case BROTLI_ERROR_TRUNCATED_INPUT:
+        return "truncated input";
+      case BROTLI_ERROR_UNUSED_BYTES_AFTER_END:
+        return "unused bytes after the end of the stream";
+      case BROTLI_ERROR_UNUSED_HUFFMAN_SPACE:
+        return "unused Huffman space";
+      case BROTLI_ERROR_OUTPUT_LIMIT:
+        return "the stream declares more output than the output space";
+      default:
+        return "error code " + code;
+    }
+  }
 
   /** Non-instantiable. */
   private BrotliError() {

@@ -19,17 +19,15 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BR
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_ERROR_INVALID_METABLOCK_LENGTH;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_ERROR_INVALID_WINDOW_BITS;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_ERROR_NEGATIVE_DISTANCE;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_ERROR_OUTPUT_LIMIT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_ERROR_SYMBOL_OUT_OF_RANGE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_ERROR_UNUSED_HUFFMAN_SPACE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_OK;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_OK_DONE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_OK_NEED_MORE_OUTPUT;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_ALREADY_CLOSED;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_MAX_DISTANCE_TOO_SMALL;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_STATE_NOT_FRESH;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_STATE_NOT_INITIALIZED;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_STATE_NOT_UNINITIALIZED;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_TOO_MANY_DICTIONARY_CHUNKS;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_UNEXPECTED_STATE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_UNREACHABLE;
 
@@ -41,13 +39,6 @@ import org.apache.yetus.audience.InterfaceAudience;
  */
 @InterfaceAudience.Private
 final class Decode {
-
-  static final int MIN_LARGE_WINDOW_BITS = 10;
-  /*
-   * Maximum was chosen to be 30 to allow efficient decoder implementation. Format allows bigger
-   * window, but Java does not support 2G+ arrays.
-   */
-  static final int MAX_LARGE_WINDOW_BITS = 30;
 
   // ----------------------------------------------------------------------------
   // RunningState
@@ -64,10 +55,8 @@ final class Decode {
   private static final int COPY_LOOP = 8;
   private static final int USE_DICTIONARY = 9;
   private static final int FINISHED = 10;
-  private static final int CLOSED = 11;
   private static final int INIT_WRITE = 12;
   private static final int WRITE = 13;
-  private static final int COPY_FROM_COMPOUND_DICTIONARY = 14;
 
   private static final int DEFAULT_CODE_LENGTH = 8;
   private static final int CODE_LENGTH_REPEAT_CODE = 16;
@@ -77,7 +66,6 @@ final class Decode {
   private static final int LITERAL_CONTEXT_BITS = 6;
   private static final int DISTANCE_CONTEXT_BITS = 2;
 
-  private static final int CD_BLOCK_MAP_BITS = 8;
   private static final int HUFFMAN_TABLE_BITS = 8;
   private static final int HUFFMAN_TABLE_MASK = 0xFF;
 
@@ -115,7 +103,6 @@ final class Decode {
   static final int MAX_TRANSFORMED_WORD_LENGTH = 5 + 24 + 8;
 
   private static final int MAX_DISTANCE_BITS = 24;
-  private static final int MAX_LARGE_WINDOW_DISTANCE_BITS = 62;
 
   /**
    * Safe distance limit. Limit ((1 << 31) - 4) allows safe distance calculation without overflows,
@@ -219,15 +206,6 @@ final class Decode {
    * @return -1 if header is invalid
    */
   private static int decodeWindowBits(State s) {
-    /*
-     * Change the meaning of flag. Before that step it means "decoder must be capable of reading
-     * "large-window" brotli stream. After this step it means that "large-window" feature is
-     * actually detected. Despite the window size could be same as before (lgwin = 10..24), encoded
-     * distances are allowed to be much greater, thus bigger dictionary could be used.
-     */
-    final int largeWindowEnabled = s.isLargeWindow;
-    s.isLargeWindow = 0;
-
     BitReader.fillBitWindow(s);
     if (BitReader.readFewBits(s, 1) == 0) {
       return 16;
@@ -239,21 +217,8 @@ final class Decode {
     n = BitReader.readFewBits(s, 3);
     if (n != 0) {
       if (n == 1) {
-        if (largeWindowEnabled == 0) {
-          /* Reserved value in regular brotli stream. */
-          return -1;
-        }
-        s.isLargeWindow = 1;
-        /* Check "reserved" bit for future (post-large-window) extensions. */
-        if (BitReader.readFewBits(s, 1) == 1) {
-          return -1;
-        }
-        n = BitReader.readFewBits(s, 6);
-        if (n < MIN_LARGE_WINDOW_BITS || n > MAX_LARGE_WINDOW_BITS) {
-          /* Encoded window bits value is too small or too big. */
-          return -1;
-        }
-        return n;
+        /* Large window stream, which is not supported, or reserved value. */
+        return -1;
       }
       return 8 + n;
     }
@@ -261,55 +226,20 @@ final class Decode {
   }
 
   /**
-   * Switch decoder to "eager" mode. In "eager" mode decoder returns as soon as there is enough data
-   * to fill output buffer.
-   * @param s initialized state, before any read is performed
-   * @return {@link BROTLI_OK} on success; otherwise an error code
+   * Associates the input {@code input[offset, offset + length)} and the output limit with a new
+   * decoder state.
+   * @param s           uninitialized state without associated input
+   * @param outputLimit the most the stream may decompress to; a stream whose meta-blocks declare
+   *                    more is malformed
    */
-  static int enableEagerOutput(State s) {
-    if (s.runningState != INITIALIZED) {
-      return Utils.makeError(s, BROTLI_PANIC_STATE_NOT_FRESH);
-    }
-    s.isEager = 1;
-    return BROTLI_OK;
-  }
-
-  static int enableLargeWindow(State s) {
-    if (s.runningState != INITIALIZED) {
-      return Utils.makeError(s, BROTLI_PANIC_STATE_NOT_FRESH);
-    }
-    s.isLargeWindow = 1;
-    return BROTLI_OK;
-  }
-
-  // TODO(eustas): do we need byte views?
-  static int attachDictionaryChunk(State s, byte[] data) {
-    if (s.runningState != INITIALIZED) {
-      return Utils.makeError(s, BROTLI_PANIC_STATE_NOT_FRESH);
-    }
-    if (s.cdNumChunks == 0) {
-      s.cdChunks = new byte[16][];
-      s.cdChunkOffsets = new int[16];
-      s.cdBlockBits = -1;
-    }
-    if (s.cdNumChunks == 15) {
-      return Utils.makeError(s, BROTLI_PANIC_TOO_MANY_DICTIONARY_CHUNKS);
-    }
-    s.cdChunks[s.cdNumChunks] = data;
-    s.cdNumChunks++;
-    s.cdTotalSize += data.length;
-    s.cdChunkOffsets[s.cdNumChunks] = s.cdTotalSize;
-    return BROTLI_OK;
-  }
-
-  /**
-   * Associate input with decoder state.
-   * @param s uninitialized state without associated input
-   */
-  static int initState(State s) {
+  static int initState(State s, byte[] input, int offset, int length, long outputLimit) {
     if (s.runningState != UNINITIALIZED) {
       return Utils.makeError(s, BROTLI_PANIC_STATE_NOT_UNINITIALIZED);
     }
+    s.input = input;
+    s.inputPos = offset;
+    s.inputLimit = offset + length;
+    s.outputLimit = outputLimit;
     /* 6 trees + 1 extra "offset" slot to simplify table decoding logic. */
     s.blockTrees = new int[7 + 3 * (HUFFMAN_TABLE_SIZE_258 + HUFFMAN_TABLE_SIZE_26)];
     s.blockTrees[0] = 7;
@@ -329,14 +259,24 @@ final class Decode {
     return BROTLI_OK;
   }
 
-  static int close(State s) {
-    if (s.runningState == UNINITIALIZED) {
-      return Utils.makeError(s, BROTLI_PANIC_STATE_NOT_INITIALIZED);
-    }
-    if (s.runningState > 0) {
-      s.runningState = CLOSED;
-    }
-    return BROTLI_OK;
+  /**
+   * Decodes into {@code output[offset, offset + length)}.
+   * @return {@link BrotliError#BROTLI_OK_DONE} if the stream ended,
+   *         {@link BrotliError#BROTLI_OK_NEED_MORE_OUTPUT} if the output is full and the stream has
+   *         more; errors are thrown
+   */
+  static int decompressInto(State s, byte[] output, int offset, int length) {
+    s.output = output;
+    s.outputOffset = offset;
+    s.outputLength = length;
+    s.outputUsed = 0;
+    return decompress(s);
+  }
+
+  /** Drops the references to the caller's input and output. */
+  static void detach(State s) {
+    s.input = null;
+    s.output = null;
   }
 
   /**
@@ -829,6 +769,10 @@ final class Decode {
     if (s.isMetadata != 0) {
       return BROTLI_OK;
     }
+    s.declaredOutput += s.metaBlockLength;
+    if (s.declaredOutput > s.outputLimit) {
+      return Utils.makeError(s, BROTLI_ERROR_OUTPUT_LIMIT);
+    }
     s.expectedTotalSize += s.metaBlockLength;
     if (s.expectedTotalSize > 1 << 30) {
       s.expectedTotalSize = 1 << 30;
@@ -990,16 +934,6 @@ final class Decode {
     int distanceAlphabetSizeMax = calculateDistanceAlphabetSize(s.distancePostfixBits,
       s.numDirectDistanceCodes, MAX_DISTANCE_BITS);
     int distanceAlphabetSizeLimit = distanceAlphabetSizeMax;
-    if (s.isLargeWindow == 1) {
-      distanceAlphabetSizeMax = calculateDistanceAlphabetSize(s.distancePostfixBits,
-        s.numDirectDistanceCodes, MAX_LARGE_WINDOW_DISTANCE_BITS);
-      result = calculateDistanceAlphabetLimit(s, MAX_ALLOWED_DISTANCE, s.distancePostfixBits,
-        s.numDirectDistanceCodes);
-      if (result < BROTLI_OK) {
-        return result;
-      }
-      distanceAlphabetSizeLimit = result;
-    }
     s.distanceTreeGroup =
       new int[huffmanTreeGroupAllocSize(distanceAlphabetSizeLimit, numDistTrees)];
     result = decodeHuffmanTreeGroup(distanceAlphabetSizeMax, distanceAlphabetSizeLimit,
@@ -1071,10 +1005,10 @@ final class Decode {
       s.ringBufferBytesWritten += toWrite;
     }
 
-    if (s.outputUsed < s.outputLength) {
-      return BROTLI_OK;
+    if (s.ringBufferBytesWritten < s.ringBufferBytesReady) {
+      return BROTLI_OK_NEED_MORE_OUTPUT;
     }
-    return BROTLI_OK_NEED_MORE_OUTPUT;
+    return BROTLI_OK;
   }
 
   private static int huffmanTreeGroupAllocSize(int alphabetSizeLimit, int n) {
@@ -1098,128 +1032,44 @@ final class Decode {
 
   // Returns offset in ringBuffer that should trigger WRITE when filled.
   private static int calculateFence(State s) {
-    int result = s.ringBufferSize;
-    if (s.isEager != 0) {
-      result = Utils.min(result, s.ringBufferBytesWritten + s.outputLength - s.outputUsed);
-    }
-    return result;
+    return s.ringBufferSize;
   }
 
   private static int doUseDictionary(State s, int fence) {
     if (s.distance > MAX_ALLOWED_DISTANCE) {
       return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
     }
-    final int address = s.distance - s.maxDistance - 1 - s.cdTotalSize;
-    if (address < 0) {
-      final int result = initializeCompoundDictionaryCopy(s, -address - 1, s.copyLength);
-      if (result < BROTLI_OK) {
-        return result;
-      }
-      s.runningState = COPY_FROM_COMPOUND_DICTIONARY;
-    } else {
-      // Force lazy dictionary initialization.
-      final ByteBuffer dictionaryData = Dictionary.getData();
-      final int wordLength = s.copyLength;
-      if (wordLength > Dictionary.MAX_DICTIONARY_WORD_LENGTH) {
-        return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
-      }
-      final int shift = Dictionary.sizeBits(wordLength);
-      if (shift == 0) {
-        return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
-      }
-      int offset = Dictionary.offset(wordLength);
-      final int mask = (1 << shift) - 1;
-      final int wordIdx = address & mask;
-      final int transformIdx = address >> shift;
-      offset += wordIdx * wordLength;
-      final Transform.Transforms transforms = Transform.RFC_TRANSFORMS;
-      if (transformIdx >= transforms.numTransforms) {
-        return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
-      }
-      final int len = Transform.transformDictionaryWord(s.ringBuffer, s.pos, dictionaryData, offset,
-        wordLength, transforms, transformIdx);
-      s.pos += len;
-      s.metaBlockLength -= len;
-      if (s.pos >= fence) {
-        s.nextRunningState = MAIN_LOOP;
-        s.runningState = INIT_WRITE;
-        return BROTLI_OK;
-      }
-      s.runningState = MAIN_LOOP;
-    }
-    return BROTLI_OK;
-  }
-
-  private static void initializeCompoundDictionary(State s) {
-    s.cdBlockMap = new byte[1 << CD_BLOCK_MAP_BITS];
-    int blockBits = CD_BLOCK_MAP_BITS;
-    // If this function is executed, then s.cdTotalSize > 0.
-    while (((s.cdTotalSize - 1) >> blockBits) != 0) {
-      blockBits++;
-    }
-    blockBits -= CD_BLOCK_MAP_BITS;
-    s.cdBlockBits = blockBits;
-    int cursor = 0;
-    int index = 0;
-    while (cursor < s.cdTotalSize) {
-      while (s.cdChunkOffsets[index + 1] < cursor) {
-        index++;
-      }
-      s.cdBlockMap[cursor >> blockBits] = (byte) index;
-      cursor += 1 << blockBits;
-    }
-  }
-
-  private static int initializeCompoundDictionaryCopy(State s, int address, int length) {
-    if (s.cdBlockBits == -1) {
-      initializeCompoundDictionary(s);
-    }
-    int index = (int) s.cdBlockMap[address >> s.cdBlockBits];
-    while (address >= s.cdChunkOffsets[index + 1]) {
-      index++;
-    }
-    if (s.cdTotalSize > address + length) {
+    final int address = s.distance - s.maxDistance - 1;
+    // Force lazy dictionary initialization.
+    final ByteBuffer dictionaryData = Dictionary.getData();
+    final int wordLength = s.copyLength;
+    if (wordLength > Dictionary.MAX_DICTIONARY_WORD_LENGTH) {
       return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
     }
-    /* Update the recent distances cache */
-    s.distRbIdx = (s.distRbIdx + 1) & 0x3;
-    s.rings[s.distRbIdx] = s.distance;
-    s.metaBlockLength -= length;
-    s.cdBrIndex = index;
-    s.cdBrOffset = address - s.cdChunkOffsets[index];
-    s.cdBrLength = length;
-    s.cdBrCopied = 0;
-    return BROTLI_OK;
-  }
-
-  private static int copyFromCompoundDictionary(State s, int fence) {
-    int pos = s.pos;
-    final int origPos = pos;
-    while (s.cdBrLength != s.cdBrCopied) {
-      final int space = fence - pos;
-      final int chunkLength = s.cdChunkOffsets[s.cdBrIndex + 1] - s.cdChunkOffsets[s.cdBrIndex];
-      final int remChunkLength = chunkLength - s.cdBrOffset;
-      int length = s.cdBrLength - s.cdBrCopied;
-      if (length > remChunkLength) {
-        length = remChunkLength;
-      }
-      if (length > space) {
-        length = space;
-      }
-      Utils.copyBytes(s.ringBuffer, pos, s.cdChunks[s.cdBrIndex], s.cdBrOffset,
-        s.cdBrOffset + length);
-      pos += length;
-      s.cdBrOffset += length;
-      s.cdBrCopied += length;
-      if (length == remChunkLength) {
-        s.cdBrIndex++;
-        s.cdBrOffset = 0;
-      }
-      if (pos >= fence) {
-        break;
-      }
+    final int shift = Dictionary.sizeBits(wordLength);
+    if (shift == 0) {
+      return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
     }
-    return pos - origPos;
+    int offset = Dictionary.offset(wordLength);
+    final int mask = (1 << shift) - 1;
+    final int wordIdx = address & mask;
+    final int transformIdx = address >> shift;
+    offset += wordIdx * wordLength;
+    final Transform.Transforms transforms = Transform.RFC_TRANSFORMS;
+    if (transformIdx >= transforms.numTransforms) {
+      return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
+    }
+    final int len = Transform.transformDictionaryWord(s.ringBuffer, s.pos, dictionaryData, offset,
+      wordLength, transforms, transformIdx);
+    s.pos += len;
+    s.metaBlockLength -= len;
+    if (s.pos >= fence) {
+      s.nextRunningState = MAIN_LOOP;
+      s.runningState = INIT_WRITE;
+      return BROTLI_OK;
+    }
+    s.runningState = MAIN_LOOP;
+    return BROTLI_OK;
   }
 
   /**
@@ -1233,9 +1083,6 @@ final class Decode {
     }
     if (s.runningState < 0) {
       return Utils.makeError(s, BROTLI_PANIC_UNEXPECTED_STATE);
-    }
-    if (s.runningState == CLOSED) {
-      return Utils.makeError(s, BROTLI_PANIC_ALREADY_CLOSED);
     }
     if (s.runningState == INITIALIZED) {
       final int windowBits = decodeWindowBits(s);
@@ -1481,16 +1328,6 @@ final class Decode {
           }
           continue;
 
-        case COPY_FROM_COMPOUND_DICTIONARY:
-          s.pos += copyFromCompoundDictionary(s, fence);
-          if (s.pos >= fence) {
-            s.nextRunningState = COPY_FROM_COMPOUND_DICTIONARY;
-            s.runningState = INIT_WRITE;
-            return BROTLI_OK_NEED_MORE_OUTPUT;
-          }
-          s.runningState = MAIN_LOOP;
-          continue;
-
         case READ_METADATA:
           while (s.metaBlockLength > 0) {
             if (s.halfOffset > BitReader.HALF_WATERLINE) {
@@ -1553,7 +1390,7 @@ final class Decode {
     if (result != BROTLI_OK) {
       return result;
     }
-    result = BitReader.checkHealth(s, 1);
+    result = BitReader.checkEndOfInput(s);
     if (result != BROTLI_OK) {
       return result;
     }

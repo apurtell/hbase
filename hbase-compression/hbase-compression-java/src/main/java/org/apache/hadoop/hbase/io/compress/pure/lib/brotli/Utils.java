@@ -9,13 +9,9 @@
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
-import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_ERROR_READ_FAILED;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_OK;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
@@ -75,21 +71,18 @@ final class Utils {
     System.arraycopy(bytes, start, bytes, target, end - start);
   }
 
+  /**
+   * Copies up to {@code length} bytes of the input into {@code dst}.
+   * @return the number of bytes copied, or -1 at the end of the input
+   */
   static int readInput(State s, byte[] dst, int offset, int length) {
-    try {
-      return s.input.read(dst, offset, length);
-    } catch (IOException e) {
-      return makeError(s, BROTLI_ERROR_READ_FAILED);
+    final int n = Math.min(length, s.inputLimit - s.inputPos);
+    if (n <= 0) {
+      return -1;
     }
-  }
-
-  static InputStream makeEmptyInput() {
-    return new ByteArrayInputStream(new byte[0]);
-  }
-
-  static void closeInput(State s) throws IOException {
-    s.input.close();
-    s.input = makeEmptyInput();
+    System.arraycopy(s.input, s.inputPos, dst, offset, n);
+    s.inputPos += n;
+    return n;
   }
 
   static byte[] toUsAsciiBytes(String src) {
@@ -119,17 +112,6 @@ final class Utils {
     buffer.flip();
   }
 
-  static int isDebugMode() {
-    boolean assertsEnabled = Boolean.parseBoolean(System.getProperty("BROTLI_ENABLE_ASSERTS"));
-    return assertsEnabled ? 1 : 0;
-  }
-
-  // See BitReader.LOG_BITNESS
-  static int getLogBintness() {
-    boolean isLongExpensive = Boolean.parseBoolean(System.getProperty("BROTLI_32_BIT_CPU"));
-    return isLongExpensive ? 5 : 6;
-  }
-
   static int shr32(int x, int y) {
     return x >>> y;
   }
@@ -149,11 +131,10 @@ final class Utils {
     if (s.runningState >= 0) {
       s.runningState = code; // Only the first error is remembered.
     }
-    // TODO(eustas): expand codes to messages, if ever necessary.
     if (code <= BROTLI_PANIC) {
-      throw new IllegalStateException("Brotli error code: " + code);
+      throw new IllegalStateException("Brotli decoder error: " + BrotliError.describe(code));
     }
-    throw new BrotliRuntimeException("Error code: " + code);
+    throw new BrotliRuntimeException(BrotliError.describe(code));
   }
 
   /** Non-instantiable. */
