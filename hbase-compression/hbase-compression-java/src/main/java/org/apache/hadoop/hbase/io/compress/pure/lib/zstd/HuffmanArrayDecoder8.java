@@ -108,17 +108,17 @@ final class HuffmanArrayDecoder8 implements HuffmanArrayDecoder {
       }
 
       int entry = table[(int) ((bits << consumed) >>> shift)];
-      int value = entry & 0xFF;
-      consumed += entry >>> 8;
+      int value = (entry >>> 8) & 0xFF;
+      consumed += entry & 0xFF;
       entry = table[(int) ((bits << consumed) >>> shift)];
-      value |= (entry & 0xFF) << 8;
-      consumed += entry >>> 8;
+      value |= entry & 0xFF00;
+      consumed += entry & 0xFF;
       entry = table[(int) ((bits << consumed) >>> shift)];
-      value |= (entry & 0xFF) << 16;
-      consumed += entry >>> 8;
+      value |= (entry & 0xFF00) << 8;
+      consumed += entry & 0xFF;
       entry = table[(int) ((bits << consumed) >>> shift)];
-      value |= entry << 24;
-      consumed += entry >>> 8;
+      value |= (entry & 0xFF00) << 16;
+      consumed += entry & 0xFF;
       MEM.putInt(output, op, value);
       op += SIZE_OF_INT;
     }
@@ -270,53 +270,53 @@ final class HuffmanArrayDecoder8 implements HuffmanArrayDecoder {
           int entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
           int entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
           int entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
-          marked1 <<= entry1 >>> 8;
-          marked2 <<= entry2 >>> 8;
-          marked3 <<= entry3 >>> 8;
-          marked4 <<= entry4 >>> 8;
-          int value1 = entry1 & 0xFF;
-          int value2 = entry2 & 0xFF;
-          int value3 = entry3 & 0xFF;
-          int value4 = entry4 & 0xFF;
+          marked1 <<= entry1;
+          marked2 <<= entry2;
+          marked3 <<= entry3;
+          marked4 <<= entry4;
+          int value1 = (entry1 >>> 8) & 0xFF;
+          int value2 = (entry2 >>> 8) & 0xFF;
+          int value3 = (entry3 >>> 8) & 0xFF;
+          int value4 = (entry4 >>> 8) & 0xFF;
 
           entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
           entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
           entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
           entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
-          marked1 <<= entry1 >>> 8;
-          marked2 <<= entry2 >>> 8;
-          marked3 <<= entry3 >>> 8;
-          marked4 <<= entry4 >>> 8;
-          value1 |= (entry1 & 0xFF) << 8;
-          value2 |= (entry2 & 0xFF) << 8;
-          value3 |= (entry3 & 0xFF) << 8;
-          value4 |= (entry4 & 0xFF) << 8;
+          marked1 <<= entry1;
+          marked2 <<= entry2;
+          marked3 <<= entry3;
+          marked4 <<= entry4;
+          value1 |= entry1 & 0xFF00;
+          value2 |= entry2 & 0xFF00;
+          value3 |= entry3 & 0xFF00;
+          value4 |= entry4 & 0xFF00;
 
           entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
           entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
           entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
           entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
-          marked1 <<= entry1 >>> 8;
-          marked2 <<= entry2 >>> 8;
-          marked3 <<= entry3 >>> 8;
-          marked4 <<= entry4 >>> 8;
-          value1 |= (entry1 & 0xFF) << 16;
-          value2 |= (entry2 & 0xFF) << 16;
-          value3 |= (entry3 & 0xFF) << 16;
-          value4 |= (entry4 & 0xFF) << 16;
+          marked1 <<= entry1;
+          marked2 <<= entry2;
+          marked3 <<= entry3;
+          marked4 <<= entry4;
+          value1 |= (entry1 & 0xFF00) << 8;
+          value2 |= (entry2 & 0xFF00) << 8;
+          value3 |= (entry3 & 0xFF00) << 8;
+          value4 |= (entry4 & 0xFF00) << 8;
 
           entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
           entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
           entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
           entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
-          marked1 <<= entry1 >>> 8;
-          marked2 <<= entry2 >>> 8;
-          marked3 <<= entry3 >>> 8;
-          marked4 <<= entry4 >>> 8;
-          value1 |= entry1 << 24;
-          value2 |= entry2 << 24;
-          value3 |= entry3 << 24;
-          value4 |= entry4 << 24;
+          marked1 <<= entry1;
+          marked2 <<= entry2;
+          marked3 <<= entry3;
+          marked4 <<= entry4;
+          value1 |= (entry1 & 0xFF00) << 16;
+          value2 |= (entry2 & 0xFF00) << 16;
+          value3 |= (entry3 & 0xFF00) << 16;
+          value4 |= (entry4 & 0xFF00) << 16;
 
           MEM.putInt(output, output1 + (round << 2), value1);
           MEM.putInt(output, output2 + (round << 2), value2);
@@ -359,53 +359,53 @@ final class HuffmanArrayDecoder8 implements HuffmanArrayDecoder {
       int entry2 = table[(int) ((bits2 << consumed2) >>> shift)];
       int entry3 = table[(int) ((bits3 << consumed3) >>> shift)];
       int entry4 = table[(int) ((bits4 << consumed4) >>> shift)];
-      int value1 = entry1 & 0xFF;
-      int value2 = entry2 & 0xFF;
-      int value3 = entry3 & 0xFF;
-      int value4 = entry4 & 0xFF;
-      consumed1 += entry1 >>> 8;
-      consumed2 += entry2 >>> 8;
-      consumed3 += entry3 >>> 8;
-      consumed4 += entry4 >>> 8;
+      int value1 = (entry1 >>> 8) & 0xFF;
+      int value2 = (entry2 >>> 8) & 0xFF;
+      int value3 = (entry3 >>> 8) & 0xFF;
+      int value4 = (entry4 >>> 8) & 0xFF;
+      consumed1 += entry1 & 0xFF;
+      consumed2 += entry2 & 0xFF;
+      consumed3 += entry3 & 0xFF;
+      consumed4 += entry4 & 0xFF;
 
       entry1 = table[(int) ((bits1 << consumed1) >>> shift)];
       entry2 = table[(int) ((bits2 << consumed2) >>> shift)];
       entry3 = table[(int) ((bits3 << consumed3) >>> shift)];
       entry4 = table[(int) ((bits4 << consumed4) >>> shift)];
-      value1 |= (entry1 & 0xFF) << 8;
-      value2 |= (entry2 & 0xFF) << 8;
-      value3 |= (entry3 & 0xFF) << 8;
-      value4 |= (entry4 & 0xFF) << 8;
-      consumed1 += entry1 >>> 8;
-      consumed2 += entry2 >>> 8;
-      consumed3 += entry3 >>> 8;
-      consumed4 += entry4 >>> 8;
+      value1 |= entry1 & 0xFF00;
+      value2 |= entry2 & 0xFF00;
+      value3 |= entry3 & 0xFF00;
+      value4 |= entry4 & 0xFF00;
+      consumed1 += entry1 & 0xFF;
+      consumed2 += entry2 & 0xFF;
+      consumed3 += entry3 & 0xFF;
+      consumed4 += entry4 & 0xFF;
 
       entry1 = table[(int) ((bits1 << consumed1) >>> shift)];
       entry2 = table[(int) ((bits2 << consumed2) >>> shift)];
       entry3 = table[(int) ((bits3 << consumed3) >>> shift)];
       entry4 = table[(int) ((bits4 << consumed4) >>> shift)];
-      value1 |= (entry1 & 0xFF) << 16;
-      value2 |= (entry2 & 0xFF) << 16;
-      value3 |= (entry3 & 0xFF) << 16;
-      value4 |= (entry4 & 0xFF) << 16;
-      consumed1 += entry1 >>> 8;
-      consumed2 += entry2 >>> 8;
-      consumed3 += entry3 >>> 8;
-      consumed4 += entry4 >>> 8;
+      value1 |= (entry1 & 0xFF00) << 8;
+      value2 |= (entry2 & 0xFF00) << 8;
+      value3 |= (entry3 & 0xFF00) << 8;
+      value4 |= (entry4 & 0xFF00) << 8;
+      consumed1 += entry1 & 0xFF;
+      consumed2 += entry2 & 0xFF;
+      consumed3 += entry3 & 0xFF;
+      consumed4 += entry4 & 0xFF;
 
       entry1 = table[(int) ((bits1 << consumed1) >>> shift)];
       entry2 = table[(int) ((bits2 << consumed2) >>> shift)];
       entry3 = table[(int) ((bits3 << consumed3) >>> shift)];
       entry4 = table[(int) ((bits4 << consumed4) >>> shift)];
-      value1 |= entry1 << 24;
-      value2 |= entry2 << 24;
-      value3 |= entry3 << 24;
-      value4 |= entry4 << 24;
-      consumed1 += entry1 >>> 8;
-      consumed2 += entry2 >>> 8;
-      consumed3 += entry3 >>> 8;
-      consumed4 += entry4 >>> 8;
+      value1 |= (entry1 & 0xFF00) << 16;
+      value2 |= (entry2 & 0xFF00) << 16;
+      value3 |= (entry3 & 0xFF00) << 16;
+      value4 |= (entry4 & 0xFF00) << 16;
+      consumed1 += entry1 & 0xFF;
+      consumed2 += entry2 & 0xFF;
+      consumed3 += entry3 & 0xFF;
+      consumed4 += entry4 & 0xFF;
 
       MEM.putInt(output, output1, value1);
       MEM.putInt(output, output2, value2);
@@ -521,15 +521,15 @@ final class HuffmanArrayDecoder8 implements HuffmanArrayDecoder {
         }
       }
       int entry = table[(int) ((bits << consumed) >>> shift)];
-      output[op++] = (byte) entry;
-      consumed += entry >>> 8;
+      output[op++] = (byte) (entry >>> 8);
+      consumed += entry & 0xFF;
     }
 
     // no more data in the bit stream, so no need to reload
     while (op < outputLimit) {
       int entry = table[(int) ((bits << consumed) >>> shift)];
-      output[op++] = (byte) entry;
-      consumed += entry >>> 8;
+      output[op++] = (byte) (entry >>> 8);
+      consumed += entry & 0xFF;
     }
 
     verify(current == start && consumed == Long.SIZE, start, "Bit stream is not fully consumed");

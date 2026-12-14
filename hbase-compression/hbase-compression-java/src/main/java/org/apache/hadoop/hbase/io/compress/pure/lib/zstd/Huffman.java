@@ -46,8 +46,9 @@ class Huffman {
   private final byte[] weights = new byte[MAX_SYMBOL + 1];
   private final int[] ranks = new int[MAX_TABLE_LOG + 1];
 
-  // Decoding table: each entry holds the symbol in its low 8 bits and the length of its code above
-  // them, so that decoding a symbol takes one table lookup
+  // Decoding table: each entry holds the length of its code in its low 8 bits and the symbol above
+  // them, so that decoding a symbol takes one table lookup, and a stream's bits can be shifted by
+  // the entry itself (a long shift uses the low 6 bits of its count, and lengths are at most 12)
   private int tableLog = -1;
   private final short[] table = new short[1 << MAX_TABLE_LOG];
 
@@ -155,7 +156,7 @@ class Huffman {
       int weight = weights[n];
       int length = ((1 << weight) >> 1) << scale;
 
-      short entry = (short) (((newTableLog + 1 - weight) << 8) | n);
+      short entry = (short) ((n << 8) | (newTableLog + 1 - weight));
       int rankStart = ranks[weight];
       Arrays.fill(table, rankStart, rankStart + length, entry);
       ranks[weight] = rankStart + length;
@@ -394,7 +395,7 @@ class Huffman {
   private static int decodeSymbol(Object outputBase, long outputAddress, long bitContainer,
     int bitsConsumed, int tableLog, short[] table) {
     int entry = table[(int) peekBitsFast(bitsConsumed, bitContainer, tableLog)];
-    MEM.putByte(outputBase, outputAddress, (byte) entry);
-    return bitsConsumed + (entry >>> 8);
+    MEM.putByte(outputBase, outputAddress, (byte) (entry >>> 8));
+    return bitsConsumed + (entry & 0xFF);
   }
 }

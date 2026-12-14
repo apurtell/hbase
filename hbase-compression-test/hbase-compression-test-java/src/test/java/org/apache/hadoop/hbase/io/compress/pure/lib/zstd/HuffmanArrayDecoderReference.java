@@ -30,7 +30,9 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
  * it can reload, and the index shift is the table log of each table. The tests decode the same
  * input with it, using the table of the input's own log, and with the decoder of the selected tier,
  * using the table {@link Huffman#readTable} builds, which must give the same output, or fail with
- * the same exception and message.
+ * the same exception and message. It also keeps the original layout of the table entries, the
+ * symbol in the low byte and the code length above it, which is the layout of the tables the tests
+ * build for it; the decoders' own tables hold the code length in the low byte.
  */
 final class HuffmanArrayDecoderReference implements HuffmanArrayDecoder {
 

@@ -79,7 +79,8 @@ public class TestHuffmanDecoderMargins {
     /**
      * The decoding table of the code at its own log, as the decoders define it: the symbols of
      * weight one first, then those of weight two, and so on, each in symbol order, each covering
-     * 2^(weight - 1) entries. Each entry holds the code length and the symbol.
+     * 2^(weight - 1) entries. Each entry holds the symbol in its low byte and the code length above
+     * it, the layout {@link HuffmanArrayDecoderReference} decodes.
      */
     short[] table() {
       int[] rankStart = rankStarts();
@@ -488,7 +489,10 @@ public class TestHuffmanDecoderMargins {
         short[] actual = Arrays.copyOf(huffman.getTable(), 1 << log);
         int scale = log - tableLog;
         for (int i = 0; i < actual.length; i++) {
-          assertEquals(expected[i >>> scale], actual[i], "entry " + i + " of log " + tableLog);
+          // the code's own table has the symbol in the low byte, the decoders' the code length
+          short e = expected[i >>> scale];
+          short swapped = (short) (((e & 0xFF) << 8) | ((e >>> 8) & 0xFF));
+          assertEquals(swapped, actual[i], "entry " + i + " of log " + tableLog);
         }
       }
     }
