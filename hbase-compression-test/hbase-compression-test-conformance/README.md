@@ -205,15 +205,25 @@ LD_LIBRARY_PATH=$HADOOP_HOME/lib/native \
 
 The report then shows the Hadoop native library as loaded, with the codecs it provides.
 
-The system property `hbase.io.compress.pure.tier` (8, 17 or 21) is set in one place, the
-surefire configuration of this module, from `-Dconformance.tier=<tier>`. It is recorded in the
-report, and its name is part of the report's name, so runs for different tiers do not overwrite
-each other. The suite itself does not depend on it.
+The Java codecs have implementation tiers for Java 8, 17 and 21 (see the README of
+`hbase-compression-java`), and one build tests every tier the JVM supports. The default
+test executions test the highest tier, and the tier executions run the suite again with each lower
+tier forced through the system property `hbase.io.compress.pure.tier`: tier 8 always,
+and tier 17 on JDK 21 or later. `-Dconformance.tier=<tier>` forces a tier in the default
+executions too.
+
+Each test class checks, before it runs, that the codecs selected the tier the execution tests,
+and fails otherwise. The codecs must be loaded from their multi-release jar: from a class
+directory, as with `mvn test` over both the codec module and this one, the multi-release overlay
+does not apply and only tier 8 is available, so the suite refuses to run, with a message saying
+why. Install the codec module first and run this module on its own, as above, or run `mvn verify`
+or `mvn install` over both.
 
 ## Reading the report
 
-Each run writes `target/conformance/report-tier-<tier>.md`, where `<tier>` is `unset` when no
-tier is given. The report starts with the environment: JVM, OS, the Hadoop version and whether
+Each run writes `target/conformance/report-tier-<tier>.md` for each tier tested, where `<tier>` is
+the tier the codecs selected. The report starts with the environment: the tier, how it was chosen
+and the jar the codecs came from, JVM, OS, the Hadoop version and whether
 libhadoop and its codecs loaded, and the versions of snappy-java, lz4-java, zstd-jni and
 aircompressor. Then come the totals and one section per algorithm. Each section has:
 

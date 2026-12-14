@@ -17,6 +17,7 @@
  */
 package org.apache.hadoop.hbase.io.compress.conformance;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -27,6 +28,7 @@ import org.apache.hadoop.hbase.io.compress.conformance.GoldenVectors.Plan;
 import org.apache.hadoop.hbase.io.compress.conformance.GoldenVectors.Vector;
 import org.apache.hadoop.hbase.testclassification.MediumTests;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -54,11 +56,21 @@ public class TestGoldenVectorsReproducible {
 
   private static final Logger LOG = LoggerFactory.getLogger(TestGoldenVectorsReproducible.class);
 
-  private final Report report =
-    new Report("7-GOLDEN-REPRODUCIBLE", "Golden vector reproducibility");
+  private Report report;
+
+  @BeforeAll
+  public void setUp() {
+    String tierProblem = Environment.tierProblem();
+    assertNull(tierProblem, tierProblem);
+    report = new Report("7-GOLDEN-REPRODUCIBLE", "Golden vector reproducibility");
+  }
 
   @AfterAll
   public void tearDown() {
+    if (report == null) {
+      // the run was refused
+      return;
+    }
     for (Algo a : Algo.values()) {
       a.getAlgorithm().reload(new Configuration());
     }

@@ -17,6 +17,7 @@
  */
 package org.apache.hadoop.hbase.io.compress.conformance;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -56,6 +57,8 @@ public abstract class ConformanceTestBase {
 
   @BeforeAll
   public void setUpReport() {
+    String tierProblem = Environment.tierProblem();
+    assertNull(tierProblem, tierProblem);
     report = new Report(order() + "-" + algo().name(), algo().name());
     report.preamble("| codec | role | class | settings | format | library | note |");
     report.preamble("|---|---|---|---|---|---|---|");
@@ -79,9 +82,15 @@ public abstract class ConformanceTestBase {
 
   @AfterAll
   public void writeReport() {
+    if (report == null) {
+      // the run was refused
+      return;
+    }
     algo().getAlgorithm().reload(new Configuration());
     Path path = report.write();
     LOG.info("{}: {}; report {}", algo(), Report.counts(report.counts()), path);
+    String tierProblem = Environment.loadedTierProblem();
+    assertNull(tierProblem, tierProblem);
   }
 
   private void run(Surface surface) {

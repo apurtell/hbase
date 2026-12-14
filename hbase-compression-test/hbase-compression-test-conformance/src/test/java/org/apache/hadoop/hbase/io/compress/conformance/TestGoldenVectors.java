@@ -18,6 +18,7 @@
 package org.apache.hadoop.hbase.io.compress.conformance;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -58,6 +59,8 @@ public class TestGoldenVectors {
 
   @BeforeAll
   public void setUp() {
+    String tierProblem = Environment.tierProblem();
+    assertNull(tierProblem, tierProblem);
     report = new Report("6-GOLDEN", "Golden vectors");
     vectors = GoldenVectors.committed();
     report.preamble("Committed vectors written by today's codecs, read with the Java codec of"
@@ -67,6 +70,10 @@ public class TestGoldenVectors {
 
   @AfterAll
   public void tearDown() {
+    if (report == null) {
+      // the run was refused
+      return;
+    }
     for (Algo a : Algo.values()) {
       a.getAlgorithm().reload(new Configuration());
     }

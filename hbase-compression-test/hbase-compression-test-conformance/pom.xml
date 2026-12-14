@@ -32,10 +32,10 @@
 
   <properties>
     <!--
-      Passed to the test JVMs as hbase.io.compress.pure.tier, which selects the
-      implementation tier of the Java codecs where that is supported. Empty means not set. Run the
-      suite once per tier with, for example, -Dconformance.tier=8. This is the only place the
-      property is set.
+      Passed to the test JVMs of the default test executions as
+      hbase.io.compress.pure.tier, which forces a lower implementation tier of the Java
+      codecs. Empty means not set: the default executions test the highest tier the JVM supports,
+      and the tier executions below test each lower tier.
     -->
     <conformance.tier/>
     <!-- Where tests write regenerated manifests and golden vectors. Empty means under target. -->
@@ -200,6 +200,14 @@
     </pluginManagement>
     <plugins>
       <!-- Testing plugins -->
+      <!--
+        The default executions test the Java codecs at the highest tier the JVM supports, or at
+        the tier given with -Dconformance.tier. The tier executions run the suite again with tier 8
+        forced; profile conformance-tier-17 adds tier 17 on JDK 21 or later. Each tier writes its
+        own report, named after the tier the codecs selected. The suite refuses to run when the
+        codecs are not loaded from their multi-release jar, so run it with mvn verify or mvn
+        install, or against an installed codec jar.
+      -->
       <plugin>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
@@ -215,6 +223,39 @@
             <conformance.version.zstd-jni>${zstd-jni.version}</conformance.version.zstd-jni>
           </systemPropertyVariables>
         </configuration>
+        <executions>
+          <execution>
+            <id>tier-8-first-part</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipFirstPart}</skip>
+              <groups>${surefire.firstPartGroups}</groups>
+              <reportNameSuffix>tier8</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>tier-8-second-part</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipSecondPart}</skip>
+              <forkCount>${surefire.secondPartForkCount}</forkCount>
+              <groups>${surefire.secondPartGroups}</groups>
+              <reportNameSuffix>tier8</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>net.revelc.code</groupId>
@@ -222,4 +263,52 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <profile>
+      <id>conformance-tier-17</id>
+      <activation>
+        <jdk>[21,)</jdk>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>tier-17-first-part</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${surefire.skipFirstPart}</skip>
+                  <groups>${surefire.firstPartGroups}</groups>
+                  <reportNameSuffix>tier17</reportNameSuffix>
+                  <systemPropertyVariables>
+                    <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                  </systemPropertyVariables>
+                </configuration>
+              </execution>
+              <execution>
+                <id>tier-17-second-part</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${surefire.skipSecondPart}</skip>
+                  <forkCount>${surefire.secondPartForkCount}</forkCount>
+                  <groups>${surefire.secondPartGroups}</groups>
+                  <reportNameSuffix>tier17</reportNameSuffix>
+                  <systemPropertyVariables>
+                    <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                  </systemPropertyVariables>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
