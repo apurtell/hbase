@@ -570,6 +570,11 @@ frames, set `hbase.io.compress.zstd.format` to `frame`:
 </property>
 ```
 
+Set `frame` only when every reader of the data reads both formats: every RegionServer and Master,
+every client that decodes RPC cell blocks, every replication peer, and every tool that reads HFiles
+or WALs. Data written as frames is read only by software that reads the frame format. Moving back
+to software that reads only the block stream framing is not supported for data written as frames.
+
 The Java codec writes the format this setting selects, and nothing else changes it. In the frame
 format, each HFile block, WAL value and RPC cell block is one Zstandard frame. A frame whose data
 fits the buffer size, `hbase.io.compress.zstd.buffersize`, 256 KiB by default, records its content

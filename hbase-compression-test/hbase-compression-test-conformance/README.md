@@ -286,9 +286,10 @@ The Java Zstandard codec reads both Zstandard formats in use, and writes either.
 `ZStandardCodec` writes a plain Zstandard stream, a sequence of frames. The zstd-jni codec writes
 Hadoop's block stream framing, and reads both formats; it reads frames without a dictionary. The
 Java codec writes the block framing by default, and plain frames with
-`hbase.io.compress.zstd.format=frame`. On every path both codecs detect the format from the first
-four bytes: the frame magic number or a skippable frame magic number means frames, and anything
-else is the length of the first block.
+`hbase.io.compress.zstd.format=frame`, for interoperation with data written by Hadoop's codec, once
+every reader of the data reads both formats. On every path both codecs detect the format from the
+first four bytes: the frame magic number or a skippable frame magic number means frames, and
+anything else is the length of the first block.
 
 In the matrix, the ZSTD codecs are:
 

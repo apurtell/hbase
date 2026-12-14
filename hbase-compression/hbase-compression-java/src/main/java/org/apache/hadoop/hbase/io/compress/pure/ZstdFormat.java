@@ -73,7 +73,9 @@ public final class ZstdFormat {
    * default, for Hadoop's block stream framing, the format of HBase's Zstandard codecs, or
    * {@code frame}, for plain Zstandard frames, to interoperate with data written by Hadoop's
    * ZStandardCodec. Nothing else changes the format written. Reading detects the format and needs
-   * no setting.
+   * no setting. Select {@code frame} only when every reader of the data, servers, clients that
+   * decode RPC cell blocks, replication peers and tools, reads both formats; data written as frames
+   * is read only by software that reads the frame format.
    */
   public static final String ZSTD_FORMAT_KEY = "hbase.io.compress.zstd.format";
 
