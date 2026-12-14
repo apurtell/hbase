@@ -183,6 +183,39 @@
     </plugins>
   </build>
   <profiles>
+    <!--
+      Release builds must run on JDK 21 or later, so that the released jar carries tier 21. The
+      root pom's release profile is activated by id in every module; this adds the check here.
+    -->
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-enforcer-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>release-requires-jdk-21-for-every-tier</id>
+                <goals>
+                  <goal>enforce</goal>
+                </goals>
+                <configuration>
+                  <rules combine.self="override">
+                    <requireJavaVersion>
+                      <version>[21,)</version>
+                      <message>Release builds of hbase-compression-java must run on JDK 21 or later, so
+  that the released multi-release jar carries the tier 21 classes, which are compiled only on JDK 21
+  or later. See the module's README.md.</message>
+                    </requireJavaVersion>
+                  </rules>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <profile>
       <id>build-tier-21</id>
       <activation>
