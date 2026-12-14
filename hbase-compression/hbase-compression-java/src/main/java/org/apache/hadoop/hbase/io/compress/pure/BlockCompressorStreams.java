@@ -41,15 +41,66 @@ import org.apache.yetus.audience.InterfaceAudience;
 @InterfaceAudience.Private
 final class BlockCompressorStreams {
 
+  /**
+   * The smallest buffer size whose largest block holds at least one byte of input after
+   * {@link CompressionUtil#compressionOverhead(int)}.
+   */
+  static final int MIN_BUFFER_SIZE = minBufferSize();
+
   private BlockCompressorStreams() {
+  }
+
+  private static int minBufferSize() {
+    int size = 1;
+    while (size - CompressionUtil.compressionOverhead(size) < 1) {
+      size++;
+    }
+    return size;
+  }
+
+  /**
+   * Checks that a block written with the given buffer size and
+   * {@link CompressionUtil#compressionOverhead(int)} holds at least one byte of input.
+   * @return the buffer size
+   * @throws IllegalArgumentException if the buffer size is less than {@link #MIN_BUFFER_SIZE}
+   */
+  static int checkBufferSize(int bufferSize) {
+    if (bufferSize < MIN_BUFFER_SIZE) {
+      throw new IllegalArgumentException("Compression buffer size " + bufferSize
+        + " leaves no room for input in a block; the smallest buffer size is " + MIN_BUFFER_SIZE);
+    }
+    return bufferSize;
+  }
+
+  /**
+   * Returns the most input a block holds with the given buffer size and compression overhead.
+   * @throws IllegalArgumentException if the buffer size is not positive, or the block holds no
+   *                                  input or more than {@link Integer#MAX_VALUE} bytes
+   */
+  static int maxInputSize(int bufferSize, int compressionOverhead) {
+    long maxInputSize = (long) bufferSize - compressionOverhead;
+    if (bufferSize <= 0 || maxInputSize < 1) {
+      throw new IllegalArgumentException("Compression buffer size " + bufferSize
+        + " leaves no room for input in a block with a compression overhead of "
+        + compressionOverhead + " bytes; the smallest buffer size is "
+        + Math.max(1, (long) compressionOverhead + 1));
+    }
+    if (maxInputSize > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException("Compression buffer size " + bufferSize
+        + " with a compression overhead of " + compressionOverhead + " bytes gives a block of "
+        + maxInputSize + " bytes, more than " + Integer.MAX_VALUE);
+    }
+    return (int) maxInputSize;
   }
 
   /**
    * Returns a block compressor stream over the given output. For a compressor of these codecs the
    * stream allocates its output buffer as it needs it, any other compressor gets a
    * {@link BlockCompressorStream}.
+   * @throws IllegalArgumentException if the buffer size is less than {@link #MIN_BUFFER_SIZE}
    */
   static CompressionOutputStream create(OutputStream out, Compressor compressor, int bufferSize) {
+    checkBufferSize(bufferSize);
     int compressionOverhead = CompressionUtil.compressionOverhead(bufferSize);
     if (compressor instanceof HadoopCompressor) {
       return new SizedBlockCompressorStream(out, (HadoopCompressor<?>) compressor, bufferSize,
@@ -79,18 +130,20 @@ final class BlockCompressorStreams {
     /** The most input a block holds, as {@link BlockCompressorStream} computes it. */
     private final int maxInputSize;
 
+    /**
+     * @throws IllegalArgumentException if the buffer size is not positive, or a block holds no
+     *                                  input or more than {@link Integer#MAX_VALUE} bytes
+     */
     SizedBlockCompressorStream(OutputStream out, HadoopCompressor<?> compressor, int bufferSize,
       int compressionOverhead) {
       super(out);
       if (out == null || compressor == null) {
         throw new NullPointerException();
-      } else if (bufferSize <= 0) {
-        throw new IllegalArgumentException("Illegal bufferSize");
       }
+      this.maxInputSize = maxInputSize(bufferSize, compressionOverhead);
       this.compressor = compressor;
       this.hadoopCompressor = compressor;
       this.bufferSize = bufferSize;
-      this.maxInputSize = bufferSize - compressionOverhead;
       this.buffer = EMPTY;
     }
 

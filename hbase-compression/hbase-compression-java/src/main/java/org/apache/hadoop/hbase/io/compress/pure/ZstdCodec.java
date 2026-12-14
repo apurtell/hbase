@@ -152,6 +152,8 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
    * Returns a stream that writes the configured format: the block format, the default, see
    * {@link ZstdBlockCompressorStream}, or plain Zstandard frames, see
    * {@link ZstdFrameCompressorStream}.
+   * @throws IllegalArgumentException for the block format, if the buffer size leaves a block no
+   *                                  room for input
    */
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out,
@@ -159,6 +161,7 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     if (writeFrames) {
       return new ZstdFrameCompressorStream(out, c, bufferSize);
     }
+    BlockCompressorStreams.checkBufferSize(bufferSize);
     return new ZstdBlockCompressorStream(out, c, bufferSize,
       CompressionUtil.compressionOverhead(bufferSize));
   }

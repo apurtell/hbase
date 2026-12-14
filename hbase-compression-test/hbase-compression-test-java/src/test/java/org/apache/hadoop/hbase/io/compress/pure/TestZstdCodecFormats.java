@@ -51,6 +51,7 @@ import java.util.Collections;
 import java.util.List;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.CompressionTestBase;
+import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.apache.hadoop.io.compress.BlockDecompressorStream;
 import org.apache.hadoop.io.compress.CompressionInputStream;
@@ -187,6 +188,34 @@ public class TestZstdCodecFormats extends CompressionTestBase {
       assertEquals(Arrays.asList(-1L), frameContentSizes(c));
       assertRoundTrip(Arrays.copyOf(in, n), c);
     }
+  }
+
+  /**
+   * In the block format a buffer size whose largest block holds no input is refused when the stream
+   * is created, and the smallest size that works writes data that reads back. The frame format
+   * works at those sizes.
+   */
+  @Test
+  public void testBlockFormatRefusesBufferTooSmallForABlock() throws Exception {
+    byte[] in = data(300, 4);
+    for (int bufferSize : new int[] { 1, 2, 37, 38 }) {
+      String what = "buffer " + bufferSize;
+      ZstdCodec block = codec(ZstdFormat.BLOCK, bufferSize, 3);
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> block.createOutputStream(new ByteArrayOutputStream()), what);
+      assertTrue(e.getMessage().contains(String.valueOf(bufferSize)), e.toString());
+      assertTrue(e.getMessage().contains("39"), e.toString());
+      Compressor compressor = block.createCompressor();
+      e = assertThrows(IllegalArgumentException.class,
+        () -> new ZstdBlockCompressorStream(new ByteArrayOutputStream(), compressor, bufferSize,
+          CompressionUtil.compressionOverhead(bufferSize)),
+        what);
+      assertTrue(e.getMessage().contains(String.valueOf(bufferSize)), e.toString());
+      assertRoundTrip(in, compress(codec(ZstdFormat.FRAME, bufferSize, 3), in));
+    }
+    ZstdCodec block = codec(ZstdFormat.BLOCK, 39, 3);
+    assertArrayEquals(in, decompress(block, compress(block, in)));
+    assertArrayEquals(in, decompress(blockCodec(), compress(block, in)));
   }
 
   @Test

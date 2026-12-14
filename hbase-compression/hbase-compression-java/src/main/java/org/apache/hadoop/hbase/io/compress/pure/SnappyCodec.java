@@ -90,6 +90,7 @@ public class SnappyCodec implements Configurable, CompressionCodec, ByteBuffDeco
 
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out) throws IOException {
+    BlockCompressorStreams.checkBufferSize(bufferSize);
     return createOutputStream(out, createCompressor());
   }
 

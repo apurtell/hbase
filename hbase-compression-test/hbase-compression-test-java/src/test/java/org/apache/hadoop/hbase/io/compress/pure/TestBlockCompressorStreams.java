@@ -41,6 +41,7 @@ import org.apache.hadoop.io.compress.CompressionOutputStream;
 import org.apache.hadoop.io.compress.Compressor;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /**
  * The compressor streams of the Snappy, LZ4 and LZO codecs write the same bytes as Hadoop's
@@ -134,6 +135,62 @@ public class TestBlockCompressorStreams {
     CompressionOutputStream os =
       BlockCompressorStreams.create(new ByteArrayOutputStream(), other, 4096);
     assertEquals(BlockCompressorStream.class, os.getClass());
+  }
+
+  /**
+   * A buffer size whose largest block holds no input is refused when the stream is created, with a
+   * message that names the size and the smallest size that works, and that smallest size works.
+   */
+  @Test
+  public void testBufferTooSmallForABlockIsRefused() throws IOException {
+    int smallest = 39;
+    assertEquals(1, smallest - CompressionUtil.compressionOverhead(smallest));
+    assertEquals(0, smallest - 1 - CompressionUtil.compressionOverhead(smallest - 1));
+    for (Codec codec : Codec.values()) {
+      Compressor compressor = codec.create(0).createCompressor();
+      for (int bufferSize : new int[] { Integer.MIN_VALUE, -1, 0, 1, 2, 37, 38 }) {
+        CompressionCodec c = codec.codec.get();
+        Configuration conf = new Configuration();
+        conf.setInt(codec.bufferSizeKey, bufferSize);
+        ((Configurable) c).setConf(conf);
+        String what = codec + " buffer " + bufferSize;
+        assertRefused(() -> c.createOutputStream(new ByteArrayOutputStream()), bufferSize, smallest,
+          what);
+        assertRefused(() -> c.createOutputStream(new ByteArrayOutputStream(), compressor),
+          bufferSize, smallest, what + " with a compressor");
+      }
+      CompressionCodec c = codec.create(smallest);
+      byte[] data = data(new Random(SEED), 300);
+      Step[] steps =
+        { os -> os.write(data, 0, 100), os -> os.write(data[100]), os -> os.write(data, 101, 199) };
+      check(codec, c, smallest, data, steps, true, codec + " buffer " + smallest);
+    }
+  }
+
+  private static void assertRefused(Executable create, int bufferSize, int smallest, String what) {
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, create, what);
+    assertTrue(e.getMessage().contains(String.valueOf(bufferSize)), what + ": " + e);
+    assertTrue(e.getMessage().contains(String.valueOf(smallest)), what + ": " + e);
+  }
+
+  /** The stream itself refuses a buffer size and overhead that leave a block no input. */
+  @Test
+  public void testStreamRefusesOverheadThatLeavesNoInput() {
+    HadoopCompressor<?> compressor = (HadoopCompressor<?>) Codec.LZ4.create(0).createCompressor();
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    int[][] refused = { { 100, 100 }, { 100, 101 }, { 1, 1 }, { 0, -1 }, { -5, -10 },
+      { Integer.MAX_VALUE, -1 }, { Integer.MIN_VALUE, Integer.MAX_VALUE } };
+    for (int[] r : refused) {
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new BlockCompressorStreams.SizedBlockCompressorStream(out, compressor, r[0], r[1]),
+        r[0] + " " + r[1]);
+      assertTrue(e.getMessage().contains(String.valueOf(r[0])), e.toString());
+    }
+    // One byte of input per block, or more than the buffer size
+    new BlockCompressorStreams.SizedBlockCompressorStream(out, compressor, 100, 99);
+    new BlockCompressorStreams.SizedBlockCompressorStream(out, compressor, 1, 0);
+    new BlockCompressorStreams.SizedBlockCompressorStream(out, compressor, 100, -50);
+    assertEquals(0, out.size());
   }
 
   @Test

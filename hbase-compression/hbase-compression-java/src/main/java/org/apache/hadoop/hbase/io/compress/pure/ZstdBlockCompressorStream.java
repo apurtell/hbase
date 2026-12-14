@@ -44,14 +44,24 @@ final class ZstdBlockCompressorStream extends BlockCompressorStream {
     this(out, compressor, bufferSize, compressionOverhead, MAX_WRITE);
   }
 
-  /** With a smaller largest piece, for tests. */
+  /**
+   * With a smaller largest piece, for tests.
+   * @throws IllegalArgumentException if the buffer size is not positive, or a block holds no input
+   *                                  or more than {@link Integer#MAX_VALUE} bytes
+   */
   ZstdBlockCompressorStream(OutputStream out, Compressor compressor, int bufferSize,
     int compressionOverhead, int maxWrite) {
-    super(out, compressor, bufferSize, compressionOverhead);
+    super(out, compressor, checkBufferSize(bufferSize, compressionOverhead), compressionOverhead);
     if (maxWrite <= 0 || maxWrite > MAX_WRITE) {
       throw new IllegalArgumentException("Illegal largest write " + maxWrite);
     }
     this.maxWrite = maxWrite;
+  }
+
+  /** Returns the buffer size, after checking that a block holds at least one byte of input. */
+  private static int checkBufferSize(int bufferSize, int compressionOverhead) {
+    BlockCompressorStreams.maxInputSize(bufferSize, compressionOverhead);
+    return bufferSize;
   }
 
   @Override

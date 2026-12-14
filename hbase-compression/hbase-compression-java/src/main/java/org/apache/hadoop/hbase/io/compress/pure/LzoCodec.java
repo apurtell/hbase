@@ -90,6 +90,7 @@ public class LzoCodec implements Configurable, CompressionCodec, ByteBuffDecompr
 
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out) throws IOException {
+    BlockCompressorStreams.checkBufferSize(bufferSize);
     return createOutputStream(out, createCompressor());
   }
 
