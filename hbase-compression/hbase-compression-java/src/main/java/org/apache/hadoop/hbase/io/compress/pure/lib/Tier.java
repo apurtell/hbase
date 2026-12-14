@@ -42,12 +42,14 @@ import org.slf4j.LoggerFactory;
  * <p>
  * The tier is chosen once, when this class is initialized: the highest tier the running Java
  * release supports. The system property {@value #PROPERTY} may force a lower tier, for testing and
- * diagnosis; a value higher than the runtime supports, or not a tier, is ignored. Each concern
- * resolves its implementation once, into a static final field, so the choice costs nothing after
- * class initialization. If the classes of the chosen tier cannot be loaded, because the codec
- * classes were not loaded from their multi-release jar (for example from a build output directory,
- * or from a jar repackaged without its multi-release entries), the highest tier below it whose
- * classes load is selected instead.
+ * diagnosis; a value higher than the runtime supports, or not a tier, is ignored, and a blank value
+ * counts as unset. Each concern resolves its implementation once, into a static final field, so
+ * there is no per-call selection. If the classes of the chosen tier cannot be loaded, because the
+ * codec classes were not loaded from their multi-release jar (for example from a build output
+ * directory, or from a jar repackaged without its multi-release entries or without the
+ * {@code Multi-Release: true} manifest attribute), the highest tier below it whose classes load is
+ * selected instead. Falling back to tier 8 on Java 17 or later without having been asked to is
+ * logged as a warning, since tier 8 is slower; other fallbacks are logged at INFO.
  * <p>
  * A kernel implementation keeps its instance entry points as thin delegates to private static
  * methods holding the actual code. The JIT compiler then compiles the hot loop as a static method
@@ -78,16 +80,22 @@ public final class Tier {
   static {
     int runtime = runtimeVersion();
     String requested = System.getProperty(PROPERTY);
+    if (requested != null && requested.trim().isEmpty()) {
+      requested = null;
+    }
     int chosen = select(runtime, requested);
-    if (requested != null && !requested.trim().equals(Integer.toString(chosen))) {
+    if (requested != null && parseTier(requested) != chosen) {
       LOG.warn("Ignoring {}={}: the tier must be one of 8, 17 or 21 and at most {}, the highest"
         + " tier Java {} supports", PROPERTY, requested, select(runtime, null), runtime);
     }
     int available = available(chosen);
-    if (available < chosen) {
-      LOG.info("Using tier {} of the Java codec kernels on Java {}: tier {} classes are not"
-        + " available, which happens when the codec classes are not loaded from their"
-        + " multi-release jar", available, runtime, chosen);
+    String warning = fallbackWarning(runtime, chosen, available);
+    if (warning != null) {
+      LOG.warn(warning);
+    } else if (available < chosen) {
+      LOG.info(
+        "Using tier {} of the Java codec kernels on Java {}: tier {} classes are not present",
+        available, runtime, chosen);
     } else {
       LOG.debug("Using tier {} of the Java codec kernels on Java {}", available, runtime);
     }
@@ -148,18 +156,49 @@ public final class Tier {
     if (requested == null) {
       return highest;
     }
-    int tier;
-    try {
-      tier = Integer.parseInt(requested.trim());
-    } catch (NumberFormatException e) {
-      return highest;
-    }
+    int tier = parseTier(requested);
     for (int t : TIERS) {
       if (t == tier && t <= highest) {
         return t;
       }
     }
     return highest;
+  }
+
+  /** Parses a requested tier, returning -1 if it is not a number. */
+  private static int parseTier(String requested) {
+    try {
+      return Integer.parseInt(requested.trim());
+    } catch (NumberFormatException e) {
+      return -1;
+    }
+  }
+
+  /**
+   * Returns the warning to log when the codecs fall back from the chosen tier to the available one,
+   * or null if no warning is needed. A fallback to tier 8 from a higher chosen tier, which can only
+   * happen on Java 17 or later and only when tier 8 was not forced, means that the codec classes
+   * were not loaded from a multi-release jar, typically because they were repackaged into a jar
+   * that is not one. On heap buffers tier 8 is slower than tier 17. A fallback from tier 21 to tier
+   * 17 gets no warning: a jar built on JDK 17, and the hbase-shaded jars, carry no tier 21 classes
+   * by design. For tests.
+   * @param runtimeVersion the feature release number of the runtime
+   * @param chosen         the tier chosen for the runtime and the system property
+   * @param available      the highest tier, at most {@code chosen}, whose classes load
+   */
+  public static String fallbackWarning(int runtimeVersion, int chosen, int available) {
+    if (available != 8 || chosen == 8) {
+      return null;
+    }
+    return "Using tier 8 of the Java codec kernels on Java " + runtimeVersion + " instead of tier "
+      + chosen + ", which is slower on most paths: the tier " + chosen
+      + " classes are not present, because the"
+      + " codec classes were not loaded from their multi-release jar. This happens when"
+      + " hbase-compression-java is repackaged into a jar without the 'Multi-Release:"
+      + " true' manifest attribute or without its META-INF/versions entries, for example by a"
+      + " shade or assembly plugin without a manifest transformer, and when the codec classes are"
+      + " loaded from a build output directory. Add 'Multi-Release: true' to the repackaged jar's"
+      + " manifest and keep its META-INF/versions entries, or use the hbase-shaded artifacts.";
   }
 
   /**

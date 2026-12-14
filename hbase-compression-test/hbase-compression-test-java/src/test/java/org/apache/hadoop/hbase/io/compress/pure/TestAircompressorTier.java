@@ -20,6 +20,7 @@ package org.apache.hadoop.hbase.io.compress.pure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -30,6 +31,7 @@ import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
@@ -75,12 +77,14 @@ public class TestAircompressorTier {
     assertEquals(8, Tier.select(21, " 8 "));
     assertEquals(17, Tier.select(21, "17"));
     assertEquals(21, Tier.select(21, "21"));
+    assertEquals(17, Tier.select(21, "017"));
     // a higher tier than the runtime supports, or anything not a tier, is ignored
     assertEquals(17, Tier.select(17, "21"));
     assertEquals(8, Tier.select(11, "17"));
     assertEquals(17, Tier.select(17, "11"));
     assertEquals(21, Tier.select(21, "9"));
     assertEquals(17, Tier.select(17, ""));
+    assertEquals(21, Tier.select(21, " "));
     assertEquals(17, Tier.select(17, "tier8"));
   }
 
@@ -92,16 +96,31 @@ public class TestAircompressorTier {
   /** The selected tier is the one forced by the system property, or else the highest supported. */
   @Test
   public void testSelectedTier() {
-    String requested = System.getProperty(Tier.PROPERTY);
-    int expected = Tier.select(Tier.runtimeVersion(), null);
-    if (requested != null) {
-      // the builds only force tiers that the runtime supports
-      expected = Integer.parseInt(requested);
-    }
+    // the builds only force tiers that the runtime supports; a blank value counts as unset
+    int expected = Tier.select(Tier.runtimeVersion(), System.getProperty(Tier.PROPERTY));
     assertEquals(expected, Tier.selected());
     // every concern uses the selected tier, and the kernels' output is the same as every tier's
     KernelTierCheck.run(expected);
     assertEquals(KernelTierCheck.CONCERNS.length, Tier.loaded().size(), Tier.loaded().toString());
+  }
+
+  /**
+   * A fallback to tier 8 that was not forced, as when the jar was repackaged without its
+   * multi-release attribute, is warned about, with the remedy. Other fallbacks are not.
+   */
+  @Test
+  public void testFallbackWarning() {
+    for (int[] c : new int[][] { { 17, 17, 8 }, { 21, 21, 8 }, { 21, 17, 8 }, { 25, 21, 8 } }) {
+      String warning = Tier.fallbackWarning(c[0], c[1], c[2]);
+      assertNotNull(warning, Arrays.toString(c));
+      assertTrue(warning.contains("Multi-Release: true"), warning);
+      assertTrue(warning.contains("hbase-shaded"), warning);
+    }
+    // no fallback, a forced tier 8, or a fallback from tier 21 to tier 17
+    for (int[] c : new int[][] { { 8, 8, 8 }, { 11, 8, 8 }, { 17, 8, 8 }, { 21, 8, 8 },
+      { 17, 17, 17 }, { 21, 21, 21 }, { 21, 21, 17 } }) {
+      assertNull(Tier.fallbackWarning(c[0], c[1], c[2]), Arrays.toString(c));
+    }
   }
 
   /** Each tier's memory access behaves exactly as tier 8's, including at the bounds. */

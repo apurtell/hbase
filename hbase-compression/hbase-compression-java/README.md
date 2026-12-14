@@ -54,17 +54,30 @@ All tiers produce byte for byte the same compressed output.
 
 The tier is chosen once, when `lib.Tier` is initialized: the highest tier the running Java release
 supports. Each concern that varies by tier is an internal type `T` with implementations named `T8`,
-`T17` and `T21`, and resolves its implementation once, into a static final field, so the choice
-costs nothing after class initialization.
+`T17` and `T21`, and resolves its implementation once, into a static final field, so there is no
+per-call selection.
 
 The system property `hbase.io.compress.pure.tier` (`8`, `17` or `21`) forces a lower
 tier, for testing, benchmarking and diagnosis. A value higher than the runtime supports, or not a
-tier, is ignored with a warning.
+tier, is ignored with a warning. A blank value counts as unset.
 
 If the classes of the chosen tier cannot be loaded, because the codec classes were not loaded from
 the multi-release jar (for example from a build output directory, or from a jar repackaged
-without its `META-INF/versions` entries), the codecs use the highest tier below it that loads and
-log a warning.
+without its `META-INF/versions` entries), the codecs use the highest tier below it that loads.
+A fallback to tier 8 on Java 17 or later is logged as a warning, because tier 8 is slower. A
+fallback from tier 21 to tier 17 is logged at INFO, because jars built on JDK 17, and the
+hbase-shaded jars, carry no tier 21 classes by design.
+
+### Repackaging
+
+A JVM uses the classes under `META-INF/versions` only when the jar's manifest has
+`Multi-Release: true`. A tool that repackages this module into another jar, such as the
+maven-shade-plugin or maven-assembly-plugin building an application's fat jar, typically writes a
+new manifest without that attribute. The resulting jar still works, but the codecs then run tier 8
+on every Java release, and log the warning above. To keep the faster tiers, either add
+`Multi-Release: true` to the repackaged jar's manifest (and keep the `META-INF/versions` entries),
+or depend on the hbase-shaded artifacts, whose build moves the tier 17 classes to the root of the
+shaded jar.
 
 ### Building
 
@@ -97,3 +110,15 @@ To try a faster implementation of a concern for one tier:
 
 A new concern needs an internal type with a static final `INSTANCE` field initialized by
 `Tier.load`, an implementation per tier, and an entry in the tests' list of concerns.
+
+Two limits of the tiered surface matter when planning variants:
+
+* Only memory access and the byte array kernels listed above are tiered. The Zstandard generic and
+  direct buffer decoding, the whole Zstandard compressor (`ZstdCompressInternal`, the block
+  compressors and match finders), and the generic buffer paths of Snappy, LZ4 and LZO exist once,
+  compiled for Java 8, and use the selected memory access. A variant of any of them first needs a
+  new concern: an internal type, an implementation per tier, the static body shape above, and an
+  entry in the tests' list of concerns and in the shaded jar check. That is a change of its own,
+  not an edit of one class.
+* Each tier 21 class extends its tier 17 class, so a change to a tier 17 class also changes tier
+  21. Measure both tiers when changing tier 17.
