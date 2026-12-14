@@ -409,4 +409,34 @@ public class TestZstdFrameLimits {
     assertTrue(decoder.bufferCapacity() <= 4096 + MAX_BLOCK + 2L * (in.length + MAX_BLOCK),
       "buffers " + decoder.bufferCapacity());
   }
+
+  @Test
+  public void testChunkBufferFollowsData() throws Exception {
+    // A block format chunk length larger than the data that follows sizes the chunk buffer by at
+    // most the codec's buffer size, or by twice the data read
+    ZstdCodec codec = ZstdFormatTestUtil.blockCodec();
+    long chunkLimit =
+      ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT + (ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT >>> 8) + (128 << 10);
+    int[][] cases = { { ZstdDecompressorStream.MAX_CHUNK_LENGTH, 100 }, { 10 << 20, 100 },
+      { 10 << 20, 3 << 20 } };
+    for (int[] c : cases) {
+      int chunkLength = c[0];
+      int present = c[1];
+      java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+      java.io.DataOutputStream out = new java.io.DataOutputStream(baos);
+      out.writeInt(1000);
+      out.writeInt(chunkLength);
+      out.write(new byte[present]);
+      out.flush();
+      try (ZstdDecompressorStream in =
+        new ZstdDecompressorStream(new java.io.ByteArrayInputStream(baos.toByteArray()),
+          codec.createDecompressor(), ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT)) {
+        // The data ends inside the chunk, which the stream reports as the end of the data
+        assertEquals(-1, in.read(new byte[1000], 0, 1000));
+        long capacity = in.chunkBufferCapacity();
+        assertTrue(capacity <= Math.max(chunkLimit, 2L * present),
+          "chunk length " + chunkLength + ", " + present + " bytes present: capacity " + capacity);
+      }
+    }
+  }
 }
