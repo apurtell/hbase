@@ -190,9 +190,12 @@ public class KernelBenchmark {
     directReferenceCompressed = variantDirectReferenceCompressed[0];
   }
 
-  /** Compresses an input with the algorithm's reference implementation. */
+  /**
+   * Compresses an input with the algorithm's reference implementation, or the writer named by
+   * {@link Algo#WRITER_PROPERTY}.
+   */
   static byte[] referenceCompress(Algo algo, byte[] data) throws Exception {
-    KernelCodec reference = KernelCodec.create(algo, algo.getReferenceImpl());
+    KernelCodec reference = KernelCodec.create(algo, algo.getWriterImpl());
     byte[] buf = new byte[reference.maxCompressedLength(data.length)];
     int c = reference.compress(data, data.length, buf);
     return Arrays.copyOf(buf, c);

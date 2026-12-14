@@ -88,4 +88,18 @@ public enum Algo {
   public Impl getReferenceImpl() {
     return hasJniImpl() ? Impl.JNI : Impl.JAVA;
   }
+
+  /**
+   * System property naming the implementation whose output the decompression benchmarks read
+   * instead of {@link #getReferenceImpl()}, for example {@code JAVA} to measure the decoding of
+   * blocks written by HBase's Java codec. Setup still checks every direction against the reference
+   * implementation.
+   */
+  public static final String WRITER_PROPERTY = "hbase.compress.benchmark.writer";
+
+  /** The implementation that writes the data decompressed, see {@link #WRITER_PROPERTY}. */
+  public Impl getWriterImpl() {
+    String writer = System.getProperty(WRITER_PROPERTY, "").trim();
+    return writer.isEmpty() ? getReferenceImpl() : Impl.valueOf(writer);
+  }
 }

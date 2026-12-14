@@ -190,7 +190,7 @@ public abstract class HBasePath {
     // Compress with the reference codec first, or with Hadoop's for an implementation reading its
     // output
     Configuration refConf =
-      configure(algo, impl.readsHadoopOutput() ? Impl.HADOOP : algo.getReferenceImpl());
+      configure(algo, impl.readsHadoopOutput() ? Impl.HADOOP : algo.getWriterImpl());
     HBasePath ref = create(algorithm, refConf, algorithm.reload(refConf), input, true);
     byte[][][] refCompressed;
     try {

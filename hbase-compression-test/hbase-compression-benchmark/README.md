@@ -182,6 +182,14 @@ L2 cache (for example 16 for the 64 KiB inputs, about 400 KB of ZSTD_1 data
 plus a 64 KiB output), so that the mode measures branch prediction rather than
 cache misses.
 
+### Writer
+
+Decompression reads the output of the algorithm's reference implementation
+(the library-backed codec where there is one). To measure the decoding of data
+written by another implementation, for example HBase's Java codec, pass
+`--jvm-args=...,-Dhbase.compress.benchmark.writer=JAVA`. Setup still checks
+every direction against the reference implementation.
+
 The cells have row keys with a long shared prefix (`t042/u0001234567`),
 timestamps that mostly agree within a row, and values of mixed types and sizes:
 8-byte counters and epoch timestamps, short decimal numbers, status strings,
