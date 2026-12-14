@@ -103,14 +103,19 @@ public class TestZstdCodecFormats extends CompressionTestBase {
     for (int n : SIZES) {
       byte[] in = data(n, n);
       byte[] c = compress(codec, in);
+      int buffer = ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT;
       if (n == 0) {
         assertArrayEquals(ZstdFrameCompressorStream.emptyFrame(), c);
-      } else {
+      } else if (n <= buffer) {
         assertEquals(ZstdFormatTestUtil.MAGIC, intLE(c, 0), "size " + n);
+      } else {
+        // A frame written in chunks follows the skippable frame
+        byte[] prefix = ZstdFrameCompressorStream.chunkedFramePrefix();
+        assertArrayEquals(prefix, Arrays.copyOf(c, prefix.length), "size " + n);
+        assertEquals(ZstdFormatTestUtil.MAGIC, intLE(c, prefix.length), "size " + n);
       }
       // One frame, recording its content size when the data fits the buffer
       List<Long> sizes = frameContentSizes(c);
-      int buffer = ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT;
       assertEquals(Arrays.asList(n <= buffer ? (long) n : -1L), sizes, "size " + n);
       assertRoundTrip(in, c);
       // libzstd reads it as a Zstandard stream

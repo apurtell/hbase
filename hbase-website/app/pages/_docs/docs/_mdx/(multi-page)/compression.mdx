@@ -578,7 +578,9 @@ to software that reads only the block stream framing is not supported for data w
 The Java codec writes the format this setting selects, and nothing else changes it. In the frame
 format, each HFile block, WAL value and RPC cell block is one Zstandard frame. A frame whose data
 fits the buffer size, `hbase.io.compress.zstd.buffersize`, 256 KiB by default, records its content
-size; a larger one is written in chunks of the buffer size and records none.
+size; a larger one is written in chunks of the buffer size, records none, and follows a skippable
+frame of 136 bytes, which readers of the frame format skip and whose first eight bytes are not a
+valid start of the block stream framing.
 
 In the block stream framing, and in the frame format when the data fits the buffer, every frame
 the Java codec writes with data records its content size in a four byte field. A frame carries a

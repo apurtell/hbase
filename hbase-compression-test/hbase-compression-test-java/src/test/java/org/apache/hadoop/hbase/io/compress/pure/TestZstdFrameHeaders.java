@@ -83,6 +83,13 @@ public class TestZstdFrameHeaders {
     List<Header> headers = new ArrayList<>();
     int pos = start;
     while (pos < end) {
+      if (intLE(b, pos) == 0x184D2A50) {
+        // The skippable frame ahead of a frame written in chunks
+        byte[] prefix = ZstdFrameCompressorStream.chunkedFramePrefix();
+        assertArrayEquals(prefix, Arrays.copyOfRange(b, pos, pos + prefix.length), "at " + pos);
+        pos += prefix.length;
+        continue;
+      }
       int frameStart = pos;
       assertEquals(ZstdFormatTestUtil.MAGIC, intLE(b, pos), "magic at " + pos);
       pos += 4;
@@ -179,6 +186,9 @@ public class TestZstdFrameHeaders {
             List<Header> headers = headers(codec, c);
             // A stream larger than the buffer is one frame written in chunks, without content size
             boolean chunked = codec.isWritingFrames() && n > ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT;
+            if (codec.isWritingFrames()) {
+              assertEquals(chunked ? 0x184D2A50 : ZstdFormatTestUtil.MAGIC, intLE(c, 0), what);
+            }
             long total = 0;
             for (Header h : headers) {
               assertEquals(chunked ? 0 : 4, h.contentSizeField(), what + ": content size field");

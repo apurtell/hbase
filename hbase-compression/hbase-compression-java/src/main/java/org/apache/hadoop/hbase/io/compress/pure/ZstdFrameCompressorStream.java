@@ -37,7 +37,8 @@ import org.apache.yetus.audience.InterfaceAudience;
  * records its content size in a four byte field.</li>
  * <li>When there is more, the frame is written in chunks of the frame size, each compressed when
  * the next byte arrives, and its header records no content size. Matches are found within each
- * chunk.</li>
+ * chunk. The frame follows a skippable frame of 128 zero bytes, {@link #CHUNKED_FRAME_PREFIX},
+ * which readers of the frame format skip.</li>
  * <li>When there is no data, the frame is the empty frame.</li>
  * </ul>
  * The compressor keeps its working memory from frame to frame.
@@ -57,7 +58,26 @@ final class ZstdFrameCompressorStream extends CompressionOutputStream {
   private static final byte[] EMPTY_FRAME =
     { 0x28, (byte) 0xB5, 0x2F, (byte) 0xFD, 0x20, 0x00, 0x01, 0x00, 0x00 };
 
+  /**
+   * The skippable frame written ahead of every frame written in chunks: skippable magic number
+   * 0x184D2A50 and a content length of 128, both little endian, and 128 zero bytes, 136 bytes in
+   * all. Readers of the frame format skip it. Its first eight bytes are not a valid start of the
+   * block stream framing: read as that framing, they are a block length of 0x502A4D18 and a chunk
+   * length of -2^31, which no chunk has.
+   */
+  private static final byte[] CHUNKED_FRAME_PREFIX = newChunkedFramePrefix();
+
   private static final byte[] NO_BUFFER = new byte[0];
+
+  private static byte[] newChunkedFramePrefix() {
+    byte[] b = new byte[8 + 128];
+    b[0] = 0x50;
+    b[1] = 0x2A;
+    b[2] = 0x4D;
+    b[3] = 0x18;
+    b[4] = (byte) 0x80;
+    return b;
+  }
 
   private final Compressor compressor;
   /** The compressor, when it writes frames in chunks */
@@ -93,6 +113,11 @@ final class ZstdFrameCompressorStream extends CompressionOutputStream {
   /** A copy of the empty frame. */
   static byte[] emptyFrame() {
     return EMPTY_FRAME.clone();
+  }
+
+  /** A copy of the skippable frame written ahead of every frame written in chunks. */
+  static byte[] chunkedFramePrefix() {
+    return CHUNKED_FRAME_PREFIX.clone();
   }
 
   @Override
@@ -140,6 +165,9 @@ final class ZstdFrameCompressorStream extends CompressionOutputStream {
 
   /** Compresses the pending data as the next chunk of a frame written in chunks. */
   private void writeChunk(boolean lastChunk) throws IOException {
+    if (!chunked.isFrameOpen()) {
+      out.write(CHUNKED_FRAME_PREFIX);
+    }
     ensureBuffer(frameSize);
     int n = chunked.compressChunk(buffer, 0, buffer.length, frameSize, lastChunk);
     out.write(buffer, 0, n);

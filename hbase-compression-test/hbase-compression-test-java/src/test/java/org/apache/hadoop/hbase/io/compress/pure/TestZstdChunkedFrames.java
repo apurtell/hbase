@@ -22,11 +22,15 @@ import static org.apache.hadoop.hbase.io.compress.pure.ZstdFormatTestUtil.frameC
 import static org.apache.hadoop.hbase.io.compress.pure.ZstdFormatTestUtil.readAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -35,6 +39,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
 import org.apache.hadoop.hbase.nio.SingleByteBuff;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
+import org.apache.hadoop.io.compress.BlockDecompressorStream;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
 import org.apache.hadoop.io.compress.Compressor;
 import org.junit.jupiter.api.Tag;
@@ -42,9 +47,10 @@ import org.junit.jupiter.api.Test;
 
 /**
  * A stream of the frame format larger than the codec's buffer is one frame written in chunks of the
- * buffer size, with no content size. Checked at every level, so for every strategy, on data that
- * gives raw, RLE and compressed blocks and repeat offsets that reach back across chunks, and read
- * by the codec's stream and ByteBuff decoders and by zstd-jni.
+ * buffer size, with no content size, after a skippable frame. Checked at every level, so for every
+ * strategy, on data that gives raw, RLE and compressed blocks and repeat offsets that reach back
+ * across chunks, and read by the codec's stream and ByteBuff decoders and by zstd-jni. Read as the
+ * block stream framing, it fails with an exception other than an EOFException.
  */
 @Tag(SmallTests.TAG)
 public class TestZstdChunkedFrames {
@@ -119,9 +125,17 @@ public class TestZstdChunkedFrames {
     ZstdCodec codec = codec(bufferSize, level, checksum);
     byte[] in = data(kind, n, n + level);
     byte[] c = compress(codec, codec.createCompressor(), in, level);
-    // One frame, with its content size if and only if the data fits the buffer
+    // One frame, with its content size if and only if the data fits the buffer, and after the
+    // skippable frame if it does not
     assertEquals(Arrays.asList(n > bufferSize ? -1L : (long) n), frameContentSizes(c), what);
-    assertEquals(checksum, (c[4] & 0x04) != 0, what + ": checksum flag");
+    int frame = 0;
+    if (n > bufferSize) {
+      byte[] prefix = ZstdFrameCompressorStream.chunkedFramePrefix();
+      assertArrayEquals(prefix, Arrays.copyOf(c, prefix.length), what + ": skippable frame");
+      frame = prefix.length;
+    }
+    assertEquals(ZstdFormatTestUtil.MAGIC, ZstdFormatTestUtil.intLE(c, frame), what + ": magic");
+    assertEquals(checksum, (c[frame + 4] & 0x04) != 0, what + ": checksum flag");
     assertArrayEquals(in, decompress(codec, c), what + ": stream");
     assertArrayEquals(in, byteBuff(codec, c, n), what + ": ByteBuff");
     try (ZstdInputStream zin = new ZstdInputStream(new ByteArrayInputStream(c))) {
@@ -148,6 +162,44 @@ public class TestZstdChunkedFrames {
     for (int level : new int[] { 1, 3, 9, 19 }) {
       for (String kind : KINDS) {
         check(200_000, level, kind, 2 * 200_000 + 12_345);
+      }
+    }
+  }
+
+  @Test
+  public void testBlockStreamReaderFailsOnChunkedFrames() throws IOException {
+    // A frame written in chunks starts with the skippable frame, whose first eight bytes read as
+    // the block stream framing are a block length and a negative chunk length, so reading it as
+    // that framing, with Hadoop's block decompressor stream and a decompressor of the block
+    // format, fails with an exception other than an EOFException. A frame that fits the buffer
+    // starts with the frame magic number
+    for (boolean checksum : new boolean[] { false, true }) {
+      for (int n : new int[] { 100, 200_000, 262_144, 262_145, 300_000, 1_000_000 }) {
+        String what = "size " + n + " checksum " + checksum;
+        ZstdCodec codec = codec(0, 3, checksum);
+        byte[] in = data("text", n, n);
+        byte[] c = compress(codec, codec.createCompressor(), in, n);
+        boolean chunked = n > ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT;
+        if (!chunked) {
+          assertEquals(ZstdFormatTestUtil.MAGIC, ZstdFormatTestUtil.intLE(c, 0), what);
+          continue;
+        }
+        Exception e = assertThrows(Exception.class, () -> {
+          try (BlockDecompressorStream s = new BlockDecompressorStream(new ByteArrayInputStream(c),
+            ZstdFormatTestUtil.blockCodec().createDecompressor(),
+            ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT)) {
+            new DataInputStream(s).readFully(new byte[n]);
+          }
+        }, what);
+        assertFalse(e instanceof EOFException, what + ": " + e);
+        assertEquals(0x184D2A50, ZstdFormatTestUtil.intLE(c, 0), what);
+        assertEquals(0x502A4D18, ZstdFormatTestUtil.intBE(c, 0), what + ": as a block length");
+        assertEquals(Integer.MIN_VALUE, ZstdFormatTestUtil.intBE(c, 4),
+          what + ": as a chunk length");
+        // and the readers of the frame format skip the skippable frame
+        assertArrayEquals(in, decompress(codec, c), what + ": stream");
+        assertArrayEquals(in, byteBuff(codec, c, n), what + ": ByteBuff");
+        assertArrayEquals(in, Zstd.decompress(c, n), what + ": zstd-jni");
       }
     }
   }
