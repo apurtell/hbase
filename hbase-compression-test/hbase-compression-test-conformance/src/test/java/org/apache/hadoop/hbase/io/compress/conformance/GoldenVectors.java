@@ -199,11 +199,11 @@ final class GoldenVectors {
   /**
    * The existing codec that writes the HFile and WAL vectors of an algorithm: the codec HBase used
    * for the algorithm by default as of commit 84030cd235a where that codec writes the block stream
-   * format, otherwise the existing codec HBase provides for it. Hadoop's ZStandardCodec, the
-   * earlier default for ZSTD, writes a different format, so ZSTD uses zstd-jni. The pure Java mode
-   * of Hadoop's BZip2Codec cannot be used through HBase's compressor pool, so BZIP2 uses the native
-   * mode, and its HFile and WAL vectors exist only if they were generated with the Hadoop native
-   * library.
+   * format, otherwise the existing codec HBase provides for it. Hadoop's ZStandardCodec, HBase's
+   * default for ZSTD, writes plain Zstandard frames, which the Java codec cannot read, so ZSTD uses
+   * zstd-jni. The pure Java mode of Hadoop's BZip2Codec cannot be used through HBase's compressor
+   * pool, so BZIP2 uses the native mode, and its HFile and WAL vectors exist only if they were
+   * generated with the Hadoop native library.
    */
   static String fileProducer(Algo algo) {
     switch (algo) {

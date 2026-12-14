@@ -19,7 +19,8 @@ limitations under the License.
 # Compression codec conformance suite
 
 This module checks that the pure Java codecs in `hbase-compression-java` interoperate
-with the codecs HBase deployments use today. It holds tests only and is not shipped.
+with the codecs HBase deployments use today, with one exception for ZSTD, described under the
+claim. It holds tests only and is not shipped.
 
 ## The claim
 
@@ -33,6 +34,16 @@ how the existing codecs relate to each other. It measures it in the same run. Wh
 fail with each other, the failure is reported as a fact about them, with the reason, and is not
 counted against the Java codec. The Java readers get no such allowance: they must read every
 item from every writer of their format.
+
+ZSTD is the exception. HBase's default ZSTD codec class (`Compression.ZSTD_CODEC_CLASS_DEFAULT`)
+is Hadoop's `ZStandardCodec`, which writes plain Zstandard frames. The Java `ZstdCodec`, like the
+zstd-jni `ZstdCodec` and the earlier aircompressor `ZstdCodec`, uses HBase's block stream framing
+instead, and cannot read or write Hadoop's format. The suite measures this in every run. So the
+Java codec cannot read ZSTD data that a cluster with the default ZSTD codec wrote, and such a
+cluster cannot read the Java codec's output. For ZSTD the claim covers only the block stream
+codecs: the Java codec interoperates with the zstd-jni codec and the earlier aircompressor codec.
+A Java Zstandard codec compatible with Hadoop's format is planned work. Until it lands, the ZSTD
+default does not change.
 
 ## The codecs
 
@@ -58,9 +69,11 @@ documentation:
   `Compressor` interface, only resets the compressor.
 - In Hadoop 3.4.3, `SnappyCodec` is built on snappy-java and `Lz4Codec` on lz4-java. Neither uses
   libhadoop, so both always run.
-- Hadoop `ZStandardCodec` needs libhadoop. It writes one plain Zstandard stream, not the block
-  stream framing HBase's ZSTD codecs use, so it is listed as a different format. Its pairs with the
-  block stream codecs are tested as expected-incompatible on a few small items.
+- Hadoop `ZStandardCodec`, HBase's default ZSTD codec class, needs libhadoop. It writes one plain
+  Zstandard stream, not the block stream framing that the Java codec and HBase's zstd-jni and
+  earlier aircompressor `ZstdCodec`s use, so it is listed as a different format. Its pairs with
+  the block stream codecs are tested as expected-incompatible on a few small items: neither side
+  reads the other's output.
 - Hadoop `BZip2Codec` in pure Java mode cannot be used through `Compression.Algorithm`. Its
   placeholder compressor and decompressor throw `UnsupportedOperationException` from `finished()`
   and `reset()`, which `Compression.Algorithm` calls on everything it takes from the pool. So on
@@ -128,10 +141,12 @@ rest. They are output written by today's codecs, committed under
 - one small WAL per algorithm, with WAL compression and value compression, written by the WAL
   writer.
 
-The HFiles and WALs are written by the codec that HBase used by default for the algorithm, where
-that codec writes the block stream format. Otherwise they are written by the existing codec HBase
-provides: Hadoop's codecs for SNAPPY and LZ4, `airlift` for LZO, zstd-jni for ZSTD, and Hadoop's
-native bzip2 for BZIP2.
+The HFiles and WALs are written by the codec that HBase used by default for the algorithm as of
+commit 84030cd235a, where that codec can be used here and writes a format the Java codec reads.
+Otherwise they are written by the existing codec HBase provides: Hadoop's codecs for SNAPPY and
+LZ4, `airlift` for LZO, zstd-jni for ZSTD, and Hadoop's native bzip2 for BZIP2. For ZSTD the
+default, Hadoop's `ZStandardCodec`, writes a format the Java codec cannot read (see the claim), so
+there are no golden vectors in that format.
 
 `TestGoldenVectors` reads every vector with the Java codec: stream vectors through the stream,
 HFiles through `HFile.createReader` with ByteBuff decompression on and off, and WALs through
@@ -240,7 +255,9 @@ in the report and asserts nothing.
 - Zstandard dictionaries: zstd-jni's codec supports a dictionary
   (`hbase.io.compress.zstd.dictionary`), and the Java codec does not. Data written with a
   dictionary is not readable by the Java codec.
-- Hadoop's `ZStandardCodec` format, which differs from HBase's block stream format (see above).
+- Reading or writing Hadoop's `ZStandardCodec` format, the format of HBase's default ZSTD codec
+  class. The Java codec does not support it (see the claim); the suite checks only that the two
+  formats remain mutually unreadable.
 - Other operating systems and architectures, other Hadoop versions, and other versions of the
   native libraries than the ones recorded in the report.
 
