@@ -134,10 +134,10 @@ public abstract class HBasePath {
   }
 
   /**
-   * Whether the implementation writes a stream format the reference implementation does not share.
-   * Hadoop's ZStandardCodec writes a plain Zstandard stream, while HBase's Zstandard codecs use
-   * block framing, so neither reads the other. Such an implementation decompresses its own output
-   * instead of the reference output.
+   * Whether the implementation decompresses its own output instead of the reference output: the
+   * Zstandard implementations that write plain Zstandard frames, Hadoop's ZStandardCodec, which
+   * reads that format, and the Java codec configured to write frames, so that its decompression
+   * benchmarks measure the decoding of frames.
    */
   static boolean writesOwnFormat(Algo algo, Impl impl) {
     return (impl == Impl.HADOOP || impl == Impl.JAVA_FRAMES || impl == Impl.JAVA_FRAMES_STREAM)

@@ -127,11 +127,11 @@ that data and that the reference implementation reproduces the input from its
 own compressed output. The compression ratio is reported for each
 implementation's own output.
 
-Exceptions in the HBase path suite: Hadoop's ZStandardCodec writes a plain
-Zstandard stream, which the zstd-jni codec does not read and which does not
-read the block framing. It decompresses its own output at the same level, as
-do JAVA_FRAMES and JAVA_FRAMES_STREAM, which measure the Java codec reading
-plain Zstandard frames, which it writes when configured to.
+Exceptions in the HBase path suite: the Zstandard implementations that write
+plain Zstandard frames decompress their own output at the same level instead of
+the reference output. They are Hadoop's ZStandardCodec, which reads that
+format, and JAVA_FRAMES and JAVA_FRAMES_STREAM, which measure the Java codec
+reading plain Zstandard frames, which it writes when configured to.
 
 Throughput is reported in MB/s (10^6 bytes) of uncompressed data.
 

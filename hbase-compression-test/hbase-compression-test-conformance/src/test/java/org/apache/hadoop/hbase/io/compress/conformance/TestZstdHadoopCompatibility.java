@@ -234,7 +234,7 @@ public class TestZstdHadoopCompatibility {
         + " hbase.io.compress.zstd.dictionary is set"));
     // Block format data
     String blockNote = "Block format data, as the zstd-jni codec and the Java codec writing the"
-      + " block framing write it; only the Java codec reads both formats";
+      + " block framing write it";
     list.add(new Probe("block-stream", compress(codec("java"), a), a, ok, err, blockNote));
     byte[] magicLike = data(0x0028B52F);
     list.add(new Probe("block-length-resembling-magic", compress(codec("java"), magicLike),

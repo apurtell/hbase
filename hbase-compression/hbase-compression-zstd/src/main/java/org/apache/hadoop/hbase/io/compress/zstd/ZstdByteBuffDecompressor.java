@@ -19,6 +19,7 @@ package org.apache.hadoop.hbase.io.compress.zstd;
 
 import com.github.luben.zstd.ZstdDecompressCtx;
 import com.github.luben.zstd.ZstdDictDecompress;
+import com.github.luben.zstd.ZstdException;
 import edu.umd.cs.findbugs.annotations.Nullable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -30,13 +31,17 @@ import org.apache.hadoop.hbase.nio.SingleByteBuff;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Glue for ByteBuffDecompressor on top of zstd-jni
+ * Glue for ByteBuffDecompressor on top of zstd-jni. Reads both formats of {@link ZstdFormat}: block
+ * format data with the dictionary of the HFile, if it has one, and frame format data, which must
+ * fill the output, without a dictionary.
  */
 @InterfaceAudience.Private
 public class ZstdByteBuffDecompressor implements ByteBuffDecompressor {
 
   protected int dictId;
   protected ZstdDecompressCtx ctx;
+  /** Decompresses frame format data, without a dictionary; created when first needed */
+  private ZstdDecompressCtx frameCtx;
   // Intended to be set to false by some unit tests
   private boolean allowByteBuffDecompression;
 
@@ -57,7 +62,65 @@ public class ZstdByteBuffDecompressor implements ByteBuffDecompressor {
 
   @Override
   public int decompress(ByteBuff output, ByteBuff input, int inputLen) throws IOException {
+    if (inputLen >= 4 && input.remaining() >= 4 && ZstdFormat.isFrameFormat(peekIntBE(input))) {
+      return decompressFrames(output, input, inputLen);
+    }
     return BlockDecompressorHelper.decompress(output, input, inputLen, this::decompressRaw);
+  }
+
+  private static int peekIntBE(ByteBuff input) {
+    int pos = input.position();
+    return ((input.get(pos) & 0xFF) << 24) | ((input.get(pos + 1) & 0xFF) << 16)
+      | ((input.get(pos + 2) & 0xFF) << 8) | (input.get(pos + 3) & 0xFF);
+  }
+
+  /**
+   * Decompresses frame format data, which must fill the output from its position to its limit.
+   */
+  private int decompressFrames(ByteBuff output, ByteBuff input, int inputLen) throws IOException {
+    if (!(output instanceof SingleByteBuff && input instanceof SingleByteBuff)) {
+      throw new IllegalStateException(
+        "At least one buffer is not a SingleByteBuff, this is not supported");
+    }
+    ByteBuffer nioOutput = output.nioByteBuffers()[0];
+    ByteBuffer nioInput = input.nioByteBuffers()[0];
+    final int outPos = nioOutput.position();
+    final int outLen = nioOutput.limit() - outPos;
+    final int inPos = nioInput.position();
+    if (inputLen > nioInput.limit() - inPos) {
+      throw new IOException("Compressed length " + inputLen + " exceeds the " + nioInput.remaining()
+        + " bytes available");
+    }
+    if (frameCtx == null) {
+      frameCtx = new ZstdDecompressCtx();
+    }
+    int n;
+    try {
+      if (nioOutput.isDirect() && nioInput.isDirect()) {
+        n =
+          frameCtx.decompressDirectByteBuffer(nioOutput, outPos, outLen, nioInput, inPos, inputLen);
+      } else if (!nioOutput.isDirect() && !nioInput.isDirect()) {
+        n = frameCtx.decompressByteArray(nioOutput.array(), nioOutput.arrayOffset() + outPos,
+          outLen, nioInput.array(), nioInput.arrayOffset() + inPos, inputLen);
+      } else if (nioOutput.isDirect()) {
+        n = frameCtx.decompressByteArrayToDirectByteBuffer(nioOutput, outPos, outLen,
+          nioInput.array(), nioInput.arrayOffset() + inPos, inputLen);
+      } else {
+        n = frameCtx.decompressDirectByteBufferToByteArray(nioOutput.array(),
+          nioOutput.arrayOffset() + outPos, outLen, nioInput, inPos, inputLen);
+      }
+    } catch (ZstdException e) {
+      throw new IOException(
+        "Zstandard frames of " + inputLen + " bytes failed to decompress into " + outLen + " bytes",
+        e);
+    }
+    if (n != outLen) {
+      throw new IOException("Zstandard frames of " + inputLen + " bytes decompressed to " + n
+        + " bytes, expected " + outLen);
+    }
+    nioOutput.position(outPos + n);
+    nioInput.position(inPos + inputLen);
+    return n;
   }
 
   private int decompressRaw(ByteBuff output, ByteBuff input, int inputLen) throws IOException {
@@ -120,6 +183,10 @@ public class ZstdByteBuffDecompressor implements ByteBuffDecompressor {
   @Override
   public void close() {
     ctx.close();
+    if (frameCtx != null) {
+      frameCtx.close();
+      frameCtx = null;
+    }
   }
 
 }

@@ -36,7 +36,6 @@ import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.DictionaryCache;
 import org.apache.hadoop.hbase.util.Pair;
 import org.apache.hadoop.io.compress.BlockCompressorStream;
-import org.apache.hadoop.io.compress.BlockDecompressorStream;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.CompressionInputStream;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
@@ -50,13 +49,16 @@ import org.apache.hbase.thirdparty.com.google.common.cache.CacheBuilder;
 /**
  * Hadoop ZStandard codec implemented with zstd-jni.
  * <p>
- * NOTE: This codec is NOT data format compatible with Hadoop's native ZStandard codec,
- * {@code org.apache.hadoop.io.compress.ZStandardCodec}, which is HBase's default ZSTD codec. That
- * codec writes plain Zstandard frames, while this codec frames its compressed blocks as Hadoop's
- * block compression streams do, so neither can read the other's output. HBase's pure Java ZSTD
- * codec reads both formats, so it reads what this codec writes, as long as no dictionary is used.
- * By default it writes the format of this codec; with {@code hbase.io.compress.zstd.format} set to
- * {@code frame} it writes plain Zstandard frames, which this codec cannot read.
+ * This codec writes the block format of {@link ZstdFormat}: its compressed blocks are framed as
+ * Hadoop's block compression streams frame them, and use the dictionary set by
+ * {@value #ZSTD_DICTIONARY_KEY}, if any. It reads both formats, detected from the first four bytes
+ * of the data, on every path: its input streams, as HBase reads WAL values, RPC cell blocks and
+ * HFile blocks, and the ByteBuff decompression of HFile blocks. Block format data is read with the
+ * configured dictionary, if any. Frame format data, plain Zstandard frames, is read without a
+ * dictionary, for interoperation with data written by Hadoop's native ZStandardCodec,
+ * {@code org.apache.hadoop.io.compress.ZStandardCodec}, and by HBase's Java Zstandard codec
+ * configured to write frames. HBase's Java Zstandard codec also reads both formats; it reads what
+ * this codec writes when no dictionary is used.
  */
 @InterfaceAudience.Private
 public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecompressionCodec {
@@ -113,7 +115,7 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   @Override
   public CompressionInputStream createInputStream(InputStream in, Decompressor d)
     throws IOException {
-    return new BlockDecompressorStream(in, d, bufferSize);
+    return new ZstdDecompressorStream(in, d, bufferSize);
   }
 
   @Override

@@ -210,6 +210,7 @@ public final class Codecs {
     return CodecSpec
       .builder(algo, id, EXISTING, "org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec")
       .set("hbase.io.compress.zstd.level", Integer.toString(level)).format(BLOCK + "/zstd")
+      .alsoReads(ZSTD_FRAMES)
       .library(Environment.zstdJni() + (level == 3 ? "" : ", level " + level))
       .unavailableWhen(Codecs::zstdJniUnavailable);
   }
