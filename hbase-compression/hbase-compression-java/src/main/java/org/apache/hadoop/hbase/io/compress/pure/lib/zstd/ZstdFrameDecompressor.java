@@ -168,6 +168,21 @@ class ZstdFrameDecompressor {
   private final Huffman huffman = new Huffman();
   private final FseTableReader fse = new FseTableReader();
 
+  /** Decodes the sequences of a block when its input, output and literals are byte arrays. */
+  private final ZstdArraySequenceDecoder sequenceDecoder;
+
+  ZstdFrameDecompressor() {
+    this(ZstdArraySequenceDecoder.INSTANCE);
+  }
+
+  /**
+   * A decompressor that decodes the sequences of blocks in byte arrays with the given decoder, for
+   * tests that compare decoders.
+   */
+  ZstdFrameDecompressor(ZstdArraySequenceDecoder sequenceDecoder) {
+    this.sequenceDecoder = sequenceDecoder;
+  }
+
   public int decompress(final Object inputBase, final long inputAddress, final long inputLimit,
     final Object outputBase, final long outputAddress, final long outputLimit) {
     // Every frame is read and checked, also when there is no room for output
@@ -399,24 +414,24 @@ class ZstdFrameDecompressor {
           && literalsBase instanceof byte[]
       ) {
         if (literalsLengthDecodeSource != currentLiteralsLengthTable) {
-          ZstdArraySequenceDecoder.INSTANCE.buildDecodeTable(currentLiteralsLengthTable,
-            LITERALS_LENGTH_BASE, LITERALS_LENGTH_BITS, literalsLengthDecode);
+          sequenceDecoder.buildDecodeTable(currentLiteralsLengthTable, LITERALS_LENGTH_BASE,
+            LITERALS_LENGTH_BITS, literalsLengthDecode);
           literalsLengthDecodeSource = currentLiteralsLengthTable;
         }
         if (offsetCodesDecodeSource != currentOffsetCodesTable) {
-          ZstdArraySequenceDecoder.INSTANCE.buildDecodeTable(currentOffsetCodesTable,
-            OFFSET_CODES_BASE, OFFSET_CODES_BITS, offsetCodesDecode);
+          sequenceDecoder.buildDecodeTable(currentOffsetCodesTable, OFFSET_CODES_BASE,
+            OFFSET_CODES_BITS, offsetCodesDecode);
           offsetCodesDecodeSource = currentOffsetCodesTable;
         }
         if (matchLengthDecodeSource != currentMatchLengthTable) {
-          ZstdArraySequenceDecoder.INSTANCE.buildDecodeTable(currentMatchLengthTable,
-            MATCH_LENGTH_BASE, MATCH_LENGTH_BITS, matchLengthDecode);
+          sequenceDecoder.buildDecodeTable(currentMatchLengthTable, MATCH_LENGTH_BASE,
+            MATCH_LENGTH_BITS, matchLengthDecode);
           matchLengthDecodeSource = currentMatchLengthTable;
         }
-        return ZstdArraySequenceDecoder.INSTANCE.decode((byte[]) inputBase, (int) input,
-          (int) inputLimit, sequenceCount, literalsLengthDecode,
-          currentLiteralsLengthTable.log2Size, offsetCodesDecode, currentOffsetCodesTable.log2Size,
-          matchLengthDecode, currentMatchLengthTable.log2Size, previousOffsets, (byte[]) outputBase,
+        return sequenceDecoder.decode((byte[]) inputBase, (int) input, (int) inputLimit,
+          sequenceCount, literalsLengthDecode, currentLiteralsLengthTable.log2Size,
+          offsetCodesDecode, currentOffsetCodesTable.log2Size, matchLengthDecode,
+          currentMatchLengthTable.log2Size, previousOffsets, (byte[]) outputBase,
           (int) outputAddress, (int) outputLimit, (int) outputAbsoluteBaseAddress,
           (byte[]) literalsBase, (int) literalsAddress, (int) literalsLimit);
       }
