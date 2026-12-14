@@ -18,6 +18,9 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -28,6 +31,7 @@ import java.util.Objects;
 import java.util.Random;
 import java.util.SplittableRandom;
 import java.util.stream.IntStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -420,14 +424,47 @@ public class TestHuffmanDecoderMargins {
           outputSize = random.nextInt(1, size + 1);
           break;
       }
-      if (four && outputSize < 3 * ((outputSize + 3) / 4)) {
-        // no layout of four streams has such a size (the format requires the fourth stream to
-        // start within the output); the decoders do not check for it, and the frame decoder gives
-        // them room past the output
-        continue;
-      }
       check(code, input, four, outputSize, random.nextBoolean(), null,
         "case " + c + ", log " + tableLog + ", size " + size + (four ? ", four streams" : ""));
+    }
+  }
+
+  /**
+   * Four streams decoded into an output of 1, 2 or 5 bytes, the sizes for which the fourth stream's
+   * output would start past the end of the output: every decoder, including the one for any kind of
+   * memory, rejects them as corrupt input, whatever the streams hold.
+   */
+  @Test
+  public void testFourStreamSizesWithoutLayout() {
+    SplittableRandom random = new SplittableRandom(0x4c61796f7574L);
+    for (int c = 0; c < 200; c++) {
+      int tableLog = random.nextInt(1, Huffman.MAX_TABLE_LOG + 1);
+      Code code = randomCode(random, tableLog);
+      byte[] input = fourStreams(code, randomSymbols(random, code, random.nextInt(4, 200)));
+      if (input == null || input.length < 10) {
+        continue;
+      }
+      for (int outputSize : new int[] { 1, 2, 5 }) {
+        assertTrue(3 * ((outputSize + 3) / 4) > outputSize, "size " + outputSize);
+        String what = "case " + c + ", output size " + outputSize;
+        Huffman huffman = new Huffman();
+        byte[] description = code.description();
+        huffman.readTable(description, 0, description.length);
+        for (Outcome outcome : new Outcome[] {
+          run(new HuffmanArrayDecoderReference(), code.table(), code.tableLog, input, true,
+            outputSize, false),
+          run(HuffmanArrayDecoder.INSTANCE, huffman.getTable(), huffman.getTableLog(), input, true,
+            outputSize, random.nextBoolean()) }) {
+          assertNull(outcome.bytes, what + ": " + outcome);
+          assertTrue(outcome.error.startsWith(MalformedInputException.class.getName()),
+            what + ": " + outcome);
+          assertTrue(outcome.error.contains("Input is corrupted"), what + ": " + outcome);
+        }
+        byte[] output = new byte[outputSize + 16];
+        MalformedInputException e = assertThrows(MalformedInputException.class,
+          () -> huffman.decode4Streams(input, 0, input.length, output, 0, outputSize), what);
+        assertTrue(e.getMessage().contains("Input is corrupted"), what);
+      }
     }
   }
 

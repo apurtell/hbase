@@ -209,6 +209,10 @@ class Huffman {
     final Object outputBase, final long outputAddress, final long outputLimit) {
     // jump table + 1 byte per stream
     verify(inputLimit - inputAddress >= 10, inputAddress, "Input is corrupted");
+    // the outputs of the first three streams are (size + 3) / 4 bytes each, so the fourth stream's
+    // output starts within the output only if three of them fit it
+    long outputSize = outputLimit - outputAddress;
+    verify(3 * ((outputSize + 3) / 4) <= outputSize, inputAddress, "Input is corrupted");
 
     long start1 = inputAddress + 3 * SIZE_OF_SHORT; // for the shorts we read below
     long start2 = start1 + (MEM.getShort(inputBase, inputAddress) & 0xFFFF);

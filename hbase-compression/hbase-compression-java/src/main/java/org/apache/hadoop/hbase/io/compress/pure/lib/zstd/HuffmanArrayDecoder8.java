@@ -143,6 +143,10 @@ final class HuffmanArrayDecoder8 implements HuffmanArrayDecoder {
     int inputLimit, byte[] output, int outputOffset, int outputLimit) {
     // jump table + 1 byte per stream
     verify(inputLimit - inputOffset >= 10, inputOffset, "Input is corrupted");
+    // the outputs of the first three streams are (size + 3) / 4 bytes each, so the fourth stream's
+    // output starts within the output only if three of them fit it
+    int outputSize = outputLimit - outputOffset;
+    verify(3 * ((outputSize + 3) / 4) <= outputSize, inputOffset, "Input is corrupted");
 
     int size1 = MEM.getShort(input, inputOffset) & 0xFFFF;
     int size2 = MEM.getShort(input, inputOffset + 2) & 0xFFFF;
