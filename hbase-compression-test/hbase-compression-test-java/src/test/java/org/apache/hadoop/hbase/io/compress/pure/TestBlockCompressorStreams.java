@@ -110,11 +110,15 @@ public class TestBlockCompressorStreams {
     }
   }
 
-  /** The stream's buffer starts empty and grows only to what the pending input needs. */
+  /**
+   * The stream's buffer starts empty and grows only to the power of two above what the pending
+   * input needs.
+   */
   @Test
   public void testBufferIsSizedToInput() throws IOException {
     for (Codec codec : Codec.values()) {
       CompressionCodec c = codec.create(0);
+      int bufferSize = defaultBufferSize(c);
       Compressor compressor = c.createCompressor();
       ByteArrayOutputStream out = new ByteArrayOutputStream();
       CompressionOutputStream os = c.createOutputStream(out, compressor);
@@ -124,7 +128,59 @@ public class TestBlockCompressorStreams {
       os.close();
       int bufferLength = ((BlockCompressorStreams.SizedBlockCompressorStream) os).bufferLength();
       int needed = ((HadoopCompressor<?>) compressor).maxCompressedLength(data.length);
-      assertEquals(needed, bufferLength, codec.name());
+      assertEquals(Math.min(bufferSize, CompressionUtil.roundInt2(needed)), bufferLength,
+        codec.name());
+      assertTrue(bufferLength <= 2 * needed, codec.name());
+    }
+  }
+
+  /**
+   * One stream, reset before each block as an HFile writer resets it, over blocks growing by 64
+   * bytes from 1 KB to 64 KB, allocates its buffer at most once for each power of two from 2 KB up
+   * to the buffer size, never holds more than the buffer size, and writes the same bytes as
+   * {@link BlockCompressorStream} for every block.
+   */
+  @Test
+  public void testBufferGrowsByPowersOfTwo() throws IOException {
+    byte[] src = data(new Random(SEED + 1), 70000);
+    for (Codec codec : Codec.values()) {
+      CompressionCodec c = codec.create(0);
+      int bufferSize = defaultBufferSize(c);
+      ByteArrayOutputStream expectedOut = new ByteArrayOutputStream();
+      CompressionOutputStream expected = new BlockCompressorStream(expectedOut,
+        c.createCompressor(), bufferSize, CompressionUtil.compressionOverhead(bufferSize));
+      ByteArrayOutputStream actualOut = new ByteArrayOutputStream();
+      BlockCompressorStreams.SizedBlockCompressorStream actual =
+        (BlockCompressorStreams.SizedBlockCompressorStream) c.createOutputStream(actualOut,
+          c.createCompressor());
+      int maxAllocations = 1;
+      for (int len = 2048; len < bufferSize; len <<= 1) {
+        maxAllocations++;
+      }
+      int allocations = 0;
+      int last = actual.bufferLength();
+      StringBuilder lengths = new StringBuilder();
+      boolean powersOfTwo = true;
+      for (int size = 1024; size <= 65536; size += 64) {
+        for (CompressionOutputStream os : new CompressionOutputStream[] { expected, actual }) {
+          os.resetState();
+          os.write(src, 0, size);
+          os.finish();
+        }
+        String what = codec + " block " + size;
+        assertArrayEquals(expectedOut.toByteArray(), actualOut.toByteArray(), what);
+        int now = actual.bufferLength();
+        assertTrue(now <= bufferSize, what + ": buffer " + now);
+        if (now != last) {
+          allocations++;
+          powersOfTwo &= now == bufferSize || Integer.bitCount(now) == 1;
+          lengths.append(' ').append(now);
+          last = now;
+        }
+      }
+      assertTrue(allocations <= maxAllocations, codec + ": " + allocations
+        + " allocations, more than " + maxAllocations + ", last length " + last);
+      assertTrue(powersOfTwo, codec + ": buffer lengths" + lengths);
     }
   }
 

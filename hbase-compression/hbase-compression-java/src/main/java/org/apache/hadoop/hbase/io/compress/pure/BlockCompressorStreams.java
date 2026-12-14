@@ -117,9 +117,10 @@ final class BlockCompressorStreams {
    * call. {@link HadoopCompressor} writes a whole compressed chunk into the buffer it is handed
    * when the buffer can hold {@link HadoopCompressor#maxCompressedLengthOfPendingInput()} bytes,
    * and otherwise holds the chunk itself and returns it in pieces of the buffer's length. So this
-   * stream hands it a buffer of that length, or of the full buffer size when that is smaller: in
-   * the first case both streams receive the whole chunk from one call, in the second the buffers
-   * have the same length. Either way the same bytes reach the output.
+   * stream hands it a buffer of at least that length, grown to the next power of two, or of the
+   * full buffer size when that is smaller: in the first case both streams receive the whole chunk
+   * from one call, in the second the buffers have the same length. Either way the same bytes reach
+   * the output.
    */
   static final class SizedBlockCompressorStream extends CompressorStream {
 
@@ -209,7 +210,9 @@ final class BlockCompressorStreams {
     protected void compress() throws IOException {
       int needed = Math.min(bufferSize, hadoopCompressor.maxCompressedLengthOfPendingInput());
       if (buffer.length < needed) {
-        buffer = new byte[needed];
+        // The next power of two, so a stream over growing blocks allocates a few times at most,
+        // but never more than the buffer size
+        buffer = new byte[Math.min(bufferSize, CompressionUtil.roundInt2(needed))];
       }
       int len = compressor.compress(buffer, 0, buffer.length);
       if (len > 0) {
