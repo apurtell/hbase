@@ -34,20 +34,24 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BR
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_UNREACHABLE;
 
 import java.nio.ByteBuffer;
+import org.apache.yetus.audience.InterfaceAudience;
 
 /**
  * API for Brotli decompression.
  */
+@InterfaceAudience.Private
 final class Decode {
 
   static final int MIN_LARGE_WINDOW_BITS = 10;
-  /* Maximum was chosen to be 30 to allow efficient decoder implementation.
-   * Format allows bigger window, but Java does not support 2G+ arrays. */
+  /*
+   * Maximum was chosen to be 30 to allow efficient decoder implementation. Format allows bigger
+   * window, but Java does not support 2G+ arrays.
+   */
   static final int MAX_LARGE_WINDOW_BITS = 30;
 
-  //----------------------------------------------------------------------------
+  // ----------------------------------------------------------------------------
   // RunningState
-  //----------------------------------------------------------------------------
+  // ----------------------------------------------------------------------------
   // NB: negative values are used for errors.
   private static final int UNINITIALIZED = 0;
   private static final int INITIALIZED = 1;
@@ -78,41 +82,34 @@ final class Decode {
   private static final int HUFFMAN_TABLE_MASK = 0xFF;
 
   /**
-   * Maximum possible Huffman table size for an alphabet size of (index * 32),
-   * max code length 15 and root table bits 8.
-   * The biggest alphabet is "command" - 704 symbols. Though "distance" alphabet could theoretically
-   * outreach that limit (for 62 extra bit distances), practically it is limited by
-   * MAX_ALLOWED_DISTANCE and never gets bigger than 544 symbols.
+   * Maximum possible Huffman table size for an alphabet size of (index * 32), max code length 15
+   * and root table bits 8. The biggest alphabet is "command" - 704 symbols. Though "distance"
+   * alphabet could theoretically outreach that limit (for 62 extra bit distances), practically it
+   * is limited by MAX_ALLOWED_DISTANCE and never gets bigger than 544 symbols.
    */
-  static final int[] MAX_HUFFMAN_TABLE_SIZE = {
-      256, 402, 436, 468, 500, 534, 566, 598, 630, 662, 694, 726, 758, 790, 822,
-      854, 886, 920, 952, 984, 1016, 1048, 1080
-  };
+  static final int[] MAX_HUFFMAN_TABLE_SIZE = { 256, 402, 436, 468, 500, 534, 566, 598, 630, 662,
+    694, 726, 758, 790, 822, 854, 886, 920, 952, 984, 1016, 1048, 1080 };
 
   private static final int HUFFMAN_TABLE_SIZE_26 = 396;
   private static final int HUFFMAN_TABLE_SIZE_258 = 632;
 
   private static final int CODE_LENGTH_CODES = 18;
-  private static final int[] CODE_LENGTH_CODE_ORDER = {
-      1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-  };
+  private static final int[] CODE_LENGTH_CODE_ORDER =
+    { 1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15, };
 
   private static final int NUM_DISTANCE_SHORT_CODES = 16;
-  private static final int[] DISTANCE_SHORT_CODE_INDEX_OFFSET = {
-    0, 3, 2, 1, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3
-  };
+  private static final int[] DISTANCE_SHORT_CODE_INDEX_OFFSET =
+    { 0, 3, 2, 1, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3 };
 
-  private static final int[] DISTANCE_SHORT_CODE_VALUE_OFFSET = {
-      0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3
-  };
+  private static final int[] DISTANCE_SHORT_CODE_VALUE_OFFSET =
+    { 0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3 };
 
   /**
    * Static Huffman code for the code length code lengths.
    */
-  private static final int[] FIXED_TABLE = {
-      0x020000, 0x020004, 0x020003, 0x030002, 0x020000, 0x020004, 0x020003, 0x040001,
-      0x020000, 0x020004, 0x020003, 0x030002, 0x020000, 0x020004, 0x020003, 0x040005
-  };
+  private static final int[] FIXED_TABLE =
+    { 0x020000, 0x020004, 0x020003, 0x030002, 0x020000, 0x020004, 0x020003, 0x040001, 0x020000,
+      0x020004, 0x020003, 0x030002, 0x020000, 0x020004, 0x020003, 0x040005 };
 
   // TODO(eustas): generalize.
   static final int MAX_TRANSFORMED_WORD_LENGTH = 5 + 24 + 8;
@@ -121,40 +118,32 @@ final class Decode {
   private static final int MAX_LARGE_WINDOW_DISTANCE_BITS = 62;
 
   /**
-   * Safe distance limit.
-   *
-   * Limit ((1 << 31) - 4) allows safe distance calculation without overflows,
+   * Safe distance limit. Limit ((1 << 31) - 4) allows safe distance calculation without overflows,
    * given the distance alphabet size is limited to corresponding size.
    */
   private static final int MAX_ALLOWED_DISTANCE = 0x7FFFFFFC;
 
-  //----------------------------------------------------------------------------
+  // ----------------------------------------------------------------------------
   // Prefix code LUT.
-  //----------------------------------------------------------------------------
-  static final int[] BLOCK_LENGTH_OFFSET = {
-      1, 5, 9, 13, 17, 25, 33, 41, 49, 65, 81, 97, 113, 145, 177, 209, 241, 305, 369, 497,
-      753, 1265, 2289, 4337, 8433, 16625
-  };
+  // ----------------------------------------------------------------------------
+  static final int[] BLOCK_LENGTH_OFFSET = { 1, 5, 9, 13, 17, 25, 33, 41, 49, 65, 81, 97, 113, 145,
+    177, 209, 241, 305, 369, 497, 753, 1265, 2289, 4337, 8433, 16625 };
 
-  static final int[] BLOCK_LENGTH_N_BITS = {
-      2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 24
-  };
+  static final int[] BLOCK_LENGTH_N_BITS =
+    { 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 24 };
 
-  static final short[] INSERT_LENGTH_N_BITS = {
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x02, 0x02, 0x03, 0x03,
-      0x04, 0x04, 0x05, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0C, 0x0E, 0x18
-  };
+  static final short[] INSERT_LENGTH_N_BITS =
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x02, 0x02, 0x03, 0x03, 0x04, 0x04, 0x05,
+      0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0C, 0x0E, 0x18 };
 
-  static final short[] COPY_LENGTH_N_BITS = {
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x02, 0x02,
-      0x03, 0x03, 0x04, 0x04, 0x05, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x18
-  };
+  static final short[] COPY_LENGTH_N_BITS = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x01, 0x02, 0x02, 0x03, 0x03, 0x04, 0x04, 0x05, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x18 };
 
   // Each command is represented with 4x16-bit values:
-  //  * [insertLenExtraBits, copyLenExtraBits]
-  //  * insertLenOffset
-  //  * copyLenOffset
-  //  * distanceContext
+  // * [insertLenExtraBits, copyLenExtraBits]
+  // * insertLenOffset
+  // * copyLenOffset
+  // * distanceContext
   static final short[] CMD_LOOKUP = new short[NUM_COMMAND_CODES * 4];
 
   static {
@@ -182,8 +171,9 @@ final class Decode {
   }
 
   // TODO(eustas): add a correctness test for this function when
-  //               large-window and dictionary are implemented.
-  private static int calculateDistanceAlphabetLimit(State s, int maxDistance, int npostfix, int ndirect) {
+  // large-window and dictionary are implemented.
+  private static int calculateDistanceAlphabetLimit(State s, int maxDistance, int npostfix,
+    int ndirect) {
     if (maxDistance < ndirect + (2 << npostfix)) {
       return Utils.makeError(s, BROTLI_PANIC_MAX_DISTANCE_TOO_SMALL);
     }
@@ -215,9 +205,8 @@ final class Decode {
       final int copyLengthOffset = copyLengthOffsets[copyCode];
       final int distanceContext = distanceContextOffset + Utils.min(copyLengthOffset, 5) - 2;
       final int index = cmdCode * 4;
-      cmdLookup[index + 0] =
-          (short)
-              ((int) INSERT_LENGTH_N_BITS[insertCode] | ((int) COPY_LENGTH_N_BITS[copyCode] << 8));
+      cmdLookup[index + 0] = (short) ((int) INSERT_LENGTH_N_BITS[insertCode]
+        | ((int) COPY_LENGTH_N_BITS[copyCode] << 8));
       cmdLookup[index + 1] = (short) insertLengthOffsets[insertCode];
       cmdLookup[index + 2] = (short) copyLengthOffsets[copyCode];
       cmdLookup[index + 3] = (short) distanceContext;
@@ -226,15 +215,16 @@ final class Decode {
 
   /**
    * Reads brotli stream header and parses "window bits".
-   *
    * @param s initialized state, before any read is performed
    * @return -1 if header is invalid
    */
   private static int decodeWindowBits(State s) {
-    /* Change the meaning of flag. Before that step it means "decoder must be capable of reading
-     * "large-window" brotli stream. After this step it means that "large-window" feature
-     * is actually detected. Despite the window size could be same as before (lgwin = 10..24),
-     * encoded distances are allowed to be much greater, thus bigger dictionary could be used. */
+    /*
+     * Change the meaning of flag. Before that step it means "decoder must be capable of reading
+     * "large-window" brotli stream. After this step it means that "large-window" feature is
+     * actually detected. Despite the window size could be same as before (lgwin = 10..24), encoded
+     * distances are allowed to be much greater, thus bigger dictionary could be used.
+     */
     final int largeWindowEnabled = s.isLargeWindow;
     s.isLargeWindow = 0;
 
@@ -271,10 +261,8 @@ final class Decode {
   }
 
   /**
-   * Switch decoder to "eager" mode.
-   *
-   * In "eager" mode decoder returns as soon as there is enough data to fill output buffer.
-   *
+   * Switch decoder to "eager" mode. In "eager" mode decoder returns as soon as there is enough data
+   * to fill output buffer.
    * @param s initialized state, before any read is performed
    * @return {@link BROTLI_OK} on success; otherwise an error code
    */
@@ -316,7 +304,6 @@ final class Decode {
 
   /**
    * Associate input with decoder state.
-   *
    * @param s uninitialized state without associated input
    */
   static int initState(State s) {
@@ -463,14 +450,14 @@ final class Decode {
     }
   }
 
-  private static int readHuffmanCodeLengths(
-      int[] codeLengthCodeLengths, int numSymbols, int[] codeLengths, State s) {
+  private static int readHuffmanCodeLengths(int[] codeLengthCodeLengths, int numSymbols,
+    int[] codeLengths, State s) {
     int symbol = 0;
     int prevCodeLen = DEFAULT_CODE_LENGTH;
     int repeat = 0;
     int repeatCodeLen = 0;
     int space = 32768;
-    final int[] table = new int[32 + 1];  /* Speculative single entry table group. */
+    final int[] table = new int[32 + 1]; /* Speculative single entry table group. */
     final int tableIdx = table.length - 1;
     Huffman.buildHuffmanTable(table, tableIdx, 5, codeLengthCodeLengths, CODE_LENGTH_CODES);
 
@@ -544,7 +531,7 @@ final class Decode {
    * Reads up to 4 symbols directly and applies predefined histograms.
    */
   private static int readSimpleHuffmanCode(int alphabetSizeMax, int alphabetSizeLimit,
-      int[] tableGroup, int tableIdx, State s) {
+    int[] tableGroup, int tableIdx, State s) {
     // TODO(eustas): Avoid allocation?
     final int[] codeLengths = new int[alphabetSizeLimit];
     final int[] symbols = new int[4];
@@ -586,14 +573,14 @@ final class Decode {
         codeLengths[symbols[2]] = 2;
         break;
 
-      case 4:  // uniform 4-symbol histogram
+      case 4: // uniform 4-symbol histogram
         codeLengths[symbols[0]] = 2;
         codeLengths[symbols[1]] = 2;
         codeLengths[symbols[2]] = 2;
         codeLengths[symbols[3]] = 2;
         break;
 
-      case 5:  // prioritized 4-symbol histogram
+      case 5: // prioritized 4-symbol histogram
         codeLengths[symbols[0]] = 1;
         codeLengths[symbols[1]] = 2;
         codeLengths[symbols[2]] = 3;
@@ -605,13 +592,13 @@ final class Decode {
     }
 
     // TODO(eustas): Use specialized version?
-    return Huffman.buildHuffmanTable(
-        tableGroup, tableIdx, HUFFMAN_TABLE_BITS, codeLengths, alphabetSizeLimit);
+    return Huffman.buildHuffmanTable(tableGroup, tableIdx, HUFFMAN_TABLE_BITS, codeLengths,
+      alphabetSizeLimit);
   }
 
   // Decode Huffman-coded code lengths.
-  private static int readComplexHuffmanCode(int alphabetSizeLimit, int skip,
-      int[] tableGroup, int tableIdx, State s) {
+  private static int readComplexHuffmanCode(int alphabetSizeLimit, int skip, int[] tableGroup,
+    int tableIdx, State s) {
     // TODO(eustas): Avoid allocation?
     final int[] codeLengths = new int[alphabetSizeLimit];
     final int[] codeLengthCodeLengths = new int[CODE_LENGTH_CODES];
@@ -637,22 +624,22 @@ final class Decode {
       return Utils.makeError(s, BROTLI_ERROR_CORRUPTED_HUFFMAN_CODE_HISTOGRAM);
     }
 
-    final int result = readHuffmanCodeLengths(codeLengthCodeLengths, alphabetSizeLimit, codeLengths, s);
+    final int result =
+      readHuffmanCodeLengths(codeLengthCodeLengths, alphabetSizeLimit, codeLengths, s);
     if (result < BROTLI_OK) {
       return result;
     }
 
-    return Huffman.buildHuffmanTable(
-        tableGroup, tableIdx, HUFFMAN_TABLE_BITS, codeLengths, alphabetSizeLimit);
+    return Huffman.buildHuffmanTable(tableGroup, tableIdx, HUFFMAN_TABLE_BITS, codeLengths,
+      alphabetSizeLimit);
   }
 
   /**
    * Decodes Huffman table from bit-stream.
-   *
    * @return number of slots used by resulting Huffman table
    */
-  private static int readHuffmanCode(int alphabetSizeMax, int alphabetSizeLimit,
-      int[] tableGroup, int tableIdx, State s) {
+  private static int readHuffmanCode(int alphabetSizeMax, int alphabetSizeLimit, int[] tableGroup,
+    int tableIdx, State s) {
     if (s.halfOffset > BitReader.HALF_WATERLINE) {
       final int result = BitReader.readMoreInput(s);
       if (result < BROTLI_OK) {
@@ -861,8 +848,8 @@ final class Decode {
     }
 
     final int blockTypeAlphabetSize = numBlockTypes + 2;
-    int result = readHuffmanCode(
-        blockTypeAlphabetSize, blockTypeAlphabetSize, s.blockTrees, 2 * treeType, s);
+    int result =
+      readHuffmanCode(blockTypeAlphabetSize, blockTypeAlphabetSize, s.blockTrees, 2 * treeType, s);
     if (result < BROTLI_OK) {
       return result;
     }
@@ -870,8 +857,8 @@ final class Decode {
     s.blockTrees[2 * treeType + 1] = offset;
 
     final int blockLengthAlphabetSize = NUM_BLOCK_LENGTH_CODES;
-    result = readHuffmanCode(
-        blockLengthAlphabetSize, blockLengthAlphabetSize, s.blockTrees, 2 * treeType + 1, s);
+    result = readHuffmanCode(blockLengthAlphabetSize, blockLengthAlphabetSize, s.blockTrees,
+      2 * treeType + 1, s);
     if (result < BROTLI_OK) {
       return result;
     }
@@ -980,43 +967,43 @@ final class Decode {
 
     // TODO(eustas): Reuse?
     s.distContextMap = new byte[s.numDistanceBlockTypes << DISTANCE_CONTEXT_BITS];
-    result = decodeContextMap(s.numDistanceBlockTypes << DISTANCE_CONTEXT_BITS,
-        s.distContextMap, s);
+    result =
+      decodeContextMap(s.numDistanceBlockTypes << DISTANCE_CONTEXT_BITS, s.distContextMap, s);
     if (result < BROTLI_OK) {
       return result;
     }
     final int numDistTrees = result;
 
     s.literalTreeGroup = new int[huffmanTreeGroupAllocSize(NUM_LITERAL_CODES, numLiteralTrees)];
-    result = decodeHuffmanTreeGroup(
-        NUM_LITERAL_CODES, NUM_LITERAL_CODES, numLiteralTrees, s, s.literalTreeGroup);
+    result = decodeHuffmanTreeGroup(NUM_LITERAL_CODES, NUM_LITERAL_CODES, numLiteralTrees, s,
+      s.literalTreeGroup);
     if (result < BROTLI_OK) {
       return result;
     }
     s.commandTreeGroup =
-        new int[huffmanTreeGroupAllocSize(NUM_COMMAND_CODES, s.numCommandBlockTypes)];
-    result = decodeHuffmanTreeGroup(
-        NUM_COMMAND_CODES, NUM_COMMAND_CODES, s.numCommandBlockTypes, s, s.commandTreeGroup);
+      new int[huffmanTreeGroupAllocSize(NUM_COMMAND_CODES, s.numCommandBlockTypes)];
+    result = decodeHuffmanTreeGroup(NUM_COMMAND_CODES, NUM_COMMAND_CODES, s.numCommandBlockTypes, s,
+      s.commandTreeGroup);
     if (result < BROTLI_OK) {
       return result;
     }
-    int distanceAlphabetSizeMax = calculateDistanceAlphabetSize(
-        s.distancePostfixBits, s.numDirectDistanceCodes, MAX_DISTANCE_BITS);
+    int distanceAlphabetSizeMax = calculateDistanceAlphabetSize(s.distancePostfixBits,
+      s.numDirectDistanceCodes, MAX_DISTANCE_BITS);
     int distanceAlphabetSizeLimit = distanceAlphabetSizeMax;
     if (s.isLargeWindow == 1) {
-      distanceAlphabetSizeMax = calculateDistanceAlphabetSize(
-          s.distancePostfixBits, s.numDirectDistanceCodes, MAX_LARGE_WINDOW_DISTANCE_BITS);
-      result = calculateDistanceAlphabetLimit(
-          s, MAX_ALLOWED_DISTANCE, s.distancePostfixBits, s.numDirectDistanceCodes);
+      distanceAlphabetSizeMax = calculateDistanceAlphabetSize(s.distancePostfixBits,
+        s.numDirectDistanceCodes, MAX_LARGE_WINDOW_DISTANCE_BITS);
+      result = calculateDistanceAlphabetLimit(s, MAX_ALLOWED_DISTANCE, s.distancePostfixBits,
+        s.numDirectDistanceCodes);
       if (result < BROTLI_OK) {
         return result;
       }
       distanceAlphabetSizeLimit = result;
     }
     s.distanceTreeGroup =
-        new int[huffmanTreeGroupAllocSize(distanceAlphabetSizeLimit, numDistTrees)];
-    result = decodeHuffmanTreeGroup(
-        distanceAlphabetSizeMax, distanceAlphabetSizeLimit, numDistTrees, s, s.distanceTreeGroup);
+      new int[huffmanTreeGroupAllocSize(distanceAlphabetSizeLimit, numDistTrees)];
+    result = decodeHuffmanTreeGroup(distanceAlphabetSizeMax, distanceAlphabetSizeLimit,
+      numDistTrees, s, s.distanceTreeGroup);
     if (result < BROTLI_OK) {
       return result;
     }
@@ -1060,10 +1047,10 @@ final class Decode {
     s.metaBlockLength -= chunkLength;
     s.pos += chunkLength;
     if (s.pos == s.ringBufferSize) {
-        s.nextRunningState = COPY_UNCOMPRESSED;
-        s.runningState = INIT_WRITE;
-        return BROTLI_OK;
-      }
+      s.nextRunningState = COPY_UNCOMPRESSED;
+      s.runningState = INIT_WRITE;
+      return BROTLI_OK;
+    }
 
     result = BitReader.reload(s);
     if (result < BROTLI_OK) {
@@ -1074,12 +1061,12 @@ final class Decode {
   }
 
   private static int writeRingBuffer(State s) {
-    final int toWrite = Utils.min(s.outputLength - s.outputUsed,
-        s.ringBufferBytesReady - s.ringBufferBytesWritten);
+    final int toWrite =
+      Utils.min(s.outputLength - s.outputUsed, s.ringBufferBytesReady - s.ringBufferBytesWritten);
     // TODO(eustas): DCHECK(toWrite >= 0)
     if (toWrite != 0) {
       Utils.copyBytes(s.output, s.outputOffset + s.outputUsed, s.ringBuffer,
-          s.ringBufferBytesWritten, s.ringBufferBytesWritten + toWrite);
+        s.ringBufferBytesWritten, s.ringBufferBytesWritten + toWrite);
       s.outputUsed += toWrite;
       s.ringBufferBytesWritten += toWrite;
     }
@@ -1095,8 +1082,8 @@ final class Decode {
     return n + n * maxTableSize;
   }
 
-  private static int decodeHuffmanTreeGroup(int alphabetSizeMax, int alphabetSizeLimit,
-      int n, State s, int[] group) {
+  private static int decodeHuffmanTreeGroup(int alphabetSizeMax, int alphabetSizeLimit, int n,
+    State s, int[] group) {
     int next = n;
     for (int i = 0; i < n; ++i) {
       group[i] = next;
@@ -1149,8 +1136,8 @@ final class Decode {
       if (transformIdx >= transforms.numTransforms) {
         return Utils.makeError(s, BROTLI_ERROR_INVALID_BACKWARD_REFERENCE);
       }
-      final int len = Transform.transformDictionaryWord(s.ringBuffer, s.pos, dictionaryData,
-          offset, wordLength, transforms, transformIdx);
+      final int len = Transform.transformDictionaryWord(s.ringBuffer, s.pos, dictionaryData, offset,
+        wordLength, transforms, transformIdx);
       s.pos += len;
       s.metaBlockLength -= len;
       if (s.pos >= fence) {
@@ -1219,8 +1206,8 @@ final class Decode {
       if (length > space) {
         length = space;
       }
-      Utils.copyBytes(
-          s.ringBuffer, pos, s.cdChunks[s.cdBrIndex], s.cdBrOffset, s.cdBrOffset + length);
+      Utils.copyBytes(s.ringBuffer, pos, s.cdChunks[s.cdBrIndex], s.cdBrOffset,
+        s.cdBrOffset + length);
       pos += length;
       s.cdBrOffset += length;
       s.cdBrCopied += length;
@@ -1238,6 +1225,7 @@ final class Decode {
   /**
    * Actual decompress implementation.
    */
+  @SuppressWarnings("checkstyle:MethodLength")
   static int decompress(State s) {
     int result;
     if (s.runningState == UNINITIALIZED) {
@@ -1251,7 +1239,7 @@ final class Decode {
     }
     if (s.runningState == INITIALIZED) {
       final int windowBits = decodeWindowBits(s);
-      if (windowBits == -1) {  /* Reserved case for future expansion. */
+      if (windowBits == -1) { /* Reserved case for future expansion. */
         return Utils.makeError(s, BROTLI_ERROR_INVALID_WINDOW_BITS);
       }
       s.maxRingBufferSize = 1 << windowBits;
@@ -1310,16 +1298,14 @@ final class Decode {
           final int insertLengthOffset = (int) CMD_LOOKUP[cmdCode + 1];
           final int copyLengthOffset = (int) CMD_LOOKUP[cmdCode + 2];
           s.distanceCode = (int) CMD_LOOKUP[cmdCode + 3];
-          BitReader.fillBitWindow(s);
-          {
-            final int insertLengthExtraBits = insertAndCopyExtraBits & 0xFF;
-            s.insertLength = insertLengthOffset + BitReader.readBits(s, insertLengthExtraBits);
-          }
-          BitReader.fillBitWindow(s);
-          {
-            final int copyLengthExtraBits = insertAndCopyExtraBits >> 8;
-            s.copyLength = copyLengthOffset + BitReader.readBits(s, copyLengthExtraBits);
-          }
+          BitReader.fillBitWindow(s); {
+          final int insertLengthExtraBits = insertAndCopyExtraBits & 0xFF;
+          s.insertLength = insertLengthOffset + BitReader.readBits(s, insertLengthExtraBits);
+        }
+          BitReader.fillBitWindow(s); {
+          final int copyLengthExtraBits = insertAndCopyExtraBits >> 8;
+          s.copyLength = copyLengthOffset + BitReader.readBits(s, copyLengthExtraBits);
+        }
 
           s.j = 0;
           s.runningState = INSERT_LOOP;
@@ -1362,9 +1348,9 @@ final class Decode {
                 decodeLiteralBlockSwitch(s);
               }
               final int literalContext = Context.LOOKUP[s.contextLookupOffset1 + prevByte1]
-                  | Context.LOOKUP[s.contextLookupOffset2 + prevByte2];
+                | Context.LOOKUP[s.contextLookupOffset2 + prevByte2];
               final int literalTreeIdx =
-                  (int) s.contextMap[s.contextMapSlice + literalContext] & 0xFF;
+                (int) s.contextMap[s.contextMapSlice + literalContext] & 0xFF;
               s.literalBlockLength--;
               prevByte2 = prevByte1;
               BitReader.fillBitWindow(s);
@@ -1404,11 +1390,11 @@ final class Decode {
             s.distanceBlockLength--;
             BitReader.fillBitWindow(s);
             final int distTreeIdx =
-                (int) s.distContextMap[s.distContextMapSlice + distanceCode] & 0xFF;
+              (int) s.distContextMap[s.distContextMapSlice + distanceCode] & 0xFF;
             distanceCode = readSymbol(s.distanceTreeGroup, distTreeIdx, s);
             if (distanceCode < NUM_DISTANCE_SHORT_CODES) {
               final int index =
-                  (s.distRbIdx + DISTANCE_SHORT_CODE_INDEX_OFFSET[distanceCode]) & 0x3;
+                (s.distRbIdx + DISTANCE_SHORT_CODE_INDEX_OFFSET[distanceCode]) & 0x3;
               s.distance = s.rings[index] + DISTANCE_SHORT_CODE_VALUE_OFFSET[distanceCode];
               if (s.distance < 0) {
                 return Utils.makeError(s, BROTLI_ERROR_NEGATIVE_DISTANCE);
@@ -1426,8 +1412,7 @@ final class Decode {
             }
           }
 
-          if (s.maxDistance != s.maxBackwardDistance
-              && s.pos < s.maxBackwardDistance) {
+          if (s.maxDistance != s.maxBackwardDistance && s.pos < s.maxBackwardDistance) {
             s.maxDistance = s.pos;
           } else {
             s.maxDistance = s.maxBackwardDistance;
@@ -1473,8 +1458,7 @@ final class Decode {
             s.pos += copyLength;
           } else {
             while (s.j < s.copyLength) {
-              ringBuffer[s.pos] =
-                  ringBuffer[(s.pos - s.distance) & ringBufferMask];
+              ringBuffer[s.pos] = ringBuffer[(s.pos - s.distance) & ringBufferMask];
               s.metaBlockLength--;
               s.pos++;
               s.j++;
@@ -1574,5 +1558,9 @@ final class Decode {
       return result;
     }
     return BROTLI_OK_DONE;
+  }
+
+  /** Non-instantiable. */
+  private Decode() {
   }
 }

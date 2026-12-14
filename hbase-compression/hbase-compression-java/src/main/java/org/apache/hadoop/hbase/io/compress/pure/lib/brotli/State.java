@@ -10,7 +10,9 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
 import java.io.InputStream;
+import org.apache.yetus.audience.InterfaceAudience;
 
+@InterfaceAudience.Private
 final class State {
   byte[] ringBuffer;
   byte[] contextModes;
@@ -18,11 +20,11 @@ final class State {
   byte[] distContextMap;
   byte[] distExtraBits;
   byte[] output;
-  byte[] byteBuffer;  // BitReader
+  byte[] byteBuffer; // BitReader
 
   short[] shortBuffer; // BitReader
 
-  int[] intBuffer;  // BitReader
+  int[] intBuffer; // BitReader
   int[] rings;
   int[] blockTrees;
   int[] literalTreeGroup;
@@ -30,15 +32,15 @@ final class State {
   int[] distanceTreeGroup;
   int[] distOffset;
 
-  long accumulator64;  // BitReader: pre-fetched bits.
+  long accumulator64; // BitReader: pre-fetched bits.
 
-  int runningState;  // Default value is 0 == Decode.UNINITIALIZED
+  int runningState; // Default value is 0 == Decode.UNINITIALIZED
   int nextRunningState;
-  int accumulator32;  // BitReader: pre-fetched bits.
-  int bitOffset;  // BitReader: bit-reading position in accumulator.
-  int halfOffset;  // BitReader: offset of next item in intBuffer/shortBuffer.
-  int tailBytes;  // BitReader: number of bytes in unfinished half.
-  int endOfStreamReached;  // BitReader: input stream is finished.
+  int accumulator32; // BitReader: pre-fetched bits.
+  int bitOffset; // BitReader: bit-reading position in accumulator.
+  int halfOffset; // BitReader: offset of next item in intBuffer/shortBuffer.
+  int tailBytes; // BitReader: number of bytes in unfinished half.
+  int endOfStreamReached; // BitReader: input stream is finished.
   int metaBlockLength;
   int inputEnd;
   int isUncompressed;
@@ -90,7 +92,7 @@ final class State {
   int cdBlockBits;
   byte[] cdBlockMap;
 
-  InputStream input = Utils.makeEmptyInput();  // BitReader
+  InputStream input = Utils.makeEmptyInput(); // BitReader
 
   State() {
     this.ringBuffer = new byte[0];

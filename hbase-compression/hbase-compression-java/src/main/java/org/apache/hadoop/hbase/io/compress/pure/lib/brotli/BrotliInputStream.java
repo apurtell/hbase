@@ -11,22 +11,22 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
 import java.io.IOException;
 import java.io.InputStream;
+import org.apache.yetus.audience.InterfaceAudience;
 
 /**
  * {@link InputStream} decorator that decompresses brotli data.
- *
- * <p> Not thread-safe.
+ * <p>
+ * Not thread-safe.
  */
+@InterfaceAudience.Private
 public class BrotliInputStream extends InputStream {
 
   /** Default size of internal buffer (used for faster byte-by-byte reading). */
   public static final int DEFAULT_INTERNAL_BUFFER_SIZE = 256;
 
   /**
-   * Value expected by InputStream contract when stream is over.
-   *
-   * In Java it is -1.
-   * In C# it is 0 (should be patched during transpilation).
+   * Value expected by InputStream contract when stream is over. In Java it is -1. In C# it is 0
+   * (should be patched during transpilation).
    */
   private static final int END_OF_STREAM_MARKER = -1;
 
@@ -52,13 +52,12 @@ public class BrotliInputStream extends InputStream {
 
   /**
    * Creates a {@link InputStream} wrapper that decompresses brotli data.
-   *
-   * <p> For byte-by-byte reading ({@link #read()}) internal buffer with
+   * <p>
+   * For byte-by-byte reading ({@link #read()}) internal buffer with
    * {@link #DEFAULT_INTERNAL_BUFFER_SIZE} size is allocated and used.
-   *
-   * <p> Will block the thread until first {@link BitReader#CAPACITY} bytes of data of source
-   * are available.
-   *
+   * <p>
+   * Will block the thread until first {@link BitReader#CAPACITY} bytes of data of source are
+   * available.
    * @param source underlying data source
    * @throws IOException in case of corrupted data or source stream problems
    */
@@ -68,16 +67,14 @@ public class BrotliInputStream extends InputStream {
 
   /**
    * Creates a {@link InputStream} wrapper that decompresses brotli data.
-   *
-   * <p> For byte-by-byte reading ({@link #read()}) internal buffer of specified size is
-   * allocated and used.
-   *
-   * <p> Will block the thread until first {@link BitReader#CAPACITY} bytes of data of source
-   * are available.
-   *
-   * @param source compressed data source
-   * @param byteReadBufferSize size of internal buffer used in case of
-   *        byte-by-byte reading
+   * <p>
+   * For byte-by-byte reading ({@link #read()}) internal buffer of specified size is allocated and
+   * used.
+   * <p>
+   * Will block the thread until first {@link BitReader#CAPACITY} bytes of data of source are
+   * available.
+   * @param source             compressed data source
+   * @param byteReadBufferSize size of internal buffer used in case of byte-by-byte reading
    * @throws IOException in case of corrupted data or source stream problems
    */
   public BrotliInputStream(InputStream source, int byteReadBufferSize) throws IOException {
@@ -151,7 +148,7 @@ public class BrotliInputStream extends InputStream {
       throw new IllegalArgumentException("Bad length: " + destLen);
     } else if (destOffset + destLen > destBuffer.length) {
       throw new IllegalArgumentException(
-          "Buffer overflow: " + (destOffset + destLen) + " > " + destBuffer.length);
+        "Buffer overflow: " + (destOffset + destLen) + " > " + destBuffer.length);
     } else if (destLen == 0) {
       return 0;
     }

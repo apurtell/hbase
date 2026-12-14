@@ -10,16 +10,18 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
 import java.nio.ByteBuffer;
+import org.apache.yetus.audience.InterfaceAudience;
 
 /**
  * Collection of static dictionary words.
- *
- * <p>Dictionary content is loaded from binary resource when {@link #getData()} is executed for the
+ * <p>
+ * Dictionary content is loaded from binary resource when {@link #getData()} is executed for the
  * first time. Consequently, it saves memory and CPU in case dictionary is not required.
- *
- * <p>One possible drawback is that multiple threads that need dictionary data may be blocked (only
+ * <p>
+ * One possible drawback is that multiple threads that need dictionary data may be blocked (only
  * once in each classworld). To avoid this, it is enough to call {@link #getData()} proactively.
  */
+@InterfaceAudience.Private
 public final class Dictionary {
   static final int MIN_DICTIONARY_WORD_LENGTH = 4;
   static final int MAX_DICTIONARY_WORD_LENGTH = 31;
@@ -28,7 +30,7 @@ public final class Dictionary {
   static final int[] offsets = new int[32];
   static final int[] sizeBits = new int[32];
 
-  private static class DataLoader {
+  private static final class DataLoader {
     static final boolean OK;
 
     static {
@@ -53,12 +55,12 @@ public final class Dictionary {
       // TODO: is that so?
       if (newSizeBits.length > MAX_DICTIONARY_WORD_LENGTH) {
         throw new BrotliRuntimeException(
-            "sizeBits length must be at most " + String.valueOf(MAX_DICTIONARY_WORD_LENGTH));
+          "sizeBits length must be at most " + String.valueOf(MAX_DICTIONARY_WORD_LENGTH));
       }
       for (int i = 0; i < MIN_DICTIONARY_WORD_LENGTH; ++i) {
         if (newSizeBits[i] != 0) {
           throw new BrotliRuntimeException(
-              "first " + String.valueOf(MIN_DICTIONARY_WORD_LENGTH) + " must be 0");
+            "first " + String.valueOf(MIN_DICTIONARY_WORD_LENGTH) + " must be 0");
         }
       }
     }
@@ -102,10 +104,11 @@ public final class Dictionary {
     if (!DataLoader.OK) {
       throw new BrotliRuntimeException("brotli dictionary is not set");
     }
-    /* Might have been set when {@link DictionaryData} was loaded.*/
+    /* Might have been set when {@link DictionaryData} was loaded. */
     return data;
   }
 
   /** Non-instantiable. */
-  private Dictionary() {}
+  private Dictionary() {
+  }
 }

@@ -9,7 +9,10 @@
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
+import org.apache.yetus.audience.InterfaceAudience;
+
 /** Possible errors from decoder. */
+@InterfaceAudience.Private
 public final class BrotliError {
   /** Success; anything greater is also success. */
   public static final int BROTLI_OK = 0;
@@ -77,5 +80,6 @@ public final class BrotliError {
   public static final int BROTLI_PANIC_UNALIGNED_COPY_BYTES = BROTLI_PANIC - 9;
 
   /** Non-instantiable. */
-  private BrotliError() {}
+  private BrotliError() {
+  }
 }

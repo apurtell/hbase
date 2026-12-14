@@ -19,10 +19,12 @@ import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
+import org.apache.yetus.audience.InterfaceAudience;
 
 /**
  * A set of utility methods.
  */
+@InterfaceAudience.Private
 final class Utils {
 
   private static final byte[] BYTE_ZEROES = new byte[1024];
@@ -31,13 +33,12 @@ final class Utils {
 
   /**
    * Fills byte array with zeroes.
-   *
-   * <p> Current implementation uses {@link System#arraycopy}, so it should be used for length not
-   * less than 16.
-   *
-   * @param dest array to fill with zeroes
+   * <p>
+   * Current implementation uses {@link System#arraycopy}, so it should be used for length not less
+   * than 16.
+   * @param dest  array to fill with zeroes
    * @param start the first item to fill
-   * @param end the last item to fill (exclusive)
+   * @param end   the last item to fill (exclusive)
    */
   static void fillBytesWithZeroes(byte[] dest, int start, int end) {
     int cursor = start;
@@ -50,13 +51,12 @@ final class Utils {
 
   /**
    * Fills int array with zeroes.
-   *
-   * <p> Current implementation uses {@link System#arraycopy}, so it should be used for length not
-   * less than 16.
-   *
-   * @param dest array to fill with zeroes
+   * <p>
+   * Current implementation uses {@link System#arraycopy}, so it should be used for length not less
+   * than 16.
+   * @param dest  array to fill with zeroes
    * @param start the first item to fill
-   * @param end the last item to fill (exclusive)
+   * @param end   the last item to fill (exclusive)
    */
   static void fillIntsWithZeroes(int[] dest, int start, int end) {
     int cursor = start;
@@ -155,12 +155,16 @@ final class Utils {
       return code;
     }
     if (s.runningState >= 0) {
-      s.runningState = code;  // Only the first error is remembered.
+      s.runningState = code; // Only the first error is remembered.
     }
     // TODO(eustas): expand codes to messages, if ever necessary.
     if (code <= BROTLI_PANIC) {
       throw new IllegalStateException("Brotli error code: " + code);
     }
     throw new BrotliRuntimeException("Error code: " + code);
+  }
+
+  /** Non-instantiable. */
+  private Utils() {
   }
 }

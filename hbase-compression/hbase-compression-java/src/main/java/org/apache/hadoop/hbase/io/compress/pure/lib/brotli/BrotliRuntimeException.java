@@ -9,9 +9,12 @@
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
+import org.apache.yetus.audience.InterfaceAudience;
+
 /**
  * Unchecked exception used internally.
  */
+@InterfaceAudience.Private
 class BrotliRuntimeException extends RuntimeException {
 
   BrotliRuntimeException(String message) {

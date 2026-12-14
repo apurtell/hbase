@@ -9,15 +9,18 @@
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
+import org.apache.yetus.audience.InterfaceAudience;
+
 /**
  * Common context lookup table for all context modes.
  */
+@InterfaceAudience.Private
 final class Context {
 
   static final int[] LOOKUP = new int[2048];
 
   private static final String UTF_MAP = "         !!  !                  \"#$##%#$&'##(#)#+++++++++"
-      + "+((&*'##,---,---,-----,-----,-----&#'###.///.///./////./////./////&#'# ";
+    + "+((&*'##,---,---,-----,-----,-----&#'###.///.///./////./////./////&#'# ";
   private static final String UTF_RLE = "A/*  ':  & : $  \u0081 @";
 
   private static void unpackLookupTable(int[] lookup, String utfMap, String utfRle) {
@@ -57,5 +60,9 @@ final class Context {
 
   static {
     unpackLookupTable(LOOKUP, UTF_MAP, UTF_RLE);
+  }
+
+  /** Non-instantiable. */
+  private Context() {
   }
 }

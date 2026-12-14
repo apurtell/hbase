@@ -17,12 +17,15 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BR
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_OK;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliError.BROTLI_PANIC_UNALIGNED_COPY_BYTES;
 
+import org.apache.yetus.audience.InterfaceAudience;
+
 /**
  * Bit reading helpers.
  */
+@InterfaceAudience.Private
 final class BitReader {
 
-  // Possible values: {5, 6}.  5 corresponds to 32-bit build, 6 to 64-bit. This value is used for
+  // Possible values: {5, 6}. 5 corresponds to 32-bit build, 6 to 64-bit. This value is used for
   // JIT conditional compilation.
   private static final int LOG_BITNESS = Utils.getLogBintness();
 
@@ -54,10 +57,10 @@ final class BitReader {
 
   /**
    * Fills up the input buffer.
-   *
-   * <p> Should not be called if there are at least 36 bytes present after current position.
-   *
-   * <p> After encountering the end of the input stream, 64 additional zero bytes are copied to the
+   * <p>
+   * Should not be called if there are at least 36 bytes present after current position.
+   * <p>
+   * After encountering the end of the input stream, 64 additional zero bytes are copied to the
    * buffer.
    */
   static int readMoreInput(State s) {
@@ -119,10 +122,10 @@ final class BitReader {
       // Same as doFillBitWindow. JVM fails to inline it.
       if (BITNESS == 64) {
         s.accumulator64 = ((long) s.intBuffer[s.halfOffset++] << HALF_BITNESS)
-            | Utils.shr64(s.accumulator64, HALF_BITNESS);
+          | Utils.shr64(s.accumulator64, HALF_BITNESS);
       } else {
         s.accumulator32 = ((int) s.shortBuffer[s.halfOffset++] << HALF_BITNESS)
-            | Utils.shr32(s.accumulator32, HALF_BITNESS);
+          | Utils.shr32(s.accumulator32, HALF_BITNESS);
       }
       s.bitOffset -= HALF_BITNESS;
     }
@@ -134,10 +137,10 @@ final class BitReader {
     }
     if (BITNESS == 64) {
       s.accumulator64 = ((long) s.intBuffer[s.halfOffset++] << HALF_BITNESS)
-          | Utils.shr64(s.accumulator64, HALF_BITNESS);
+        | Utils.shr64(s.accumulator64, HALF_BITNESS);
     } else {
       s.accumulator32 = ((int) s.shortBuffer[s.halfOffset++] << HALF_BITNESS)
-          | Utils.shr32(s.accumulator32, HALF_BITNESS);
+        | Utils.shr32(s.accumulator32, HALF_BITNESS);
     }
     s.bitOffset -= HALF_BITNESS;
   }
@@ -151,10 +154,8 @@ final class BitReader {
   }
 
   /**
-   * Fetches bits from accumulator.
-   *
-   * WARNING: accumulator MUST contain at least the specified amount of bits,
-   * otherwise BitReader will become broken.
+   * Fetches bits from accumulator. WARNING: accumulator MUST contain at least the specified amount
+   * of bits, otherwise BitReader will become broken.
    */
   static int readFewBits(State s, int n) {
     final int v = peekBits(s) & ((1 << n) - 1);
@@ -301,8 +302,8 @@ final class BitReader {
     if (BITNESS == 64) {
       final int[] intBuffer = s.intBuffer;
       for (int i = 0; i < halfLen; ++i) {
-        intBuffer[i] = ((int) byteBuffer[i * 4] & 0xFF)
-            | (((int) byteBuffer[(i * 4) + 1] & 0xFF) << 8)
+        intBuffer[i] =
+          ((int) byteBuffer[i * 4] & 0xFF) | (((int) byteBuffer[(i * 4) + 1] & 0xFF) << 8)
             | (((int) byteBuffer[(i * 4) + 2] & 0xFF) << 16)
             | (((int) byteBuffer[(i * 4) + 3] & 0xFF) << 24);
       }
@@ -310,8 +311,12 @@ final class BitReader {
       final short[] shortBuffer = s.shortBuffer;
       for (int i = 0; i < halfLen; ++i) {
         shortBuffer[i] = (short) (((int) byteBuffer[i * 2] & 0xFF)
-            | (((int) byteBuffer[(i * 2) + 1] & 0xFF) << 8));
+          | (((int) byteBuffer[(i * 2) + 1] & 0xFF) << 8));
       }
     }
+  }
+
+  /** Non-instantiable. */
+  private BitReader() {
   }
 }

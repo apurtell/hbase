@@ -9,17 +9,20 @@
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
+import org.apache.yetus.audience.InterfaceAudience;
+
 /**
  * Utilities for building Huffman decoding tables.
  */
+@InterfaceAudience.Private
 final class Huffman {
 
   private static final int MAX_LENGTH = 15;
 
   /**
    * Returns reverse(reverse(key, len) + 1, len).
-   *
-   * <p> reverse(key, len) is the bit-wise reversal of the len least significant bits of key.
+   * <p>
+   * reverse(key, len) is the bit-wise reversal of the len least significant bits of key.
    */
   private static int getNextKey(int key, int len) {
     int step = 1 << (len - 1);
@@ -31,8 +34,8 @@ final class Huffman {
 
   /**
    * Stores {@code item} in {@code table[0], table[step], table[2 * step] .., table[end]}.
-   *
-   * <p> Assumes that end is an integer multiple of step.
+   * <p>
+   * Assumes that end is an integer multiple of step.
    */
   private static void replicateValue(int[] table, int offset, int step, int end, int item) {
     int pos = end;
@@ -43,8 +46,8 @@ final class Huffman {
   }
 
   /**
-   * @param count histogram of bit lengths for the remaining symbols
-   * @param len code length of the next processed symbol
+   * @param count    histogram of bit lengths for the remaining symbols
+   * @param len      code length of the next processed symbol
    * @param rootBits number of bits in the root table
    * @return table width of the next 2nd level table
    */
@@ -64,11 +67,10 @@ final class Huffman {
 
   /**
    * Builds Huffman lookup table assuming code lengths are in symbol order.
-   *
    * @return number of slots used by resulting Huffman table
    */
   static int buildHuffmanTable(int[] tableGroup, int tableIdx, int rootBits, int[] codeLengths,
-      int codeLengthsSize) {
+    int codeLengthsSize) {
     final int tableOffset = tableGroup[tableIdx];
     final int[] sorted = new int[codeLengthsSize]; // Symbols sorted by code length.
     // TODO(eustas): fill with zeroes?
@@ -106,14 +108,14 @@ final class Huffman {
     }
 
     // Fill in root table.
-    int key = 0;  // Reversed prefix code.
+    int key = 0; // Reversed prefix code.
     int symbol = 0;
     int step = 1;
     for (int len = 1; len <= rootBits; ++len) {
       step = step << 1;
       while (count[len] > 0) {
         replicateValue(tableGroup, tableOffset + key, step, tableSize,
-            len << 16 | sorted[symbol++]);
+          len << 16 | sorted[symbol++]);
         key = getNextKey(key, len);
         count[len]--;
       }
@@ -134,14 +136,18 @@ final class Huffman {
           totalSize += tableSize;
           low = key & mask;
           tableGroup[tableOffset + low] =
-              (tableBits + rootBits) << 16 | (currentOffset - tableOffset - low);
+            (tableBits + rootBits) << 16 | (currentOffset - tableOffset - low);
         }
         replicateValue(tableGroup, currentOffset + (key >> rootBits), step, tableSize,
-            (len - rootBits) << 16 | sorted[symbol++]);
+          (len - rootBits) << 16 | sorted[symbol++]);
         key = getNextKey(key, len);
         count[len]--;
       }
     }
     return totalSize;
+  }
+
+  /** Non-instantiable. */
+  private Huffman() {
   }
 }

@@ -2931,8 +2931,6 @@
               <exclude>**/generated/*</exclude>
               <exclude>**/package-info.java</exclude>
               <exclude>**/.idea/**</exclude>
-              <!-- Brotli Java decoder sources, kept as imported until they are reformatted -->
-              <exclude>src/main/java/org/apache/hadoop/hbase/io/compress/pure/lib/brotli/**</exclude>
             </excludes>
             <!--
               e.g., remove the following lines:

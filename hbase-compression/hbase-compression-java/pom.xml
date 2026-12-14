@@ -66,8 +66,6 @@
           <artifactId>maven-checkstyle-plugin</artifactId>
           <configuration>
             <failOnViolation>true</failOnViolation>
-            <!-- Brotli Java decoder sources, kept as imported until they are reformatted -->
-            <excludes>org/apache/hadoop/hbase/io/compress/pure/lib/brotli/**</excludes>
             <!-- check the sources of every tier, not only the compile source root -->
             <sourceDirectories>
               <sourceDirectory>${project.basedir}/src/main/java</sourceDirectory>

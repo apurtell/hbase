@@ -10,31 +10,25 @@
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 
 import java.nio.ByteBuffer;
+import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Transformations on dictionary words.
- *
- * Transform descriptor is a triplet: {prefix, operator, suffix}.
- * "prefix" and "suffix" are short strings inserted before and after transformed dictionary word.
- * "operator" is applied to dictionary word itself.
- *
- * Some operators has "built-in" parameters, i.e. parameter is defined by operator ordinal. Other
- * operators have "external" parameters, supplied via additional table encoded in shared dictionary.
- *
- * Operators:
- *  - IDENTITY (0): dictionary word is inserted "as is"
- *  - OMIT_LAST_N (1 - 9): last N octets of dictionary word are not inserted; N == ordinal
- *  - OMIT_FIRST_M (12-20): first M octets of dictionary word are not inserted; M == ordinal - 11
- *  - UPPERCASE_FIRST (10): first "scalar" is XOR'ed with number 32
- *  - UPPERCASE_ALL (11): all "scalars" are XOR'ed with number 32
- *  - SHIFT_FIRST (21): first "scalar" is shifted by number form parameter table
- *  - SHIFT_ALL (22): all "scalar" is shifted by number form parameter table
- *
- * Here "scalar" is a variable length character coding similar to UTF-8 encoding.
+ * Transformations on dictionary words. Transform descriptor is a triplet: {prefix, operator,
+ * suffix}. "prefix" and "suffix" are short strings inserted before and after transformed dictionary
+ * word. "operator" is applied to dictionary word itself. Some operators has "built-in" parameters,
+ * i.e. parameter is defined by operator ordinal. Other operators have "external" parameters,
+ * supplied via additional table encoded in shared dictionary. Operators: - IDENTITY (0): dictionary
+ * word is inserted "as is" - OMIT_LAST_N (1 - 9): last N octets of dictionary word are not
+ * inserted; N == ordinal - OMIT_FIRST_M (12-20): first M octets of dictionary word are not
+ * inserted; M == ordinal - 11 - UPPERCASE_FIRST (10): first "scalar" is XOR'ed with number 32 -
+ * UPPERCASE_ALL (11): all "scalars" are XOR'ed with number 32 - SHIFT_FIRST (21): first "scalar" is
+ * shifted by number form parameter table - SHIFT_ALL (22): all "scalar" is shifted by number form
+ * parameter table Here "scalar" is a variable length character coding similar to UTF-8 encoding.
  * UPPERCASE_XXX / SHIFT_XXX operators were designed to change the case of UTF-8 encoded characters.
  * While UPPERCASE_XXX works well only on ASCII charset, SHIFT is much more generic and could be
  * used for most (all?) alphabets.
  */
+@InterfaceAudience.Private
 final class Transform {
 
   static final class Transforms {
@@ -59,29 +53,29 @@ final class Transform {
   private static final int OMIT_FIRST_LAST_LIMIT = 9;
 
   private static final int IDENTITY = 0;
-  private static final int OMIT_LAST_BASE = IDENTITY + 1 - 1;  // there is no OMIT_LAST_0.
+  private static final int OMIT_LAST_BASE = IDENTITY + 1 - 1; // there is no OMIT_LAST_0.
   private static final int UPPERCASE_FIRST = OMIT_LAST_BASE + OMIT_FIRST_LAST_LIMIT + 1;
   private static final int UPPERCASE_ALL = UPPERCASE_FIRST + 1;
-  private static final int OMIT_FIRST_BASE = UPPERCASE_ALL + 1 - 1;  // there is no OMIT_FIRST_0.
+  private static final int OMIT_FIRST_BASE = UPPERCASE_ALL + 1 - 1; // there is no OMIT_FIRST_0.
   private static final int SHIFT_FIRST = OMIT_FIRST_BASE + OMIT_FIRST_LAST_LIMIT + 1;
   private static final int SHIFT_ALL = SHIFT_FIRST + 1;
 
   // Bundle of 0-terminated strings.
   // typo:off
   private static final String PREFIX_SUFFIX_SRC = "# #s #, #e #.# the #.com/#\u00C2\u00A0# of # and"
-      + " # in # to #\"#\">#\n#]# for # a # that #. # with #'# from # by #. The # on # as # is #ing"
-      + " #\n\t#:#ed #(# at #ly #=\"# of the #. This #,# not #er #al #='#ful #ive #less #est #ize #"
-      + "ous #";
+    + " # in # to #\"#\">#\n#]# for # a # that #. # with #'# from # by #. The # on # as # is #ing"
+    + " #\n\t#:#ed #(# at #ly #=\"# of the #. This #,# not #er #al #='#ful #ive #less #est #ize #"
+    + "ous #";
   private static final String TRANSFORMS_SRC = "     !! ! ,  *!  &!  \" !  ) *   * -  ! # !  #!*!  "
-      + "+  ,$ !  -  %  .  / #   0  1 .  \"   2  3!*   4%  ! # /   5  6  7  8 0  1 &   $   9 +   : "
-      + " ;  < '  !=  >  ?! 4  @ 4  2  &   A *# (   B  C& ) %  ) !*# *-% A +! *.  D! %'  & E *6  F "
-      + " G% ! *A *%  H! D  I!+!  J!+   K +- *4! A  L!*4  M  N +6  O!*% +.! K *G  P +%(  ! G *D +D "
-      + " Q +# *K!*G!+D!+# +G +A +4!+% +K!+4!*D!+K!*K";
+    + "+  ,$ !  -  %  .  / #   0  1 .  \"   2  3!*   4%  ! # /   5  6  7  8 0  1 &   $   9 +   : "
+    + " ;  < '  !=  >  ?! 4  @ 4  2  &   A *# (   B  C& ) %  ) !*# *-% A +! *.  D! %'  & E *6  F "
+    + " G% ! *A *%  H! D  I!+!  J!+   K +- *4! A  L!*4  M  N +6  O!*% +.! K *G  P +%(  ! G *D +D "
+    + " Q +# *K!*G!+D!+# +G +A +4!+% +K!+4!*D!+K!*K";
   // typo:on
 
-  private static void unpackTransforms(byte[] prefixSuffix,
-      int[] prefixSuffixHeads, int[] transforms, String prefixSuffixSrc, String transformsSrc) {
-    final int[] prefixSuffixBytes = Utils.toUtf8Runes(prefixSuffixSrc); 
+  private static void unpackTransforms(byte[] prefixSuffix, int[] prefixSuffixHeads,
+    int[] transforms, String prefixSuffixSrc, String transformsSrc) {
+    final int[] prefixSuffixBytes = Utils.toUtf8Runes(prefixSuffixSrc);
     final int n = prefixSuffixBytes.length;
     int index = 1;
     int j = 0;
@@ -101,11 +95,12 @@ final class Transform {
 
   static {
     unpackTransforms(RFC_TRANSFORMS.prefixSuffixStorage, RFC_TRANSFORMS.prefixSuffixHeads,
-        RFC_TRANSFORMS.triplets, PREFIX_SUFFIX_SRC, TRANSFORMS_SRC);
+      RFC_TRANSFORMS.triplets, PREFIX_SUFFIX_SRC, TRANSFORMS_SRC);
   }
 
+  @SuppressWarnings("checkstyle:EmptyBlock")
   static int transformDictionaryWord(byte[] dst, int dstOffset, ByteBuffer src, int srcOffset,
-      int wordLen, Transforms transforms, int transformIndex) {
+    int wordLen, Transforms transforms, int transformIndex) {
     int offset = dstOffset;
     final int[] triplets = transforms.triplets;
     final byte[] prefixSuffixStorage = transforms.prefixSuffixStorage;
@@ -239,5 +234,9 @@ final class Transform {
     }
 
     return offset - dstOffset;
+  }
+
+  /** Non-instantiable. */
+  private Transform() {
   }
 }
