@@ -2137,6 +2137,19 @@
               <exclude>**/pure/lib/zstd/ZstdOptParser.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdPreSplit.java</exclude>
               <exclude>**/pure/lib/zstd/ZstdSeqStore.java</exclude>
+              <!-- MIT: the Brotli Java decoder, https://github.com/google/brotli/blob/master/LICENSE -->
+              <exclude>**/pure/lib/brotli/BitReader.java</exclude>
+              <exclude>**/pure/lib/brotli/BrotliError.java</exclude>
+              <exclude>**/pure/lib/brotli/BrotliInputStream.java</exclude>
+              <exclude>**/pure/lib/brotli/BrotliRuntimeException.java</exclude>
+              <exclude>**/pure/lib/brotli/Context.java</exclude>
+              <exclude>**/pure/lib/brotli/Decode.java</exclude>
+              <exclude>**/pure/lib/brotli/Dictionary.java</exclude>
+              <exclude>**/pure/lib/brotli/DictionaryData.java</exclude>
+              <exclude>**/pure/lib/brotli/Huffman.java</exclude>
+              <exclude>**/pure/lib/brotli/State.java</exclude>
+              <exclude>**/pure/lib/brotli/Transform.java</exclude>
+              <exclude>**/pure/lib/brotli/Utils.java</exclude>
               <!-- MIT: https://github.com/rubychan/coderay/blob/master/MIT-LICENSE -->
               <exclude>**/public/old-book-static-files/coderay-asciidoctor.css</exclude>
               <!-- MIT: Asciidoctor default stylesheet https://github.com/asciidoctor/asciidoctor/blob/HEAD/LICENSE -->
@@ -2918,6 +2931,8 @@
               <exclude>**/generated/*</exclude>
               <exclude>**/package-info.java</exclude>
               <exclude>**/.idea/**</exclude>
+              <!-- Brotli Java decoder sources, kept as imported until they are reformatted -->
+              <exclude>src/main/java/org/apache/hadoop/hbase/io/compress/pure/lib/brotli/**</exclude>
             </excludes>
             <!--
               e.g., remove the following lines:

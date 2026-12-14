@@ -66,6 +66,8 @@
           <artifactId>maven-checkstyle-plugin</artifactId>
           <configuration>
             <failOnViolation>true</failOnViolation>
+            <!-- Brotli Java decoder sources, kept as imported until they are reformatted -->
+            <excludes>org/apache/hadoop/hbase/io/compress/pure/lib/brotli/**</excludes>
             <!-- check the sources of every tier, not only the compile source root -->
             <sourceDirectories>
               <sourceDirectory>${project.basedir}/src/main/java</sourceDirectory>
@@ -137,7 +139,7 @@
           </archive>
         </configuration>
       </plugin>
-      <!-- licensing info for the Zstandard port this module contains -->
+      <!-- licensing info for the Zstandard port and the Brotli decoder this module contains -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-remote-resources-plugin</artifactId>
@@ -166,6 +168,7 @@
                 <bundled_logo>${license.bundles.logo}</bundled_logo>
                 <bundled_bootstrap>${license.bundles.bootstrap}</bundled_bootstrap>
                 <bundled_zstd>true</bundled_zstd>
+                <bundled_brotli>true</bundled_brotli>
               </properties>
               <resourceBundles>
                 <resourceBundle>${project.groupId}:hbase-resource-bundle:${project.version}</resourceBundle>
