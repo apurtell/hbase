@@ -100,11 +100,7 @@ public class TestGoldenVectors {
     return Fixtures.reportDir().resolve("scratch");
   }
 
-  /**
-   * The reader of the algorithm's golden vectors: its first codec, which is its Java codec where it
-   * has one. BROTLI has no Java codec yet, so its vectors are read with its existing codec, where
-   * Brotli4j's native library loads.
-   */
+  /** The reader of the algorithm's golden vectors: its first codec, its Java codec. */
   static CodecSpec java(Algo algo) {
     return Codecs.of(algo).get(0);
   }

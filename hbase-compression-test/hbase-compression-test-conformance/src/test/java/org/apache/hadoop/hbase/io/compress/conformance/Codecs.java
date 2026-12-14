@@ -77,8 +77,8 @@ public final class Codecs {
   }
 
   /**
-   * The codecs of an algorithm, the Java codec first where there is one. BROTLI has no Java codec
-   * yet: its codecs are HBase's Brotli4j codec and its writer variants.
+   * The codecs of an algorithm, the Java codec first. For BROTLI the Java codec only reads: the
+   * writers are HBase's Brotli4j codec and its writer variants.
    */
   public static List<CodecSpec> of(Algo algo) {
     List<CodecSpec> list = new ArrayList<>();
@@ -173,6 +173,8 @@ public final class Codecs {
           .unavailableWhen(noNative).build());
         break;
       case BROTLI:
+        list.add(java(algo, "BrotliCodec").readerOnly()
+          .library("Java codec under test (hbase-compression-java), reader only").build());
         list.add(brotli4j(algo, "brotli4j", BROTLI_DEFAULT_QUALITY, -1).build());
         for (int quality : BROTLI_QUALITIES) {
           list.add(brotli4j(algo, "brotli4j@" + quality, quality, -1).variant().build());

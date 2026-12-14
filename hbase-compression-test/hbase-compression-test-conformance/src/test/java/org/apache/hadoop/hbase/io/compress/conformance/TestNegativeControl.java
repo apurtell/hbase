@@ -56,8 +56,7 @@ public class TestNegativeControl {
     assertFalse(vectors.isEmpty());
     for (Algo algo : Algo.values()) {
       if (TestGoldenVectors.java(algo).unavailableReason() != null) {
-        // No reader of the algorithm's vectors here, as for BROTLI without Brotli4j's native
-        // library
+        // No reader of the algorithm's vectors can be used here
         continue;
       }
       Vector v = null;
