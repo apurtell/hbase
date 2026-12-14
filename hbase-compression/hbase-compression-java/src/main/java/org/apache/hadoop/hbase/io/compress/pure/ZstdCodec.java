@@ -32,7 +32,7 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
-import org.apache.hadoop.io.compress.BlockCompressorStream;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdStreamDecoder;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.CompressionInputStream;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
@@ -42,11 +42,19 @@ import org.apache.yetus.audience.InterfaceAudience;
 /**
  * Hadoop codec implementation for Zstandard, implemented in Java, derived from aircompressor.
  * <p>
- * NOTE: This codec is NOT data format compatible with the Hadoop native zstandard codec, because
- * the two frame their compressed blocks differently. This codec can be used as an alternative to
- * the native codec, if the native codec cannot be made available and/or an eventual migration will
- * never be necessary (i.e. this codec's performance meets anticipated requirements). Once you begin
- * using this alternative you will be locked into it.
+ * The codec reads and writes both formats of Zstandard data that Hadoop and HBase codecs write, see
+ * {@link ZstdFormat}. By default it writes plain Zstandard frames, the format of Hadoop's native
+ * ZStandardCodec, which reads what this codec writes and the other way round. With
+ * {@value ZstdFormat#ZSTD_FORMAT_KEY} set to {@value ZstdFormat#BLOCK} it writes Hadoop's block
+ * stream framing instead, the format of the zstd-jni codec in hbase-compression-zstd and of earlier
+ * versions of this codec, which only those codecs read. Reading detects the format of the data from
+ * its first four bytes, on every path: the codec's input streams, as HBase reads WAL values, RPC
+ * cell blocks and HFile blocks, and the ByteBuff decompression of HFile blocks. So the codec reads
+ * data written by any of these codecs, in either setting.
+ * <p>
+ * Neither Hadoop's codec nor this one uses Zstandard dictionaries. The zstd-jni codec does when
+ * {@code hbase.io.compress.zstd.dictionary} is set; this codec ignores that setting, writes frames
+ * that need no dictionary, and fails to read frames that need one.
  * <p>
  * The compression level is read from {@value #ZSTD_LEVEL_KEY}, falling back to Hadoop's
  * {@code io.compression.codec.zstd.level}, as the native codec does. Every level of the reference
@@ -68,18 +76,32 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     "hbase.io.compress.zstd.allowByteBuffDecompression";
   public static final int ZSTD_BUFFER_SIZE_DEFAULT = 256 * 1024;
 
+  /**
+   * The largest buffer size, 2^28. The buffer size bounds the blocks of the block format, which
+   * must be smaller than {@link ZstdFormat#MAX_BLOCK_LENGTH}.
+   */
+  static final int MAX_BUFFER_SIZE = ZstdFormat.MAX_BLOCK_LENGTH / 2;
+
   private Configuration conf;
   private int bufferSize;
+  private boolean writeFrames;
 
   public ZstdCodec() {
     conf = new Configuration();
     bufferSize = getBufferSize(conf);
+    writeFrames = ZstdFormat.writesFrames(conf);
   }
 
+  /**
+   * Sets the configuration.
+   * @throws IllegalArgumentException if {@value ZstdFormat#ZSTD_FORMAT_KEY} is set to an invalid
+   *                                  value
+   */
   @Override
   public void setConf(Configuration conf) {
     this.conf = conf;
     this.bufferSize = getBufferSize(conf);
+    this.writeFrames = ZstdFormat.writesFrames(conf);
   }
 
   @Override
@@ -102,10 +124,11 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     return createInputStream(in, createDecompressor());
   }
 
+  /** Returns a stream that reads data in either format. See {@link ZstdDecompressorStream}. */
   @Override
   public CompressionInputStream createInputStream(InputStream in, Decompressor d)
     throws IOException {
-    return BlockDecompressorStreams.create(in, d, bufferSize);
+    return new ZstdDecompressorStream(in, d, bufferSize);
   }
 
   @Override
@@ -113,11 +136,23 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     return createOutputStream(out, createCompressor());
   }
 
+  /**
+   * Returns a stream that writes the configured format: plain Zstandard frames, see
+   * {@link ZstdFrameCompressorStream}, or the block format, see {@link ZstdBlockCompressorStream}.
+   */
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out,
     org.apache.hadoop.io.compress.Compressor c) throws IOException {
-    return new BlockCompressorStream(out, c, bufferSize,
+    if (writeFrames) {
+      return new ZstdFrameCompressorStream(out, c, bufferSize);
+    }
+    return new ZstdBlockCompressorStream(out, c, bufferSize,
       CompressionUtil.compressionOverhead(bufferSize));
+  }
+
+  /** Whether the codec writes plain Zstandard frames, rather than the block format. */
+  boolean isWritingFrames() {
+    return writeFrames;
   }
 
   @Override
@@ -192,11 +227,20 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
 
   }
 
+  /**
+   * Decompresses one chunk of the block format at a time, as Hadoop's block decompressor stream
+   * gives it, and keeps the decoder this codec's input streams use for the frame format, so that
+   * its working memory is reused from stream to stream along with the decompressor.
+   */
   @InterfaceAudience.Private
   public class HadoopZstdDecompressor extends HadoopDecompressor<ZstdDecompressor> {
 
+    private final int streamBufferSize;
+    private ZstdStreamDecoder streamDecoder;
+
     HadoopZstdDecompressor(ZstdDecompressor decompressor) {
       super(decompressor, getBufferSize(conf));
+      this.streamBufferSize = getBufferSize(conf);
     }
 
     HadoopZstdDecompressor() {
@@ -206,6 +250,14 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     @Override
     int getDecompressedLength(ByteBuffer input) throws IOException {
       return DecompressedLength.zstd(input);
+    }
+
+    /** The decoder for the frame format, created when first needed. */
+    ZstdStreamDecoder getStreamDecoder() {
+      if (streamDecoder == null) {
+        streamDecoder = newStreamDecoder(streamBufferSize);
+      }
+      return streamDecoder;
     }
 
   }
@@ -233,7 +285,15 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     int size = conf.getInt(ZSTD_BUFFER_SIZE_KEY,
       conf.getInt(CommonConfigurationKeys.IO_COMPRESSION_CODEC_ZSTD_BUFFER_SIZE_KEY,
         CommonConfigurationKeys.IO_COMPRESSION_CODEC_ZSTD_BUFFER_SIZE_DEFAULT));
-    return size > 0 ? size : ZSTD_BUFFER_SIZE_DEFAULT;
+    return size > 0 ? Math.min(size, MAX_BUFFER_SIZE) : ZSTD_BUFFER_SIZE_DEFAULT;
+  }
+
+  /**
+   * A decoder for the frame format, which keeps window and input buffers of up to twice the buffer
+   * size, and at least 1 MiB, from one stream to the next.
+   */
+  static ZstdStreamDecoder newStreamDecoder(int bufferSize) {
+    return new ZstdStreamDecoder(Math.max(2 * bufferSize, 1 << 20));
   }
 
 }

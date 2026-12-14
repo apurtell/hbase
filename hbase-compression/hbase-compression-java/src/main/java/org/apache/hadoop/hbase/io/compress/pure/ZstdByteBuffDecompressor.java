@@ -21,14 +21,15 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Decompresses HFile blocks written by {@link ZstdCodec} directly between ByteBuffs. See
+ * Decompresses HFile blocks written by {@link ZstdCodec}, or by any other Zstandard codec of Hadoop
+ * or HBase, in either format of {@link ZstdFormat}, directly between ByteBuffs. See
  * {@link FramedByteBuffDecompressor}.
  */
 @InterfaceAudience.Private
 public class ZstdByteBuffDecompressor extends FramedByteBuffDecompressor {
 
   ZstdByteBuffDecompressor(boolean allowByDefault) {
-    super(new ZstdDecompressor(), allowByDefault);
+    super(new ZstdDecompressor(), allowByDefault, true);
   }
 
 }

@@ -54,6 +54,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * its block, and the input must end at a block boundary or with a block of length zero. Data that
  * does not fill the output, and malformed input, fail with an {@link IOException} and leave the
  * positions of both buffers unchanged.
+ * <p>
+ * For Zstandard, which has a second format, the data may instead be plain Zstandard frames, as
+ * Hadoop's native codec writes them, detected from the first four bytes as {@link ZstdFormat}
+ * describes. Such data is decompressed in one call to the kernel, which decodes the frames one
+ * after another, and must fill the output exactly in the same way.
  */
 @InterfaceAudience.Private
 public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor {
@@ -63,6 +68,10 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
 
   private final Decompressor decompressor;
   private final boolean allowByDefault;
+  /** Whether the data may also be plain Zstandard frames, see {@link ZstdFormat}. */
+  private final boolean zstdFrames;
+  /** The largest block length accepted. */
+  private final int maxBlockLength;
   private boolean allowByteBuffDecompression;
   private byte[] inputScratch = EMPTY;
   private byte[] outputScratch = EMPTY;
@@ -74,9 +83,24 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
    *                       otherwise, from the codec's configuration
    */
   protected FramedByteBuffDecompressor(Decompressor decompressor, boolean allowByDefault) {
+    this(decompressor, allowByDefault, false);
+  }
+
+  /**
+   * @param decompressor   the codec's kernel
+   * @param allowByDefault whether ByteBuff decompression is allowed when no HFile context says
+   *                       otherwise, from the codec's configuration
+   * @param zstdFrames     whether the kernel is the Zstandard kernel, so that the data may also be
+   *                       plain Zstandard frames, and block lengths are limited as
+   *                       {@link ZstdFormat} requires
+   */
+  protected FramedByteBuffDecompressor(Decompressor decompressor, boolean allowByDefault,
+    boolean zstdFrames) {
     this.decompressor = decompressor;
     this.allowByDefault = allowByDefault;
     this.allowByteBuffDecompression = allowByDefault;
+    this.zstdFrames = zstdFrames;
+    this.maxBlockLength = zstdFrames ? ZstdFormat.MAX_BLOCK_LENGTH - 1 : Integer.MAX_VALUE;
   }
 
   @Override
@@ -102,6 +126,9 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
     final int inEnd = inStart + inputLen;
     final int outStart = output.position();
     final int outEnd = output.limit();
+    if (zstdFrames && inputLen >= INT_SIZE && ZstdFormat.isFrameFormat(readInt(input, inStart))) {
+      return decompressFrames(output, input, inputLen);
+    }
     int inPos = inStart;
     int outPos = outStart;
     while (inPos < inEnd) {
@@ -110,7 +137,7 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
       }
       final int blockLength = readInt(input, inPos);
       inPos += INT_SIZE;
-      if (blockLength < 0 || blockLength > outEnd - outPos) {
+      if (blockLength < 0 || blockLength > outEnd - outPos || blockLength > maxBlockLength) {
         throw new IOException("Invalid uncompressed block length " + blockLength + " with "
           + (outEnd - outPos) + " bytes of output space left");
       }
@@ -150,6 +177,23 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
     input.position(inEnd);
     output.position(outPos);
     return outPos - outStart;
+  }
+
+  /**
+   * Decompresses plain Zstandard frames, which must fill the output from its position to its limit.
+   */
+  private int decompressFrames(ByteBuff output, ByteBuff input, int inputLen) throws IOException {
+    final int inStart = input.position();
+    final int outStart = output.position();
+    final int outLength = output.limit() - outStart;
+    final int n = decompressChunk(input, inStart, inputLen, output, outStart, outLength);
+    if (n != outLength) {
+      throw new IOException("Zstandard frames of " + inputLen + " bytes decompressed to " + n
+        + " bytes, expected " + outLength);
+    }
+    input.position(inStart + inputLen);
+    output.position(outStart + n);
+    return n;
   }
 
   /**

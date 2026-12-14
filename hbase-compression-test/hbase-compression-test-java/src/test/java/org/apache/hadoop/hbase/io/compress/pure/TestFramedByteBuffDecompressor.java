@@ -88,6 +88,11 @@ public class TestFramedByteBuffDecompressor {
     }
 
     CompressionCodec newCodec(Configuration conf) {
+      if (this == ZSTD && conf.get(ZstdFormat.ZSTD_FORMAT_KEY) == null) {
+        // These tests are about the block framing; TestZstdByteBuffFrames covers the frame format
+        conf = new Configuration(conf);
+        conf.set(ZstdFormat.ZSTD_FORMAT_KEY, ZstdFormat.BLOCK);
+      }
       return ReflectionUtils.newInstance(codecClass, conf);
     }
 
