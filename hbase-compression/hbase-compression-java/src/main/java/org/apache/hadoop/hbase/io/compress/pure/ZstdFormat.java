@@ -32,11 +32,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * one of the sixteen magic numbers 0x184D2A50 to 0x184D2A5F, stored little-endian, so with the
  * bytes {@code 5X 2A 4D 18}; readers skip them.
  * <p>
- * <b>Block format.</b> HBase's zstd-jni codec, in hbase-compression-zstd, and earlier versions of
- * this codec frame their output with Hadoop's block compressor stream: each block starts with its
- * uncompressed length as a four byte big-endian integer, followed by chunks, each a four byte
- * big-endian compressed length and that many bytes holding one Zstandard frame. A block of length
- * zero ends the data.
+ * <b>Block format.</b> HBase's Zstandard codecs, this codec and the zstd-jni codec in
+ * hbase-compression-zstd, frame their output with Hadoop's block compressor stream: each block
+ * starts with its uncompressed length as a four byte big-endian integer, followed by chunks, each a
+ * four byte big-endian compressed length and that many bytes holding one Zstandard frame. A block
+ * of length zero ends the data. This is the format this codec writes by default.
  * <p>
  * <b>Detection.</b> A reader looks at the first four bytes of the data. If they are the frame magic
  * number or a skippable frame magic number, the data is in the frame format; otherwise it is in the
@@ -69,10 +69,11 @@ import org.apache.yetus.audience.InterfaceAudience;
 public final class ZstdFormat {
 
   /**
-   * The configuration key that selects the format {@link ZstdCodec} writes: {@code frame}, the
-   * default, for plain Zstandard frames, as Hadoop's ZStandardCodec writes them, or {@code block},
-   * for Hadoop's block stream framing, as the zstd-jni codec and earlier versions of this codec
-   * write them. Reading detects the format and needs no setting.
+   * The configuration key that selects the format {@link ZstdCodec} writes: {@code block}, the
+   * default, for Hadoop's block stream framing, the format of HBase's Zstandard codecs, or
+   * {@code frame}, for plain Zstandard frames, to interoperate with data written by Hadoop's
+   * ZStandardCodec. Nothing else changes the format written. Reading detects the format and needs
+   * no setting.
    */
   public static final String ZSTD_FORMAT_KEY = "hbase.io.compress.zstd.format";
 
@@ -83,7 +84,7 @@ public final class ZstdFormat {
   public static final String BLOCK = "block";
 
   /** The default value of {@link #ZSTD_FORMAT_KEY}. */
-  public static final String ZSTD_FORMAT_DEFAULT = FRAME;
+  public static final String ZSTD_FORMAT_DEFAULT = BLOCK;
 
   /**
    * The first four bytes of a Zstandard frame, the magic number 0xFD2FB528 stored little-endian,

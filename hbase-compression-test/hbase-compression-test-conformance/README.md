@@ -37,13 +37,12 @@ item from every writer of a format they read.
 
 ZSTD has two formats. HBase's default ZSTD codec class (`Compression.ZSTD_CODEC_CLASS_DEFAULT`)
 is Hadoop's `ZStandardCodec`, which writes plain Zstandard frames. The zstd-jni `ZstdCodec` and the
-earlier aircompressor `ZstdCodec` use HBase's block stream framing instead, and the codecs of one
-format cannot read the other. The Java `ZstdCodec` reads both formats, and writes plain frames by
-default or the block stream framing when configured to (see "Zstandard: both formats" below). So
-for ZSTD the claim covers both: the Java codec reads what Hadoop's codec, the zstd-jni codec and
-the earlier aircompressor codec write; Hadoop's codec reads what the Java codec writes by default;
-and the zstd-jni and earlier aircompressor codecs read what it writes with the block stream
-framing. The cells with Hadoop's codec need the Hadoop native library; golden vectors written by
+earlier aircompressor `ZstdCodec` use HBase's block stream framing instead. The Java `ZstdCodec`
+reads both formats, and writes the block stream framing by default or plain frames when configured
+to (see "Zstandard: both formats" below). So for ZSTD the claim covers both: the Java codec reads
+what Hadoop's codec, the zstd-jni codec and the earlier aircompressor codec write; the zstd-jni and
+earlier aircompressor codecs read what it writes by default; and Hadoop's codec reads what it
+writes when configured to write frames. The cells with Hadoop's codec need the Hadoop native library; golden vectors written by
 Hadoop's codec cover its output on hosts without it. Which codec is the ZSTD default is a separate
 decision, and this suite does not change it.
 
@@ -64,7 +63,7 @@ offers for each `Compression.Algorithm`:
 | SNAPPY | `pure.SnappyCodec` | HBase's earlier aircompressor codec on upstream aircompressor 2.0.3 (`airlift`); `xerial.SnappyCodec` (snappy-java); Hadoop `SnappyCodec` |
 | LZ4 | `pure.Lz4Codec` | `airlift`; `lz4.Lz4Codec` (lz4-java); Hadoop `Lz4Codec`, plain and with LZ4 HC |
 | LZO | `pure.LzoCodec` | `airlift` only (see below) |
-| ZSTD | `pure.ZstdCodec`, writing frames and writing the block stream framing, each at level 3 and as writer at levels -5 to 22 | `airlift`; `zstd.ZstdCodec` (zstd-jni) at level 3 and at levels -5 to 22; Hadoop `ZStandardCodec` (native) at level 3 and as writer at levels -5 to 22 |
+| ZSTD | `pure.ZstdCodec`, writing the block stream framing (its default) and configured to write frames, each at level 3 and as writer at levels -5 to 22 | `airlift`; `zstd.ZstdCodec` (zstd-jni) at level 3 and at levels -5 to 22; Hadoop `ZStandardCodec` (native) at level 3 and as writer at levels -5 to 22 |
 | BZIP2 | `pure.BZip2Codec`, at block size 9 and as writer at block size 1 | Hadoop `BZip2Codec` in pure Java mode, and in native mode at block sizes 9 and 1 |
 
 Notes on the existing codecs, all established by running them, not by reading their
@@ -284,27 +283,27 @@ in the report and asserts nothing.
 ## Zstandard: both formats
 
 The Java Zstandard codec reads both Zstandard formats in use, and writes either. Hadoop's
-`ZStandardCodec` writes a plain Zstandard stream, a sequence of frames. The zstd-jni codec and
-earlier versions of the Java codec write Hadoop's block stream framing. The Java codec writes plain
-frames by default, and the block framing with `hbase.io.compress.zstd.format=block`. On every
+`ZStandardCodec` writes a plain Zstandard stream, a sequence of frames. The zstd-jni codec writes
+Hadoop's block stream framing. The Java codec writes the block framing by default, and plain frames
+with `hbase.io.compress.zstd.format=frame`. On every
 path it detects the format from the first four bytes: the frame magic number or a skippable frame
 magic number means frames, and anything else is the length of the first block.
 
 In the matrix, the ZSTD codecs are:
 
-- `java`, writing frames, and `java-block`, writing the block framing. Both read both formats.
-  As writers they are expected to interoperate with every reader of the format they write:
-  `java` with Hadoop's codec, and `java-block` with zstd-jni and `airlift`.
-- `java@<level>` and `java-block@<level>`, writers at the levels of the other variants.
+- `java`, writing the block framing, its default, and `java-frame`, configured to write frames.
+  Both read both formats. As writers they are expected to interoperate with every reader of the
+  format they write: `java` with zstd-jni and `airlift`, and `java-frame` with Hadoop's codec.
+- `java@<level>` and `java-frame@<level>`, writers at the levels of the other variants.
 - `hadoop@<level>`, Hadoop's codec as a writer at those levels, beside `hadoop` at level 3.
 
 A codec declares the format it writes and may declare other formats it reads. A pair is expected
 to interoperate when the reader reads the writer's format. Pairs that are not, such as Hadoop's
 codec reading the block framing or zstd-jni reading frames, are tried on the stream surface and
 must fail. With the Hadoop native library loaded, the matrix covers four directions on every
-surface: Hadoop writes and the Java codec reads; the Java codec writes frames and Hadoop reads;
-zstd-jni writes the block framing and the Java codec reads; and the Java codec writes the block
-framing and zstd-jni reads.
+surface: Hadoop writes and the Java codec reads; the Java codec, configured to write frames, writes
+and Hadoop reads; zstd-jni writes the block framing and the Java codec reads; and the Java codec
+writes the block framing, its default, and zstd-jni reads.
 
 Golden vectors written by Hadoop's native codec are in
 `src/test/resources/conformance/golden/hadoop-zstd/`, with their own manifest: codec streams at

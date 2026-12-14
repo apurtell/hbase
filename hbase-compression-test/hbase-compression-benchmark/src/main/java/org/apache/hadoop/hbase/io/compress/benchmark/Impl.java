@@ -51,8 +51,8 @@ public enum Impl {
    */
   JAVA_STREAM,
   /**
-   * HBase's Java Zstandard codec decompressing its own output, plain Zstandard frames, rather than
-   * the reference output, which uses the block framing. HBase path, ZSTD only.
+   * HBase's Java Zstandard codec configured to write plain Zstandard frames, decompressing its own
+   * output rather than the reference output, which uses the block framing. HBase path, ZSTD only.
    */
   JAVA_FRAMES,
   /** As {@link #JAVA_FRAMES}, with ByteBuff decompression turned off. HBase path, ZSTD only. */

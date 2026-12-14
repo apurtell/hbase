@@ -55,8 +55,8 @@ import org.apache.hbase.thirdparty.com.google.common.cache.CacheBuilder;
  * codec writes plain Zstandard frames, while this codec frames its compressed blocks as Hadoop's
  * block compression streams do, so neither can read the other's output. HBase's pure Java ZSTD
  * codec reads both formats, so it reads what this codec writes, as long as no dictionary is used.
- * By default it writes plain Zstandard frames, which this codec cannot read; with
- * {@code hbase.io.compress.zstd.format} set to {@code block} it writes the format of this codec.
+ * By default it writes the format of this codec; with {@code hbase.io.compress.zstd.format} set to
+ * {@code frame} it writes plain Zstandard frames, which this codec cannot read.
  */
 @InterfaceAudience.Private
 public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecompressionCodec {

@@ -97,6 +97,10 @@ public abstract class HBasePath {
     if (algo.isZstd()) {
       conf.setInt("hbase.io.compress.zstd.level", algo.getLevel());
       conf.setInt("io.compression.codec.zstd.level", algo.getLevel());
+      if (impl == Impl.JAVA_FRAMES || impl == Impl.JAVA_FRAMES_STREAM) {
+        // The Java codec writes the block framing unless configured to write frames
+        conf.set("hbase.io.compress.zstd.format", "frame");
+      }
     }
     if (impl.isStream()) {
       for (String name : new String[] { "snappy", "lz4", "lzo", "zstd" }) {

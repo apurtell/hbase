@@ -93,7 +93,7 @@ Implementations:
 | HADOOP | Apache Hadoop's codec for the algorithm, where it loads |
 | JNI_STREAM | the zstd-jni codec with its ByteBuff decompression turned off (HBase path only) |
 | JAVA_STREAM | the Java codec with its ByteBuff decompression turned off, so HFile blocks go through the stream path (HBase path only) |
-| JAVA_FRAMES | the Java Zstandard codec decompressing its own output, plain Zstandard frames, instead of the reference output (HBase path, ZSTD only); it compresses as JAVA does |
+| JAVA_FRAMES | the Java Zstandard codec configured to write plain Zstandard frames, decompressing its own output instead of the reference output (HBase path, ZSTD only) |
 | JAVA_FRAMES_STREAM | JAVA_FRAMES with ByteBuff decompression turned off (HBase path, ZSTD only) |
 | JAVA_FROM_HADOOP | the Java Zstandard codec decompressing the output of Hadoop's ZStandardCodec, which needs Hadoop's native library, instead of the reference output (HBase path, ZSTD only, decompression only) |
 | JAVA_FROM_HADOOP_STREAM | JAVA_FROM_HADOOP with ByteBuff decompression turned off |
@@ -131,7 +131,7 @@ Exceptions in the HBase path suite: Hadoop's ZStandardCodec writes a plain
 Zstandard stream, which the zstd-jni codec does not read and which does not
 read the block framing. It decompresses its own output at the same level, as
 do JAVA_FRAMES and JAVA_FRAMES_STREAM, which measure the Java codec reading
-plain Zstandard frames, the format it writes by default.
+plain Zstandard frames, which it writes when configured to.
 
 Throughput is reported in MB/s (10^6 bytes) of uncompressed data.
 

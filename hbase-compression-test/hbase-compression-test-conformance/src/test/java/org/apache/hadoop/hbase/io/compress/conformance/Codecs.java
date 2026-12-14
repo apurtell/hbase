@@ -44,7 +44,7 @@ public final class Codecs {
   /** The format of Hadoop's ZStandardCodec: a plain Zstandard stream, a sequence of frames. */
   static final String ZSTD_FRAMES = "zstd-stream";
 
-  /** The Java codec's setting for the format it writes, and its value for the block framing. */
+  /** The Java codec's setting for the format it writes. */
   static final String ZSTD_FORMAT_KEY = "hbase.io.compress.zstd.format";
 
   /**
@@ -104,17 +104,18 @@ public final class Codecs {
         list.add(airlift(algo, "LzoCodec").build());
         break;
       case ZSTD:
-        // The Java codec writes plain Zstandard frames by default, and the block stream framing
+        // The Java codec writes the block stream framing by default, and plain Zstandard frames
         // when configured to; in either setting it reads both
-        list.add(java(algo, "ZstdCodec").set("hbase.io.compress.zstd.level", "3")
-          .format(ZSTD_FRAMES).alsoReads(BLOCK + "/zstd")
-          .library("Java codec under test (hbase-compression-java), writing frames").build());
-        list.add(javaZstd(algo, "java-block", 3, true).build());
+        list.add(
+          java(algo, "ZstdCodec").set("hbase.io.compress.zstd.level", "3").alsoReads(ZSTD_FRAMES)
+            .library("Java codec under test (hbase-compression-java), writing the block framing")
+            .build());
+        list.add(javaZstd(algo, "java-frame", 3, false).build());
         for (int level : ZSTD_LEVELS) {
-          list.add(javaZstd(algo, "java@" + level, level, false).variant().build());
+          list.add(javaZstd(algo, "java@" + level, level, true).variant().build());
         }
         for (int level : ZSTD_LEVELS) {
-          list.add(javaZstd(algo, "java-block@" + level, level, true).variant().build());
+          list.add(javaZstd(algo, "java-frame@" + level, level, false).variant().build());
         }
         list.add(airlift(algo, "ZstdCodec").build());
         list.add(zstdJni(algo, "zstd-jni", 3).build());
@@ -180,14 +181,17 @@ public final class Codecs {
       .library("HBase aircompressor codec as of 84030cd235a, on " + Environment.aircompressor());
   }
 
-  /** The Java Zstandard codec at a level, writing frames or the block framing. */
+  /**
+   * The Java Zstandard codec at a level, writing the block framing, its default, which is left
+   * unconfigured, or configured to write frames.
+   */
   private static CodecSpec.Builder javaZstd(Algo algo, String id, int level, boolean block) {
     CodecSpec.Builder b = CodecSpec.builder(algo, id, NEW, JAVA + "ZstdCodec").pureJava()
       .set("hbase.io.compress.zstd.level", Integer.toString(level));
     if (block) {
-      b.set(ZSTD_FORMAT_KEY, "block").format(BLOCK + "/zstd").alsoReads(ZSTD_FRAMES);
+      b.format(BLOCK + "/zstd").alsoReads(ZSTD_FRAMES);
     } else {
-      b.format(ZSTD_FRAMES).alsoReads(BLOCK + "/zstd");
+      b.set(ZSTD_FORMAT_KEY, "frame").format(ZSTD_FRAMES).alsoReads(BLOCK + "/zstd");
     }
     return b.library("Java codec under test, writing " + (block ? "the block framing" : "frames")
       + (level == 3 ? "" : ", level " + level));

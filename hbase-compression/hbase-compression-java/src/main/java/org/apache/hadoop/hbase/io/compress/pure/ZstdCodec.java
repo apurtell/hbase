@@ -43,14 +43,14 @@ import org.apache.yetus.audience.InterfaceAudience;
  * Hadoop codec implementation for Zstandard, implemented in Java, derived from aircompressor.
  * <p>
  * The codec reads and writes both formats of Zstandard data that Hadoop and HBase codecs write, see
- * {@link ZstdFormat}. By default it writes plain Zstandard frames, the format of Hadoop's native
- * ZStandardCodec, which reads what this codec writes and the other way round. With
- * {@value ZstdFormat#ZSTD_FORMAT_KEY} set to {@value ZstdFormat#BLOCK} it writes Hadoop's block
- * stream framing instead, the format of the zstd-jni codec in hbase-compression-zstd and of earlier
- * versions of this codec, which only those codecs read. Reading detects the format of the data from
- * its first four bytes, on every path: the codec's input streams, as HBase reads WAL values, RPC
- * cell blocks and HFile blocks, and the ByteBuff decompression of HFile blocks. So the codec reads
- * data written by any of these codecs, in either setting.
+ * {@link ZstdFormat}. By default it writes Hadoop's block stream framing, the format of HBase's
+ * Zstandard codecs, this one and the zstd-jni codec in hbase-compression-zstd. With
+ * {@value ZstdFormat#ZSTD_FORMAT_KEY} set to {@value ZstdFormat#FRAME} it writes plain Zstandard
+ * frames instead, the format of Hadoop's native ZStandardCodec, for interoperation with data
+ * written by that codec. Reading detects the format of the data from its first four bytes, on every
+ * path: the codec's input streams, as HBase reads WAL values, RPC cell blocks and HFile blocks, and
+ * the ByteBuff decompression of HFile blocks. So the codec reads data written by any of these
+ * codecs, in either setting.
  * <p>
  * Neither Hadoop's codec nor this one uses Zstandard dictionaries. The zstd-jni codec does when
  * {@code hbase.io.compress.zstd.dictionary} is set; this codec ignores that setting, writes frames
@@ -137,8 +137,9 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   }
 
   /**
-   * Returns a stream that writes the configured format: plain Zstandard frames, see
-   * {@link ZstdFrameCompressorStream}, or the block format, see {@link ZstdBlockCompressorStream}.
+   * Returns a stream that writes the configured format: the block format, the default, see
+   * {@link ZstdBlockCompressorStream}, or plain Zstandard frames, see
+   * {@link ZstdFrameCompressorStream}.
    */
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out,

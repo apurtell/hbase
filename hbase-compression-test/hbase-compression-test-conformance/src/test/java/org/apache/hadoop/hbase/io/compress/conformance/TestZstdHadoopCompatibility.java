@@ -110,8 +110,8 @@ public class TestZstdHadoopCompatibility {
     assertNull(tierProblem, tierProblem);
     report = new Report("6-ZSTD-HADOOP", "Zstandard: Java codec and Hadoop's ZStandardCodec");
     report.preamble("Probes of format detection and of the edges of the Zstandard frame format,"
-      + " read with the Java codec (java, writing frames, and java-block, writing the block"
-      + " framing; both read either format) and with Hadoop's native ZStandardCodec (hadoop)."
+      + " read with the Java codec (java, writing the block framing, its default, and"
+      + " java-frame, configured to write frames; both read either format) and with Hadoop's native ZStandardCodec (hadoop)."
       + " Each row passes when the reader does what the probe expects: ok, decompressing to the"
       + " expected bytes, or error. Rows for hadoop need the Hadoop native library.");
   }
@@ -235,9 +235,9 @@ public class TestZstdHadoopCompatibility {
     // Block format data
     String blockNote = "Block format data, as the zstd-jni codec and the Java codec writing the"
       + " block framing write it; only the Java codec reads both formats";
-    list.add(new Probe("block-stream", compress(codec("java-block"), a), a, ok, err, blockNote));
+    list.add(new Probe("block-stream", compress(codec("java"), a), a, ok, err, blockNote));
     byte[] magicLike = data(0x0028B52F);
-    list.add(new Probe("block-length-resembling-magic", compress(codec("java-block"), magicLike),
+    list.add(new Probe("block-length-resembling-magic", compress(codec("java"), magicLike),
       magicLike, ok, err, blockNote + "; the length 0x0028B52F starts with 00 28 B5 2F"));
     list.add(new Probe("block-empty", new byte[4], new byte[0], ok, err,
       blockNote + "; a block of length zero ends the data"));
@@ -300,7 +300,7 @@ public class TestZstdHadoopCompatibility {
   public void testJavaReaders() throws IOException {
     List<String> failures = new ArrayList<>();
     failures.addAll(check("java", codec("java"), true));
-    failures.addAll(check("java-block", codec("java-block"), true));
+    failures.addAll(check("java-frame", codec("java-frame"), true));
     assertTrue(failures.isEmpty(), String.join("\n", failures));
   }
 
@@ -314,7 +314,7 @@ public class TestZstdHadoopCompatibility {
   /** An empty stream: both codecs write the same single empty frame. */
   @Test
   public void testEmptyStream() throws IOException {
-    assertArrayEquals(EMPTY_FRAME, compress(codec("java"), new byte[0]));
+    assertArrayEquals(EMPTY_FRAME, compress(codec("java-frame"), new byte[0]));
     if (Environment.hadoopZstdLoaded()) {
       assertArrayEquals(EMPTY_FRAME, compress(codec("hadoop"), new byte[0]));
       report.note("An empty stream is the same 9 byte empty frame from Hadoop's codec and from"
@@ -329,7 +329,7 @@ public class TestZstdHadoopCompatibility {
    */
   @Test
   public void testFinishResetFlush() throws IOException {
-    List<String> ids = new ArrayList<>(Arrays.asList("java"));
+    List<String> ids = new ArrayList<>(Arrays.asList("java-frame"));
     if (Environment.hadoopZstdLoaded()) {
       ids.add("hadoop");
     }
@@ -368,7 +368,7 @@ public class TestZstdHadoopCompatibility {
    */
   @Test
   public void testFramePerValue() throws IOException {
-    List<String> ids = new ArrayList<>(Arrays.asList("java"));
+    List<String> ids = new ArrayList<>(Arrays.asList("java-frame"));
     if (Environment.hadoopZstdLoaded()) {
       ids.add("hadoop");
     }
@@ -391,7 +391,7 @@ public class TestZstdHadoopCompatibility {
           if (n == 0) {
             assertArrayEquals(EMPTY_FRAME, v, id + ": empty value");
           }
-          int buffer = id.equals("java") ? Corpus.DEFAULT_BUFFER : Integer.MAX_VALUE;
+          int buffer = id.equals("java-frame") ? Corpus.DEFAULT_BUFFER : Integer.MAX_VALUE;
           assertEquals(Math.max(1, (n + buffer - 1) / buffer), ZstdFrames.frameCount(v),
             id + ": frames for a value of " + n + " bytes");
         }

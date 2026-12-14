@@ -18,36 +18,35 @@
 package org.apache.hadoop.hbase.io.compress.pure;
 
 import org.apache.hadoop.conf.Configuration;
-import org.apache.hadoop.fs.Path;
-import org.apache.hadoop.hbase.HBaseTestingUtil;
+import org.apache.hadoop.hbase.HConstants;
 import org.apache.hadoop.hbase.io.compress.Compression;
-import org.apache.hadoop.hbase.io.compress.HFileTestBase;
-import org.apache.hadoop.hbase.testclassification.IOTests;
-import org.apache.hadoop.hbase.testclassification.SmallTests;
+import org.apache.hadoop.hbase.regionserver.wal.CompressionContext;
+import org.apache.hadoop.hbase.testclassification.MediumTests;
+import org.apache.hadoop.hbase.testclassification.RegionServerTests;
+import org.apache.hadoop.hbase.wal.CompressedWALTestBase;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
 
-/** As {@link TestHFileCompressionZstd}, with the codec writing the block format. */
-@Tag(IOTests.TAG)
-@Tag(SmallTests.TAG)
-public class TestHFileCompressionZstdBlockFormat extends HFileTestBase {
-
-  private static Configuration conf;
+/** As {@link TestWALCompressionZstd}, with the codec configured to write plain Zstandard frames. */
+@Tag(RegionServerTests.TAG)
+@Tag(MediumTests.TAG)
+public class TestWALCompressionZstdFrameFormat extends CompressedWALTestBase {
 
   @BeforeAll
   public static void setUpBeforeClass() throws Exception {
-    conf = TEST_UTIL.getConfiguration();
+    Configuration conf = TEST_UTIL.getConfiguration();
     conf.set(Compression.ZSTD_CODEC_CLASS_KEY, ZstdCodec.class.getCanonicalName());
-    conf.set(ZstdFormat.ZSTD_FORMAT_KEY, ZstdFormat.BLOCK);
+    conf.set(ZstdFormat.ZSTD_FORMAT_KEY, ZstdFormat.FRAME);
     Compression.Algorithm.ZSTD.reload(conf);
-    HFileTestBase.setUpBeforeClass();
+    conf.setBoolean(HConstants.ENABLE_WAL_COMPRESSION, true);
+    conf.setBoolean(CompressionContext.ENABLE_WAL_VALUE_COMPRESSION, true);
+    conf.set(CompressionContext.WAL_VALUE_COMPRESSION_TYPE, Compression.Algorithm.ZSTD.getName());
+    TEST_UTIL.startMiniDFSCluster(3);
   }
 
-  @Test
-  public void test() throws Exception {
-    Path path =
-      new Path(TEST_UTIL.getDataTestDir(), HBaseTestingUtil.getRandomUUID().toString() + ".hfile");
-    doTest(conf, path, Compression.Algorithm.ZSTD);
+  @AfterAll
+  public static void tearDown() throws Exception {
+    TEST_UTIL.shutdownMiniCluster();
   }
 }

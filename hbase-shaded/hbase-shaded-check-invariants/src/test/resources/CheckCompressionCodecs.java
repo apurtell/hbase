@@ -167,8 +167,10 @@ public class CheckCompressionCodecs {
         algo.returnDecompressor(decompressor);
       }
     }
-    // The default ZSTD codec is Hadoop's native one, so use the Java ZSTD codec directly
-    zstdRoundTrip(data, shadedJar);
+    // The default ZSTD codec is Hadoop's native one, so use the Java ZSTD codec directly, in its
+    // default format, the block stream framing, and configured to write plain Zstandard frames
+    zstdRoundTrip(data, shadedJar, null);
+    zstdRoundTrip(data, shadedJar, "frame");
     Object selected = tier.getMethod("selected").invoke(null);
     java.util.Map<?, ?> loaded = (java.util.Map<?, ?>) tier.getMethod("loaded").invoke(null);
     if (!Integer.valueOf(17).equals(selected)) {
@@ -189,16 +191,29 @@ public class CheckCompressionCodecs {
     System.out.println("Java codecs in " + new File(shadedJar).getName() + " use tiers " + loaded);
   }
 
-  private static void zstdRoundTrip(byte[] data, String shadedJar) throws Exception {
+  /** The first four bytes of a Zstandard frame, the magic number stored little-endian. */
+  private static final byte[] ZSTD_FRAME_MAGIC = { 0x28, (byte) 0xB5, 0x2F, (byte) 0xFD };
+
+  private static void zstdRoundTrip(byte[] data, String shadedJar, String format)
+    throws Exception {
     Class<?> clazz = Class.forName(JAVA_CODEC_PACKAGE + ".ZstdCodec");
     checkSource(clazz, shadedJar);
     CompressionCodec codec = (CompressionCodec) clazz.getDeclaredConstructor().newInstance();
-    ((org.apache.hadoop.conf.Configurable) codec).setConf(new Configuration());
+    Configuration conf = new Configuration();
+    if (format != null) {
+      conf.set("hbase.io.compress.zstd.format", format);
+    }
+    ((org.apache.hadoop.conf.Configurable) codec).setConf(conf);
     Compressor compressor = codec.createCompressor();
     Decompressor decompressor = codec.createDecompressor();
     ByteArrayOutputStream compressed = new ByteArrayOutputStream();
     try (OutputStream os = codec.createOutputStream(compressed, compressor)) {
       os.write(data);
+    }
+    byte[] head = Arrays.copyOf(compressed.toByteArray(), ZSTD_FRAME_MAGIC.length);
+    if (Arrays.equals(ZSTD_FRAME_MAGIC, head) != (format != null)) {
+      throw new AssertionError("ZSTD with " + clazz.getName() + " and format " + format
+        + " wrote " + (format != null ? "no frame" : "a frame") + " where expected");
     }
     byte[] result = new byte[data.length];
     try (InputStream is =
@@ -206,7 +221,8 @@ public class CheckCompressionCodecs {
       IOUtils.readFully(is, result, 0, result.length);
     }
     if (!Arrays.equals(data, result)) {
-      throw new AssertionError("ZSTD with " + clazz.getName() + " did not round trip");
+      throw new AssertionError(
+        "ZSTD with " + clazz.getName() + " and format " + format + " did not round trip");
     }
   }
 

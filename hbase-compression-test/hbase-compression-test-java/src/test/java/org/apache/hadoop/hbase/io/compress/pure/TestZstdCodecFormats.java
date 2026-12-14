@@ -31,6 +31,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.ZstdFormatTestUtil.skippa
 import static org.apache.hadoop.hbase.io.compress.pure.ZstdFormatTestUtil.zstdJniStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -48,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.CompressionTestBase;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.apache.hadoop.io.compress.BlockDecompressorStream;
@@ -76,8 +78,28 @@ public class TestZstdCodecFormats extends CompressionTestBase {
   }
 
   @Test
-  public void testDefaultWritesFrames() throws Exception {
-    ZstdCodec codec = new ZstdCodec();
+  public void testDefaultWritesBlockFormat() throws Exception {
+    ZstdCodec[] defaults = { new ZstdCodec(), new ZstdCodec() };
+    defaults[1].setConf(new Configuration(false));
+    for (ZstdCodec codec : defaults) {
+      assertFalse(codec.isWritingFrames());
+      for (int n : SIZES) {
+        byte[] in = data(n, n);
+        byte[] c = compress(codec, in);
+        // The block format: one write is one block, which starts with its uncompressed length,
+        // never a frame magic number
+        assertEquals(n, intBE(c, 0), "size " + n);
+        assertFalse(ZstdFormat.isFrameFormat(intBE(c, 0)), "size " + n);
+        assertArrayEquals(compress(blockCodec(), in), c, "size " + n);
+        assertRoundTrip(in, c);
+      }
+    }
+  }
+
+  @Test
+  public void testFrameFormatSetting() throws Exception {
+    ZstdCodec codec = frameCodec();
+    assertTrue(codec.isWritingFrames());
     for (int n : SIZES) {
       byte[] in = data(n, n);
       byte[] c = compress(codec, in);
@@ -113,7 +135,7 @@ public class TestZstdCodecFormats extends CompressionTestBase {
       // One write is one block, which starts with its uncompressed length
       assertEquals(n, intBE(c, 0), "size " + n);
       assertRoundTrip(in, c);
-      // Hadoop's block decompressor stream, as earlier versions of the codec read, reads it
+      // Hadoop's block decompressor stream reads it
       try (CompressionInputStream bin = new BlockDecompressorStream(new ByteArrayInputStream(c),
         codec.createDecompressor(), 256 * 1024)) {
         assertArrayEquals(in, ZstdFormatTestUtil.readAll(bin), "size " + n);

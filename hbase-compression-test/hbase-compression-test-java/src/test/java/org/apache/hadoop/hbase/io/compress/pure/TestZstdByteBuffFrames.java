@@ -39,9 +39,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * The Zstandard ByteBuff decompressor reads both formats of {@link ZstdFormat}: plain frames, as
- * the codec writes by default and Hadoop's native codec writes, and the block format, from and into
- * single and multi-buffer ByteBuffs on the heap and in direct memory.
+ * The Zstandard ByteBuff decompressor reads both formats of {@link ZstdFormat}: the block format,
+ * which the codec writes by default, and plain frames, as Hadoop's native codec writes them and the
+ * codec writes them when configured to, from and into single and multi-buffer ByteBuffs on the heap
+ * and in direct memory.
  */
 @Tag(SmallTests.TAG)
 public class TestZstdByteBuffFrames {

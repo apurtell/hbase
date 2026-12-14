@@ -96,8 +96,13 @@ public class TestZstdFormat {
   @Test
   public void testWriteFormatSetting() {
     Configuration conf = new Configuration(false);
-    assertTrue(ZstdFormat.writesFrames(conf));
+    // The block format is the default
+    assertEquals(ZstdFormat.BLOCK, ZstdFormat.ZSTD_FORMAT_DEFAULT);
+    assertFalse(ZstdFormat.writesFrames(conf));
+    assertFalse(ZstdFormat.writesFrames(new Configuration()));
     conf.set(ZstdFormat.ZSTD_FORMAT_KEY, "frame");
+    assertTrue(ZstdFormat.writesFrames(conf));
+    conf.set(ZstdFormat.ZSTD_FORMAT_KEY, " Frame ");
     assertTrue(ZstdFormat.writesFrames(conf));
     conf.set(ZstdFormat.ZSTD_FORMAT_KEY, " Block ");
     assertFalse(ZstdFormat.writesFrames(conf));
@@ -106,8 +111,13 @@ public class TestZstdFormat {
     conf.set(ZstdFormat.ZSTD_FORMAT_KEY, "hadoop");
     assertThrows(IllegalArgumentException.class, () -> ZstdFormat.writesFrames(conf));
     ZstdCodec codec = new ZstdCodec();
-    assertTrue(codec.isWritingFrames());
+    assertFalse(codec.isWritingFrames());
+    codec.setConf(new Configuration(false));
+    assertFalse(codec.isWritingFrames());
     assertThrows(IllegalArgumentException.class, () -> codec.setConf(conf));
+    conf.set(ZstdFormat.ZSTD_FORMAT_KEY, "frame");
+    codec.setConf(conf);
+    assertTrue(codec.isWritingFrames());
     conf.set(ZstdFormat.ZSTD_FORMAT_KEY, "block");
     codec.setConf(conf);
     assertFalse(codec.isWritingFrames());

@@ -70,10 +70,10 @@ public class TestHadoopZstdGolden {
     assertNull(tierProblem, tierProblem);
     report = new Report("6-GOLDEN-HADOOP-ZSTD", "Golden vectors of Hadoop's ZStandardCodec");
     vectors = HadoopZstdGolden.committed();
-    readers = Arrays.asList(Codecs.get(Algo.ZSTD, "java"), Codecs.get(Algo.ZSTD, "java-block"));
+    readers = Arrays.asList(Codecs.get(Algo.ZSTD, "java"), Codecs.get(Algo.ZSTD, "java-frame"));
     report.preamble("Committed vectors written by Hadoop's native ZStandardCodec, which writes"
-      + " plain Zstandard frames, read with the Java Zstandard codec writing frames (java) and"
-      + " writing the block framing (java-block); both read either format. See"
+      + " plain Zstandard frames, read with the Java Zstandard codec writing the block framing, its"
+      + " default (java), and configured to write frames (java-frame); both read either format. See"
       + " conformance/golden/hadoop-zstd/manifest.tsv in the test resources for each vector.");
   }
 
