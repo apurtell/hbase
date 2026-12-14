@@ -334,8 +334,8 @@ public class TestZstdFrameLimits {
   public void testNoOutputSpace() throws Exception {
     // With no room for output, frames are still read and checked: empty frames decode, and
     // frames with data or malformed frames are refused
-    assertArrayEquals(new byte[0], oneShot(ZstdFrameCompressorStream.EMPTY_FRAME, 0));
-    assertArrayEquals(new byte[0], byteBuff(ZstdFrameCompressorStream.EMPTY_FRAME, 0));
+    assertArrayEquals(new byte[0], oneShot(ZstdFrameCompressorStream.emptyFrame(), 0));
+    assertArrayEquals(new byte[0], byteBuff(ZstdFrameCompressorStream.emptyFrame(), 0));
     byte[] f = jniFrame(data(100, 9), true, false);
     assertThrows(MalformedInputException.class, () -> oneShot(f, 0));
     assertThrows(IOException.class, () -> byteBuff(f, 0));

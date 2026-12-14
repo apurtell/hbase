@@ -104,20 +104,14 @@ public class TestZstdCodecFormats extends CompressionTestBase {
       byte[] in = data(n, n);
       byte[] c = compress(codec, in);
       if (n == 0) {
-        assertArrayEquals(ZstdFrameCompressorStream.EMPTY_FRAME, c);
+        assertArrayEquals(ZstdFrameCompressorStream.emptyFrame(), c);
       } else {
         assertEquals(ZstdFormatTestUtil.MAGIC, intLE(c, 0), "size " + n);
       }
-      // One frame per buffer size of data, each recording its content size
+      // One frame, recording its content size when the data fits the buffer
       List<Long> sizes = frameContentSizes(c);
       int buffer = ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT;
-      assertEquals(Math.max(1, (n + buffer - 1) / buffer), sizes.size(), "size " + n);
-      long total = 0;
-      for (long s : sizes) {
-        assertTrue(s >= 0 && s <= buffer, "content size " + s);
-        total += s;
-      }
-      assertEquals(n, total);
+      assertEquals(Arrays.asList(n <= buffer ? (long) n : -1L), sizes, "size " + n);
       assertRoundTrip(in, c);
       // libzstd reads it as a Zstandard stream
       try (InputStream zin = new ZstdInputStream(new ByteArrayInputStream(c))) {
@@ -167,16 +161,27 @@ public class TestZstdCodecFormats extends CompressionTestBase {
 
   @Test
   public void testFrameSize() throws Exception {
+    // One frame per finish: with its content size when the data fits the frame size, written in
+    // chunks without content size when there is more
     ZstdCodec codec = codec(ZstdFormat.FRAME, 4096, 3);
     byte[] in = data(10_000, 3);
-    // Written in pieces that do not align with the frames
+    // Written in pieces that do not align with the chunks
     byte[] c = compress(codec, Arrays.copyOfRange(in, 0, 1000), Arrays.copyOfRange(in, 1000, 9000),
       Arrays.copyOfRange(in, 9000, 10_000));
-    assertEquals(Arrays.asList(4096L, 4096L, 1808L), frameContentSizes(c));
+    assertEquals(Arrays.asList(-1L), frameContentSizes(c));
     assertRoundTrip(in, c);
-    // Exactly two frames' worth writes no empty third frame
-    c = compress(codec, Arrays.copyOf(in, 8192));
-    assertEquals(Arrays.asList(4096L, 4096L), frameContentSizes(c));
+    assertArrayEquals(in,
+      ZstdFormatTestUtil.readAll(new ZstdInputStream(new ByteArrayInputStream(c))));
+    for (int n : new int[] { 4095, 4096 }) {
+      c = compress(codec, Arrays.copyOf(in, n));
+      assertEquals(Arrays.asList((long) n), frameContentSizes(c));
+      assertRoundTrip(Arrays.copyOf(in, n), c);
+    }
+    for (int n : new int[] { 4097, 8192, 8193 }) {
+      c = compress(codec, Arrays.copyOf(in, n));
+      assertEquals(Arrays.asList(-1L), frameContentSizes(c));
+      assertRoundTrip(Arrays.copyOf(in, n), c);
+    }
   }
 
   @Test
@@ -205,7 +210,7 @@ public class TestZstdCodecFormats extends CompressionTestBase {
     out.resetState();
     // A finish with no data since the reset writes an empty frame, as Hadoop's codec does
     out.finish();
-    assertEquals(second + ZstdFrameCompressorStream.EMPTY_FRAME.length, baos.size());
+    assertEquals(second + ZstdFrameCompressorStream.emptyFrame().length, baos.size());
     out.close();
     byte[] c = baos.toByteArray();
     assertEquals(Arrays.asList(1000L, 2000L, 0L), frameContentSizes(c));
@@ -297,7 +302,7 @@ public class TestZstdCodecFormats extends CompressionTestBase {
     byte[] fa = Zstd.compress(a, 3);
     byte[] fb = zstdJniStream(b, 1, true);
     byte[] empty = Zstd.compress(new byte[0], 3);
-    assertArrayEquals(ZstdFrameCompressorStream.EMPTY_FRAME, empty);
+    assertArrayEquals(ZstdFrameCompressorStream.emptyFrame(), empty);
     byte[] s0 = skippable(0, "skippable".getBytes(StandardCharsets.US_ASCII));
     byte[] s15 = skippable(15, new byte[70_000]);
     byte[] sEmpty = skippable(7, new byte[0]);

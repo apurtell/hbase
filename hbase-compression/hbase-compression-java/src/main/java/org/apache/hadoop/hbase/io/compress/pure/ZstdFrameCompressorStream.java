@@ -26,24 +26,25 @@ import org.apache.hadoop.io.compress.Compressor;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Writes a plain Zstandard stream, the frame format of {@link ZstdFormat}, as Hadoop's native
- * ZStandardCodec writes it and any Zstandard decoder reads it: Zstandard frames one after another,
- * with no other framing.
+ * Writes a plain Zstandard stream, the frame format of {@link ZstdFormat}, which any Zstandard
+ * decoder reads.
  * <p>
- * Each frame holds the data written since the previous frame and is compressed in one call to the
- * codec's compressor, which keeps its working memory from frame to frame. A frame is written when
- * the stream is finished, as HBase finishes it for every HFile block and every WAL value, and
- * whenever the data written since the previous frame reaches the frame size, the codec's buffer
- * size, so that memory stays bounded however much is written. Hadoop's codec instead writes one
- * frame from the start of the stream to its finish; a sequence of frames is equally a Zstandard
- * stream, which Hadoop's decompressor stream reads, as it reads concatenated streams of every
- * codec. Finishing a stream with no data written since the last frame writes nothing, except that a
- * stream finished without any frame gets an empty frame, as Hadoop's codec writes one.
+ * Each finish of the stream, as HBase finishes it for every HFile block and every WAL value, writes
+ * exactly one frame holding the data written since the stream started or was reset. The stream
+ * holds at most the frame size of data, the codec's buffer size:
+ * <ul>
+ * <li>When the data fits, it is compressed in one call to the codec's compressor into a frame that
+ * records its content size in a four byte field.</li>
+ * <li>When there is more, the frame is written in chunks of the frame size, each compressed when
+ * the next byte arrives, and its header records no content size. Matches are found within each
+ * chunk.</li>
+ * <li>When there is no data, the frame is the empty frame.</li>
+ * </ul>
+ * The compressor keeps its working memory from frame to frame.
  * <p>
- * As with Hadoop's compressor streams: after {@link #finish()} nothing more may be written until
- * {@link #resetState()}, which discards data not yet written in a frame and starts the stream again
- * as if new; and {@link #flush()} only flushes the underlying stream, so HBase finishes the stream
- * to complete a frame.
+ * After {@link #finish()} nothing more may be written until {@link #resetState()}, which discards
+ * data not yet written and starts the stream again as if new. {@link #flush()} only flushes the
+ * underlying stream, so HBase finishes the stream to complete a frame.
  */
 @InterfaceAudience.Private
 final class ZstdFrameCompressorStream extends CompressionOutputStream {
@@ -53,16 +54,18 @@ final class ZstdFrameCompressorStream extends CompressionOutputStream {
    * content size, no checksum, no dictionary); content size 0; and a last raw block of size 0. The
    * reference compressor writes this frame for empty input.
    */
-  static final byte[] EMPTY_FRAME =
+  private static final byte[] EMPTY_FRAME =
     { 0x28, (byte) 0xB5, 0x2F, (byte) 0xFD, 0x20, 0x00, 0x01, 0x00, 0x00 };
 
   private static final byte[] NO_BUFFER = new byte[0];
 
   private final Compressor compressor;
+  /** The compressor, when it writes frames in chunks */
+  private final ZstdCodec.HadoopZstdCompressor chunked;
   private final int frameSize;
   private final byte[] oneByte = new byte[1];
   private byte[] buffer = NO_BUFFER;
-  /** Data given to the compressor since the last frame. */
+  /** Data given to the compressor since the last frame or chunk. */
   private int pending;
   /** Whether a frame was written since the stream started or was reset. */
   private boolean frameWritten;
@@ -72,9 +75,8 @@ final class ZstdFrameCompressorStream extends CompressionOutputStream {
 
   /**
    * @param out        the underlying stream
-   * @param compressor the codec's compressor, which writes one Zstandard frame each time it is
-   *                   finished
-   * @param frameSize  the most data each frame holds
+   * @param compressor the codec's compressor
+   * @param frameSize  the most data held before it is compressed
    */
   ZstdFrameCompressorStream(OutputStream out, Compressor compressor, int frameSize) {
     super(Objects.requireNonNull(out, "out"));
@@ -83,6 +85,14 @@ final class ZstdFrameCompressorStream extends CompressionOutputStream {
       throw new IllegalArgumentException("Illegal frame size " + frameSize);
     }
     this.frameSize = frameSize;
+    this.chunked = compressor instanceof ZstdCodec.HadoopZstdCompressor
+      ? (ZstdCodec.HadoopZstdCompressor) compressor
+      : null;
+  }
+
+  /** A copy of the empty frame. */
+  static byte[] emptyFrame() {
+    return EMPTY_FRAME.clone();
   }
 
   @Override
@@ -102,27 +112,48 @@ final class ZstdFrameCompressorStream extends CompressionOutputStream {
       throw new IndexOutOfBoundsException();
     }
     while (len > 0) {
+      if (pending == frameSize) {
+        // More data follows a full buffer
+        if (chunked != null) {
+          writeChunk(false);
+        } else {
+          writeFrame();
+        }
+      }
       int n = Math.min(len, frameSize - pending);
       compressor.setInput(b, off, n);
       pending += n;
       off += n;
       len -= n;
-      if (pending == frameSize) {
-        writeFrame();
-      }
     }
   }
 
-  /** Compresses the data given since the last frame into a frame and writes it. */
-  private void writeFrame() throws IOException {
-    compressor.finish();
+  /** Grows the output buffer, if needed, to hold the compressed size of the pending data. */
+  private void ensureBuffer(int size) {
     int needed = compressor instanceof HadoopCompressor
-      ? ((HadoopCompressor<?>) compressor).maxCompressedLength(pending)
-      : pending + CompressionUtil.compressionOverhead(pending);
+      ? ((HadoopCompressor<?>) compressor).maxCompressedLength(size)
+      : size + CompressionUtil.compressionOverhead(size);
     if (buffer.length < needed) {
-      // The compressor writes directly into a buffer of at least this size
       buffer = new byte[CompressionUtil.roundInt2(needed)];
     }
+  }
+
+  /** Compresses the pending data as the next chunk of a frame written in chunks. */
+  private void writeChunk(boolean lastChunk) throws IOException {
+    ensureBuffer(frameSize);
+    int n = chunked.compressChunk(buffer, 0, buffer.length, frameSize, lastChunk);
+    out.write(buffer, 0, n);
+    pending = 0;
+    if (lastChunk) {
+      compressor.reset();
+      frameWritten = true;
+    }
+  }
+
+  /** Compresses the pending data into a frame and writes it. */
+  private void writeFrame() throws IOException {
+    compressor.finish();
+    ensureBuffer(pending);
     while (!compressor.finished()) {
       int n = compressor.compress(buffer, 0, buffer.length);
       if (n > 0) {
@@ -137,7 +168,12 @@ final class ZstdFrameCompressorStream extends CompressionOutputStream {
   @Override
   public void finish() throws IOException {
     checkOpen();
-    if (pending > 0) {
+    if (finished) {
+      return;
+    }
+    if (chunked != null && chunked.isFrameOpen()) {
+      writeChunk(true);
+    } else if (pending > 0) {
       writeFrame();
     } else if (!frameWritten) {
       out.write(EMPTY_FRAME);

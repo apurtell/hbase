@@ -62,16 +62,27 @@ final class ZstdFrameCompressor {
   // visible for testing
   static int writeFrameHeader(final Object outputBase, final long outputAddress,
     final long outputLimit, int inputSize, int windowSize) {
+    return writeFrameHeader(outputBase, outputAddress, outputLimit, inputSize, windowSize,
+      ZstdFrameOptions.DEFAULT);
+  }
+
+  /**
+   * Writes a frame header for a frame of inputSize bytes, or of unknown size if -1, with the given
+   * window size and frame options.
+   */
+  static int writeFrameHeader(final Object outputBase, final long outputAddress,
+    final long outputLimit, int inputSize, int windowSize, ZstdFrameOptions options) {
     checkArgument(outputLimit - outputAddress >= MAX_FRAME_HEADER_SIZE, "Output buffer too small");
 
     long output = outputAddress;
 
     int contentSizeDescriptor = 0;
     if (inputSize != -1) {
-      contentSizeDescriptor = (inputSize >= 256 ? 1 : 0) + (inputSize >= 65536 + 256 ? 1 : 0);
+      contentSizeDescriptor = options.contentSizeDescriptor(inputSize);
     }
     // dictionary ID missing
-    int frameHeaderDescriptor = (contentSizeDescriptor << 6) | CHECKSUM_FLAG;
+    int frameHeaderDescriptor =
+      (contentSizeDescriptor << 6) | (options.checksum() ? CHECKSUM_FLAG : 0);
 
     boolean singleSegment = inputSize != -1 && windowSize >= inputSize;
     if (singleSegment) {
@@ -150,6 +161,14 @@ final class ZstdFrameCompressor {
    */
   static int compress(Object inputBase, long inputAddress, long inputLimit, Object outputBase,
     long outputAddress, long outputLimit, int compressionLevel, CompressionContext context) {
+    return compress(inputBase, inputAddress, inputLimit, outputBase, outputAddress, outputLimit,
+      compressionLevel, context, ZstdFrameOptions.DEFAULT);
+  }
+
+  /** Compresses one frame, as above, with the given frame options. */
+  static int compress(Object inputBase, long inputAddress, long inputLimit, Object outputBase,
+    long outputAddress, long outputLimit, int compressionLevel, CompressionContext context,
+    ZstdFrameOptions options) {
     int inputSize = (int) (inputLimit - inputAddress);
 
     CompressionParameters parameters = CompressionParameters.compute(compressionLevel, inputSize);
@@ -157,26 +176,58 @@ final class ZstdFrameCompressor {
     long output = outputAddress;
 
     output += writeMagic(outputBase, output, outputLimit);
-    output +=
-      writeFrameHeader(outputBase, output, outputLimit, inputSize, parameters.getWindowSize());
+    output += writeFrameHeader(outputBase, output, outputLimit, inputSize,
+      parameters.getWindowSize(), options);
     output += compressFrame(inputBase, inputAddress, inputLimit, outputBase, output, outputLimit,
       parameters, context);
-    output += writeChecksum(outputBase, output, outputLimit, inputBase, inputAddress, inputLimit);
+    if (options.checksum()) {
+      output += writeChecksum(outputBase, output, outputLimit, inputBase, inputAddress, inputLimit);
+    }
 
     return (int) (output - outputAddress);
+  }
+
+  /**
+   * Writes the magic number and the header of a frame whose size is not known when it starts, to be
+   * written in chunks with {@link #compressChunk}: no content size, the window of the parameters,
+   * and a checksum flag if the frame ends with a checksum. Returns the bytes written.
+   */
+  static int beginFrame(Object outputBase, long outputAddress, long outputLimit,
+    CompressionParameters parameters, boolean checksum) {
+    long output = outputAddress;
+    output += writeMagic(outputBase, output, outputLimit);
+    output += writeFrameHeader(outputBase, output, outputLimit, -1, parameters.getWindowSize(),
+      ZstdFrameOptions.of(checksum, false));
+    return (int) (output - outputAddress);
+  }
+
+  /**
+   * Compresses one chunk of a frame begun with {@link #beginFrame}, as blocks of the frame; the
+   * blocks of the last chunk end the frame, which the caller completes with its checksum, if it has
+   * one. Every chunk is compressed with the same parameters. Matches are found within the chunk,
+   * while repeat offsets and entropy tables continue from the previous chunk, as the decoder keeps
+   * them from block to block. Returns the bytes written.
+   */
+  static int compressChunk(Object inputBase, long inputAddress, long inputLimit, Object outputBase,
+    long outputAddress, long outputLimit, CompressionParameters parameters,
+    CompressionContext context, boolean firstChunk, boolean lastChunk) {
+    int inputSize = (int) (inputLimit - inputAddress);
+    if (firstChunk) {
+      context.resetForFrame(parameters, inputAddress, inputSize);
+    } else {
+      context.resetForChunk(parameters, inputAddress, inputSize);
+    }
+    if (inputSize == 0 && !lastChunk) {
+      return 0;
+    }
+    return compressBlocks(inputBase, inputAddress, inputLimit, outputBase, outputAddress,
+      outputLimit, context, lastChunk);
   }
 
   private static int compressFrame(Object inputBase, long inputAddress, long inputLimit,
     Object outputBase, long outputAddress, long outputLimit, CompressionParameters parameters,
     CompressionContext reusedContext) {
-    int blockSize = parameters.getBlockSize();
-
-    int outputSize = (int) (outputLimit - outputAddress);
     int remaining = (int) (inputLimit - inputAddress);
-
-    long output = outputAddress;
-    long input = inputAddress;
-
     CompressionContext context;
     if (reusedContext != null) {
       context = reusedContext;
@@ -184,10 +235,29 @@ final class ZstdFrameCompressor {
     } else {
       context = new CompressionContext(parameters, inputAddress, remaining);
     }
+    return compressBlocks(inputBase, inputAddress, inputLimit, outputBase, outputAddress,
+      outputLimit, context, true);
+  }
+
+  /**
+   * Compresses the input as blocks, the last of them marked as the last of the frame if lastBlocks
+   * is true. Empty input is one empty raw block.
+   */
+  private static int compressBlocks(Object inputBase, long inputAddress, long inputLimit,
+    Object outputBase, long outputAddress, long outputLimit, CompressionContext context,
+    boolean lastBlocks) {
+    int blockSize = context.parameters.getBlockSize();
+
+    int outputSize = (int) (outputLimit - outputAddress);
+    int remaining = (int) (inputLimit - inputAddress);
+
+    long output = outputAddress;
+    long input = inputAddress;
+
     do {
       checkArgument(outputSize >= SIZE_OF_BLOCK_HEADER + MIN_BLOCK_SIZE, "Output buffer too small");
 
-      boolean lastBlock = blockSize >= remaining;
+      boolean lastBlock = lastBlocks && blockSize >= remaining;
       blockSize = Math.min(blockSize, remaining);
 
       int compressedSize = writeCompressedBlock(inputBase, input, blockSize, outputBase, output,
@@ -204,9 +274,6 @@ final class ZstdFrameCompressor {
 
   static int writeCompressedBlock(Object inputBase, long input, int blockSize, Object outputBase,
     long output, int outputSize, CompressionContext context, boolean lastBlock) {
-    checkArgument(lastBlock || blockSize == context.parameters.getBlockSize(),
-      "Only last block can be smaller than block size");
-
     int compressedSize = 0;
     if (blockSize > 0) {
       compressedSize = compressBlock(inputBase, input, blockSize, outputBase,

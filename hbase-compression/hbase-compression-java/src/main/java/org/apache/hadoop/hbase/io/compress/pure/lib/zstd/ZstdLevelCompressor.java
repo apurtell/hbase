@@ -25,7 +25,8 @@ import org.apache.yetus.audience.InterfaceAudience;
  * A Zstandard compressor for every compression level of the reference implementation (1.5.7):
  * levels 1 to 22, the negative (fast acceleration) levels, and 0 for the default level 3. It
  * selects the strategy and parameters of the reference level tables for the input size and writes a
- * single frame with content size and checksum, readable by any Zstandard decoder.
+ * single frame with content size, and with the frame header and checksum its
+ * {@link ZstdFrameOptions} give, readable by any Zstandard decoder.
  * <p>
  * This compressor works on byte arrays with explicit little-endian access and needs no privileged
  * JDK API. Direct buffers are copied to and from heap arrays. As with {@link ZstdCompressor}, the
@@ -36,20 +37,35 @@ import org.apache.yetus.audience.InterfaceAudience;
  * does not depend on what the instance compressed before. An instance is not thread safe.
  */
 @InterfaceAudience.Private
-public class ZstdLevelCompressor implements Compressor {
+public class ZstdLevelCompressor implements Compressor, ZstdChunkedFrameCompressor {
 
   private final int level;
+  private final ZstdFrameOptions options;
   private final ZstdFrameWriter writer = new ZstdFrameWriter();
   /** copies of direct buffer contents, grown as needed */
   private byte[] inCopy = new byte[0];
   private byte[] outCopy = new byte[0];
 
+  /** A compressor at the given level writing frames with {@link ZstdFrameOptions#DEFAULT}. */
   public ZstdLevelCompressor(int level) {
+    this(level, ZstdFrameOptions.DEFAULT);
+  }
+
+  /** A compressor at the given level writing frames with the given options. */
+  public ZstdLevelCompressor(int level, ZstdFrameOptions options) {
+    if (options == null) {
+      throw new NullPointerException("options is null");
+    }
     this.level = level;
+    this.options = options;
   }
 
   public int getLevel() {
     return level;
+  }
+
+  public ZstdFrameOptions getFrameOptions() {
+    return options;
   }
 
   @Override
@@ -67,7 +83,7 @@ public class ZstdLevelCompressor implements Compressor {
     verifyRange(input, inputOffset, inputLength);
     verifyRange(output, outputOffset, maxOutputLength);
     return writer.compress(input, inputOffset, inputLength, output, outputOffset, maxOutputLength,
-      level);
+      level, options);
   }
 
   @Override
@@ -89,7 +105,7 @@ public class ZstdLevelCompressor implements Compressor {
     int written;
     if (output.hasArray()) {
       written = writer.compress(in, inOff, inLen, output.array(),
-        output.arrayOffset() + output.position(), output.remaining(), level);
+        output.arrayOffset() + output.position(), output.remaining(), level, options);
       output.position(output.position() + written);
     } else {
       int outLen = Math.min(output.remaining(), maxCompressedLength(inLen));
@@ -97,9 +113,27 @@ public class ZstdLevelCompressor implements Compressor {
         outCopy = new byte[outLen];
       }
       byte[] out = outCopy;
-      written = writer.compress(in, inOff, inLen, out, 0, outLen, level);
+      written = writer.compress(in, inOff, inLen, out, 0, outLen, level, options);
       output.put(out, 0, written);
     }
+  }
+
+  @Override
+  public int beginFrame(byte[] output, int outputOffset, int maxOutputLength, int chunkSize) {
+    verifyRange(output, outputOffset, maxOutputLength);
+    if (chunkSize <= 0) {
+      throw new IllegalArgumentException("Illegal chunk size " + chunkSize);
+    }
+    return writer.beginFrame(output, outputOffset, maxOutputLength, level, chunkSize, options);
+  }
+
+  @Override
+  public int compressChunk(byte[] input, int inputOffset, int inputLength, byte[] output,
+    int outputOffset, int maxOutputLength, boolean lastChunk) {
+    verifyRange(input, inputOffset, inputLength);
+    verifyRange(output, outputOffset, maxOutputLength);
+    return writer.compressChunk(input, inputOffset, inputLength, output, outputOffset,
+      maxOutputLength, lastChunk);
   }
 
   private static void verifyRange(byte[] data, int offset, int length) {

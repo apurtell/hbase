@@ -72,7 +72,7 @@ public class TestZstdHadoopCompatibility {
   static final long MAX_WINDOW = 1L << 27;
 
   /** The empty frame both codecs write for a stream with no data. */
-  static final byte[] EMPTY_FRAME =
+  private static final byte[] EMPTY_FRAME =
     { 0x28, (byte) 0xB5, 0x2F, (byte) 0xFD, 0x20, 0x00, 0x01, 0, 0 };
 
   /** What a reader did with a probe. */
@@ -391,9 +391,14 @@ public class TestZstdHadoopCompatibility {
           if (n == 0) {
             assertArrayEquals(EMPTY_FRAME, v, id + ": empty value");
           }
-          int buffer = id.equals("java-frame") ? Corpus.DEFAULT_BUFFER : Integer.MAX_VALUE;
-          assertEquals(Math.max(1, (n + buffer - 1) / buffer), ZstdFrames.frameCount(v),
-            id + ": frames for a value of " + n + " bytes");
+          assertEquals(1, ZstdFrames.frameCount(v), id + ": frames for a value of " + n + " bytes");
+          if (id.equals("java-frame") && n > 0) {
+            // With its content size when the value fits the buffer, written in chunks without
+            // when it does not
+            long contentSize = ZstdFrames.parse(v).get(0).contentSize;
+            assertEquals(n <= Corpus.DEFAULT_BUFFER ? n : -1, contentSize,
+              id + ": content size for a value of " + n + " bytes");
+          }
         }
         out.close();
         report.note(id + ": one value per flush through Compression.Algorithm: " + sb);

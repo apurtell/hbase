@@ -81,12 +81,22 @@ final class ZstdFrameWriter {
   private BlockState prev = new BlockState();
   private BlockState next = new BlockState();
   private ZstdSeqStore seqStore;
+  /** The parameters and checksum of the frame being written in chunks, if any */
+  private ZstdCParams chunkCParams;
+  private XxHash64 chunkHash;
+  private boolean firstChunk;
 
   /**
    * Compresses input[inOff, inOff + len) as one frame into out starting at outOff, writing at most
    * maxOut bytes. Returns the frame size.
    */
   int compress(byte[] in, int inOff, int len, byte[] out, int outOff, int maxOut, int level) {
+    return compress(in, inOff, len, out, outOff, maxOut, level, ZstdFrameOptions.DEFAULT);
+  }
+
+  /** As above, writing the frame with the given frame options. */
+  int compress(byte[] in, int inOff, int len, byte[] out, int outOff, int maxOut, int level,
+    ZstdFrameOptions options) {
     final ZstdCParams cParams = ZstdCParams.getCParams(level, len);
     final int outLimit = outOff + maxOut;
     int op = outOff;
@@ -94,11 +104,67 @@ final class ZstdFrameWriter {
     checkSpace(op, 4, outLimit);
     writeLE32(out, op, MAGIC_NUMBER);
     op += 4;
-    op = writeFrameHeader(out, op, outLimit, len, 1 << cParams.windowLog);
-    op = compressFrame(in, inOff, len, out, op, outLimit, cParams);
-    checkSpace(op, 4, outLimit);
-    writeLE32(out, op, (int) XxHash64.hash(0, in, inOff, len));
+    op = writeFrameHeader(out, op, outLimit, len, 1 << cParams.windowLog, options);
+    op = compressFrame(in, inOff, len, out, op, outLimit, cParams, true, true);
+    if (options.checksum()) {
+      checkSpace(op, 4, outLimit);
+      writeLE32(out, op, (int) XxHash64.hash(0, in, inOff, len));
+      op += 4;
+    }
+    return op - outOff;
+  }
+
+  /**
+   * Writes the magic number and the header of a frame whose size is not known when it starts, to be
+   * written in chunks of at most chunkSize bytes with {@link #compressChunk}: no content size, the
+   * window of the level's parameters for the chunk size, and a checksum flag if the options give
+   * one. Returns the bytes written.
+   */
+  int beginFrame(byte[] out, int outOff, int maxOut, int level, int chunkSize,
+    ZstdFrameOptions options) {
+    final ZstdCParams cParams = ZstdCParams.getCParams(level, chunkSize);
+    final int outLimit = outOff + maxOut;
+    int op = outOff;
+    checkSpace(op, 4 + 2, outLimit);
+    writeLE32(out, op, MAGIC_NUMBER);
     op += 4;
+    // no content size and not single segment; the window is a power of two
+    out[op++] = (byte) (options.checksum() ? CHECKSUM_FLAG : 0);
+    out[op++] = (byte) ((cParams.windowLog - MIN_WINDOW_LOG) << 3);
+    chunkCParams = cParams;
+    chunkHash = options.checksum() ? new XxHash64() : null;
+    firstChunk = true;
+    return op - outOff;
+  }
+
+  /**
+   * Compresses one chunk of a frame begun with {@link #beginFrame}, as blocks of the frame, the
+   * frame's checksum following the last chunk if it has one. Every chunk is compressed with the
+   * frame's parameters. Matches are found within the chunk, while repeat offsets and entropy tables
+   * continue from the previous chunk, as the decoder keeps them from block to block. Returns the
+   * bytes written.
+   */
+  int compressChunk(byte[] in, int inOff, int len, byte[] out, int outOff, int maxOut,
+    boolean lastChunk) {
+    if (chunkCParams == null) {
+      throw new IllegalStateException("No frame was begun");
+    }
+    final int outLimit = outOff + maxOut;
+    int op =
+      compressFrame(in, inOff, len, out, outOff, outLimit, chunkCParams, firstChunk, lastChunk);
+    firstChunk = false;
+    if (chunkHash != null) {
+      chunkHash.update(in, inOff, len);
+    }
+    if (lastChunk) {
+      if (chunkHash != null) {
+        checkSpace(op, 4, outLimit);
+        writeLE32(out, op, (int) chunkHash.hash());
+        op += 4;
+      }
+      chunkCParams = null;
+      chunkHash = null;
+    }
     return op - outOff;
   }
 
@@ -109,10 +175,11 @@ final class ZstdFrameWriter {
   }
 
   private static int writeFrameHeader(byte[] out, int op, int outLimit, int inputSize,
-    int windowSize) {
+    int windowSize, ZstdFrameOptions options) {
     checkSpace(op, ZstdFrameCompressor.MAX_FRAME_HEADER_SIZE, outLimit);
-    int contentSizeDescriptor = (inputSize >= 256 ? 1 : 0) + (inputSize >= 65536 + 256 ? 1 : 0);
-    int frameHeaderDescriptor = (contentSizeDescriptor << 6) | CHECKSUM_FLAG;
+    int contentSizeDescriptor = options.contentSizeDescriptor(inputSize);
+    int frameHeaderDescriptor =
+      (contentSizeDescriptor << 6) | (options.checksum() ? CHECKSUM_FLAG : 0);
     boolean singleSegment = windowSize >= inputSize;
     if (singleSegment) {
       frameHeaderDescriptor |= SINGLE_SEGMENT_FLAG;
@@ -141,15 +208,22 @@ final class ZstdFrameWriter {
     return op;
   }
 
-  /** ZSTD_compress_frameChunk for a whole input, as the last chunk */
+  /**
+   * ZSTD_compress_frameChunk for an input that is the whole of a chunk of the frame: the first
+   * chunk starts the frame's block state, the blocks of the last chunk end the frame. The match
+   * state starts again with each chunk.
+   */
   private int compressFrame(byte[] in, int inOff, int len, byte[] out, int op, int outLimit,
-    ZstdCParams cParams) {
+    ZstdCParams cParams, boolean firstChunk, boolean lastChunk) {
     final int windowSize = 1 << cParams.windowLog;
     final int blockSizeMax = Math.min(ZSTD_BLOCKSIZE_MAX, windowSize);
     final int maxDist = windowSize;
 
     if (len == 0) {
-      // an empty frame holds one empty raw block
+      if (!lastChunk) {
+        return op;
+      }
+      // an empty last chunk is one empty raw block
       checkSpace(op, ZSTD_BLOCKHEADERSIZE, outLimit);
       writeLE24(out, op, 1 + (BT_RAW << 1));
       return op + ZSTD_BLOCKHEADERSIZE;
@@ -159,8 +233,10 @@ final class ZstdFrameWriter {
     ms.reset(cParams, in, inOff, len, ZstdLazyMatchFinders.useRowMatchFinder(cParams));
     final int divider = (cParams.minMatch == 3) ? 3 : 4;
     final ZstdSeqStore seqStore = seqStore(blockSizeMax / divider + 1, blockSizeMax);
-    prev.reset();
-    next.reset();
+    if (firstChunk) {
+      prev.reset();
+      next.reset();
+    }
     ZstdBlockSplitter splitter = null;
     if (ZstdBlockSplitter.enabled(cParams)) {
       if (blockSplitter == null) {
@@ -171,13 +247,13 @@ final class ZstdFrameWriter {
 
     int ip = inOff;
     int remaining = len;
-    boolean isFirstBlock = true;
+    boolean isFirstBlock = firstChunk;
     // bytes saved so far, block headers included; the pre-block splitter needs some
     long savings = 0;
     while (remaining > 0) {
       final int blockSize =
         preSplit.optimalBlockSize(in, ip, remaining, blockSizeMax, cParams.strategy, savings);
-      final boolean lastBlock = blockSize == remaining;
+      final boolean lastBlock = lastChunk && blockSize == remaining;
       final int lastBlockBit = lastBlock ? 1 : 0;
       checkSpace(op, ZSTD_BLOCKHEADERSIZE + MIN_CBLOCK_SIZE + 1, outLimit);
 

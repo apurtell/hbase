@@ -68,6 +68,26 @@ class CompressionContext {
     blockCompressionState.resetForFrame(parameters, inputAddress, inputSize);
   }
 
+  /**
+   * Prepares this context to compress the next chunk of a frame, of inputSize bytes at
+   * inputAddress, with the parameters of the frame: matches are found within the chunk, while the
+   * repeat offsets and entropy tables of the previous chunk are kept.
+   */
+  public void resetForChunk(CompressionParameters parameters, long inputAddress, int inputSize) {
+    if (parameters != this.parameters) {
+      throw new IllegalArgumentException("A frame is compressed with the same parameters");
+    }
+    int blockSize = blockSize(parameters, inputSize);
+    int maxSequences = maxSequences(parameters, blockSize);
+    if (
+      sequenceStore.literalsBuffer.length < blockSize || sequenceStore.offsets.length < maxSequences
+    ) {
+      sequenceStore = new SequenceStore(Math.max(blockSize, sequenceStore.literalsBuffer.length),
+        Math.max(maxSequences, sequenceStore.offsets.length));
+    }
+    blockCompressionState.resetForFrame(parameters, inputAddress, inputSize);
+  }
+
   public void slideWindow(int slideWindowSize) {
     checkArgument(slideWindowSize > 0, "slideWindowSize must be positive");
     blockCompressionState.slideWindow(slideWindowSize);

@@ -29,8 +29,10 @@ import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
 import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdChunkedFrameCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameOptions;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdStreamDecoder;
 import org.apache.hadoop.io.compress.CompressionCodec;
@@ -65,6 +67,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * reference level tables and produces the same output as version 1.5.7 of the reference
  * implementation. Levels above 22 compress as level 22. Compressors keep their working memory from
  * one block to the next.
+ * <p>
+ * Every Zstandard frame the codec writes with data records its content size in a four byte field. A
+ * frame carries a content checksum only when {@value #ZSTD_CHECKSUM_KEY} is true; it is false by
+ * default. This applies to the frames of both formats. Decoders verify the content size and, when a
+ * frame carries one, the checksum.
  */
 @InterfaceAudience.Private
 public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecompressionCodec {
@@ -75,6 +82,9 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   public static final String ZSTD_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY =
     "hbase.io.compress.zstd.allowByteBuffDecompression";
   public static final int ZSTD_BUFFER_SIZE_DEFAULT = 256 * 1024;
+  /** Whether the frames the codec writes carry a content checksum. */
+  public static final String ZSTD_CHECKSUM_KEY = "hbase.io.compress.zstd.checksum";
+  public static final boolean ZSTD_CHECKSUM_DEFAULT = false;
 
   /**
    * The largest buffer size, 2^28. The buffer size bounds the blocks of the block format, which
@@ -193,14 +203,18 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   public class HadoopZstdCompressor extends HadoopCompressor<Compressor> {
 
     private int level;
+    private boolean checksum;
+    /** Whether a frame written in chunks has begun and not yet ended */
+    private boolean frameOpen;
 
-    HadoopZstdCompressor(int level) {
-      super(createLevelCompressor(level), ZstdCodec.getBufferSize(conf));
+    HadoopZstdCompressor(int level, boolean checksum) {
+      super(createLevelCompressor(level, checksum), ZstdCodec.getBufferSize(conf));
       this.level = level;
+      this.checksum = checksum;
     }
 
     HadoopZstdCompressor() {
-      this(ZstdCodec.getLevel(conf));
+      this(ZstdCodec.getLevel(conf), ZstdCodec.getChecksum(conf));
     }
 
     @Override
@@ -211,11 +225,13 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     @Override
     public void reinit(Configuration conf) {
       if (conf != null) {
-        // Level might have changed
+        // Level or checksum might have changed
         int newLevel = getLevel(conf);
-        if (newLevel != level) {
+        boolean newChecksum = getChecksum(conf);
+        if (newLevel != level || newChecksum != checksum) {
           level = newLevel;
-          compressor = createLevelCompressor(level);
+          checksum = newChecksum;
+          compressor = createLevelCompressor(level, checksum);
         }
       }
       super.reinit(conf);
@@ -226,6 +242,41 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
       return ZstdCodec.getBufferSize(conf);
     }
 
+    @Override
+    public void reset() {
+      super.reset();
+      frameOpen = false;
+    }
+
+    /** Whether a frame written in chunks has begun and not yet ended. */
+    boolean isFrameOpen() {
+      return frameOpen;
+    }
+
+    /**
+     * Compresses the input given since the last chunk as a chunk of a frame written in chunks of at
+     * most chunkSize bytes, beginning the frame if it has not begun, and ending it if lastChunk is
+     * true. The output buffer holds {@link #maxCompressedLength} of the chunk size. Returns the
+     * bytes written.
+     */
+    int compressChunk(byte[] output, int outputOffset, int maxOutputLength, int chunkSize,
+      boolean lastChunk) {
+      ZstdChunkedFrameCompressor c = (ZstdChunkedFrameCompressor) compressor;
+      int written = 0;
+      if (!frameOpen) {
+        written = c.beginFrame(output, outputOffset, maxOutputLength, chunkSize);
+        frameOpen = true;
+      }
+      inBuf.flip();
+      written += c.compressChunk(inBuf.array(), inBuf.arrayOffset() + inBuf.position(),
+        inBuf.remaining(), output, outputOffset + written, maxOutputLength - written, lastChunk);
+      inBuf.clear();
+      bytesWritten += written;
+      if (lastChunk) {
+        frameOpen = false;
+      }
+      return written;
+    }
   }
 
   /**
@@ -290,15 +341,25 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
         CommonConfigurationKeys.IO_COMPRESSION_CODEC_ZSTD_LEVEL_DEFAULT));
   }
 
+  static boolean getChecksum(Configuration conf) {
+    return conf.getBoolean(ZSTD_CHECKSUM_KEY, ZSTD_CHECKSUM_DEFAULT);
+  }
+
+  /** The frame options of the codec: a four byte content size, and a checksum if configured. */
+  static ZstdFrameOptions frameOptions(boolean checksum) {
+    return ZstdFrameOptions.of(checksum, true);
+  }
+
   /**
    * The original aircompressor compressor for the default level (3, or 0 which means the default),
-   * the full level implementation for every other level.
+   * the full level implementation for every other level, writing frames with the codec's frame
+   * options.
    */
-  static Compressor createLevelCompressor(int level) {
+  static Compressor createLevelCompressor(int level, boolean checksum) {
     if (level == 0 || level == ZSTD_LEVEL_DEFAULT) {
-      return new ZstdCompressor();
+      return new ZstdCompressor(frameOptions(checksum));
     }
-    return new ZstdLevelCompressor(level);
+    return new ZstdLevelCompressor(level, frameOptions(checksum));
   }
 
   static int getBufferSize(Configuration conf) {

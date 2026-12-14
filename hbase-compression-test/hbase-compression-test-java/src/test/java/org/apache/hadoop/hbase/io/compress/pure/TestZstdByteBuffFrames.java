@@ -110,7 +110,7 @@ public class TestZstdByteBuffFrames {
     byte[] b = data(9000, 2);
     byte[] fa = Zstd.compress(a, 3);
     byte[] fb = zstdJniStream(b, 1, true);
-    byte[] empty = ZstdFrameCompressorStream.EMPTY_FRAME;
+    byte[] empty = ZstdFrameCompressorStream.emptyFrame();
     byte[] s = skippable(3, new byte[100]);
     byte[] ab = concat(a, b);
     checkAllKinds(d, concat(fa, fb), ab, "concatenated");
