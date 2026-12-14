@@ -46,10 +46,10 @@ public final class Codecs {
    * {@code Compression.Algorithm}. Checked by {@code TestBZip2Conformance}.
    */
   static final String HADOOP_JAVA_BZIP2_POOL = "in pure Java mode Hadoop's BZip2Codec returns"
-    + " placeholder compressors and decompressors whose finished() and reset() throw"
-    + " UnsupportedOperationException, and Compression.Algorithm calls them on every compressor"
-    + " and decompressor it takes from the pool, so this codec cannot be used for HFile blocks or"
-    + " WAL values";
+    + " placeholder compressors and decompressors whose finished() and end() throw"
+    + " UnsupportedOperationException, and Compression.Algorithm calls finished() on every"
+    + " compressor and decompressor it takes from the pool, so this codec cannot be used for HFile"
+    + " blocks or WAL values";
 
   private Codecs() {
   }

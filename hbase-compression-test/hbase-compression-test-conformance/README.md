@@ -27,7 +27,8 @@ claim. It holds tests only and is not shipped.
 For each algorithm (SNAPPY, LZ4, LZO, ZSTD, BZIP2), the Java codec reads what every existing
 codec of the same format writes, and every existing codec reads what the Java codec writes,
 wherever the existing codecs interoperate with each other. This holds on every surface through
-which HBase uses a codec, for every item of the test corpus.
+which HBase uses a codec, for every corpus item the surface takes (some surfaces and codecs take
+a subset of the corpus, to bound run time; the report lists each reduction).
 
 "Wherever the existing codecs interoperate with each other" matters. The suite does not assume
 how the existing codecs relate to each other. It measures it in the same run. Where existing codecs
@@ -44,6 +45,13 @@ cluster cannot read the Java codec's output. For ZSTD the claim covers only the 
 codecs: the Java codec interoperates with the zstd-jni codec and the earlier aircompressor codec.
 A Java Zstandard codec compatible with Hadoop's format is planned work. Until it lands, the ZSTD
 default does not change.
+
+For LZO the evidence is narrower. HBase's default LZO codec class as of commit 84030cd235a was
+`hadoop-lzo`'s `LzoCodec`, which the suite cannot use (see below). The only existing LZO codec
+tested is the earlier aircompressor codec, which shares its lineage with the Java codec. So
+compatibility with `hadoop-lzo` rests on the earlier aircompressor codec's compatibility with it,
+and is not tested here, and a defect shared by the two aircompressor-derived codecs would not be
+detected.
 
 ## The codecs
 
@@ -64,9 +72,9 @@ documentation:
 - `airlift` is a copy, under `src/test/java/.../conformance/airlift`, of the HBase aircompressor
   codec classes as they were before `hbase-compression-java` carried its own copy of the
   codec library. The copy runs on the upstream `io.airlift:aircompressor` 2.0.3 artifact. Only the
-  package differs, plus one change: the reference compressor no longer implements HBase's
-  `CanReinit`, which this branch removed. Its `reinit(Configuration)`, required by Hadoop's
-  `Compressor` interface, only resets the compressor.
+  package differs, plus one change: like the Java codecs, the reference compressor does not
+  implement HBase's `CanReinit`. Its `reinit(Configuration)`, required by Hadoop's `Compressor`
+  interface, only resets the compressor.
 - In Hadoop 3.4.3, `SnappyCodec` is built on snappy-java and `Lz4Codec` on lz4-java. Neither uses
   libhadoop, so both always run.
 - Hadoop `ZStandardCodec`, HBase's default ZSTD codec class, needs libhadoop. It writes one plain
@@ -76,7 +84,8 @@ documentation:
   reads the other's output.
 - Hadoop `BZip2Codec` in pure Java mode cannot be used through `Compression.Algorithm`. Its
   placeholder compressor and decompressor throw `UnsupportedOperationException` from `finished()`
-  and `reset()`, which `Compression.Algorithm` calls on everything it takes from the pool. So on
+  (and `end()`; their `reset()` does nothing), and `Compression.Algorithm` calls `finished()` on
+  every compressor and decompressor it takes from the pool. So on
   the HFile block and WAL value surfaces it is reported as n/a, with that reason, and
   `TestBZip2Conformance` checks that the reason still holds. It is tested on the codec stream
   and RPC surfaces.
@@ -85,7 +94,7 @@ documentation:
   buffer, including chunks written by its own codec. The Java readers read those chunks too.
 - `hadoop-lzo` is not included. It is licensed under the GPL, so it cannot be a dependency of an
   Apache project, even at test scope. The Java LZO codec is tested against the earlier HBase
-  aircompressor LZO codec, which writes the same format.
+  aircompressor LZO codec only; see the claim for what that does not show.
 
 ## The surfaces
 
@@ -280,6 +289,7 @@ in the report and asserts nothing.
 
 ## Run time
 
-A run takes about a minute on a recent aarch64 machine, with or without the native library. To bound run time, Zstandard writers at levels 6 and 9 compress only items of
-up to 256 KiB + 1, and those at levels 13 and above only items of up to 64 KiB + 1. bzip2 skips
-the larger block stream boundary items. Each reduction is listed in the report.
+A run takes about a minute per tier on a recent aarch64 machine, with or without the native
+library. To bound run time, Zstandard writers at levels 6 and 9 compress only items of up to
+256 KiB + 1, and those at levels 13 and above only items of up to 64 KiB + 1. bzip2 skips the
+larger block stream boundary items. Each reduction is listed in the report.
