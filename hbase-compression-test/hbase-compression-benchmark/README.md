@@ -71,7 +71,7 @@ Options are passed as `--name=value`, lists separated by commas:
 | `--warmup-iterations`, `--warmup-time` | 4, 1000 ms | JMH warmup |
 | `--iterations`, `--time` | 5, 1000 ms | JMH measurement |
 | `--jvm-args` | `-Xms1g,-Xmx1g` | options for the forked JVMs |
-| `--prof` | none | a JMH profiler, for example `gc` or `stack` |
+| `--prof` | none | JMH profilers separated by `+`, each a name with its options after a colon as on JMH's command line, for example `gc`, `stack`, `perfnorm+perfasm:top=5` or `async:libPath=/path/to/libasyncProfiler.so;event=cycles` |
 | `--output` | `target/benchmark-results` | where to write results |
 | `--echo` | off | also print the CSV and JSON to standard output |
 | `--plan` | off | print what loads, the ratios and the planned runs, and stop |

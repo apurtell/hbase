@@ -61,7 +61,8 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * <li>--forks, --warmup-iterations, --iterations: counts (defaults 2, 4, 5)</li>
  * <li>--warmup-time, --time: milliseconds per iteration (defaults 1000, 1000)</li>
  * <li>--jvm-args: arguments for the forked JVMs (default -Xms1g,-Xmx1g)</li>
- * <li>--prof: a JMH profiler, for example gc or stack</li>
+ * <li>--prof: JMH profilers separated by '+', each a name with optional options after a colon, for
+ * example gc, stack, perfnorm or perfasm:top=5</li>
  * <li>--output: directory for the results (default target/benchmark-results)</li>
  * <li>--echo: also print the CSV and JSON results to standard output</li>
  * <li>--plan: print availability, ratios and the planned runs, and run nothing</li>
@@ -316,7 +317,16 @@ public final class BenchmarkRunner {
         .measurementTime(TimeValue.milliseconds(intOption("time", 1000))).jvmArgs(jvmArgs)
         .shouldFailOnError(false);
       if (options.containsKey("prof")) {
-        builder.addProfiler(options.get("prof"));
+        // Profilers separated by '+', each a name with optional JMH options after a colon, for
+        // example perfnorm or perfasm:intelSyntax=true;top=5
+        for (String prof : options.get("prof").split("\\+")) {
+          int colon = prof.indexOf(':');
+          if (colon < 0) {
+            builder.addProfiler(prof);
+          } else {
+            builder.addProfiler(prof.substring(0, colon), prof.substring(colon + 1));
+          }
+        }
       }
       results.addAll(new Runner(builder.build()).run());
       System.out.println("### Load average after run " + n + ": " + loadAverage());
