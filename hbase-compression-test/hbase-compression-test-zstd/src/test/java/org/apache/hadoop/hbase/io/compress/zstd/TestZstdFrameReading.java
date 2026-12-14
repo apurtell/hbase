@@ -304,7 +304,8 @@ public class TestZstdFrameReading {
   @Test
   public void testValuesOneAtATime() throws IOException {
     // As WAL values are read: one long-lived stream over one value at a time, each value one frame
-    // or one block format stream
+    // or one block format stream, each read exactly, with no read past its end. The frame format
+    // context is created once, by the first frame, and belongs to the decompressor
     ZstdCodec codec = codec(false);
     for (boolean frames : new boolean[] { true, false }) {
       SegmentedStream lower = new SegmentedStream();
@@ -314,7 +315,10 @@ public class TestZstdFrameReading {
         values.add(v);
         lower.add(frames ? Zstd.compress(v, 3) : blockFormat(codec, v));
       }
-      CompressionInputStream in = codec.createInputStream(lower, codec.createDecompressor());
+      int created = ZstdDecompressor.CREATED_FRAME_CONTEXTS.get();
+      int live = ZstdDecompressor.LIVE_FRAME_CONTEXTS.get();
+      Decompressor d = codec.createDecompressor();
+      CompressionInputStream in = codec.createInputStream(lower, d);
       // A read before any data returns -1
       assertEquals(-1, in.read(new byte[10], 0, 10));
       for (byte[] v : values) {
@@ -327,13 +331,76 @@ public class TestZstdFrameReading {
           done += n;
         }
         assertArrayEquals(v, out, "frames " + frames);
-        if (frames) {
-          // The end of a value at the end of a frame
-          assertEquals(-1, in.read(new byte[10], 0, 10));
-        }
       }
+      assertEquals(frames ? 1 : 0, ZstdDecompressor.CREATED_FRAME_CONTEXTS.get() - created);
       in.close();
+      d.reset();
+      assertEquals(frames ? 1 : 0, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get() - live);
+      d.end();
+      assertEquals(live, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get());
     }
+  }
+
+  @Test
+  public void testFrameContextBelongsToDecompressor() throws IOException {
+    // As a WAL reader that is closed without closing its value stream reads: each stream reads one
+    // value exactly, is never closed, and its decompressor is reset, as the codec pool resets a
+    // decompressor returned to it, and lent to the next stream. Only the decompressor holds a frame
+    // format context, which reset keeps and end frees
+    ZstdCodec codec = codec(false);
+    int live = ZstdDecompressor.LIVE_FRAME_CONTEXTS.get();
+    Decompressor d = codec.createDecompressor();
+    for (int i = 0; i < 50; i++) {
+      byte[] v = data(100_000 + i, i);
+      SegmentedStream lower = new SegmentedStream();
+      lower.add(Zstd.compress(v, 3));
+      lower.next();
+      CompressionInputStream in = codec.createInputStream(lower, d);
+      byte[] out = new byte[v.length];
+      int done = 0;
+      while (done < v.length) {
+        done += in.read(out, done, v.length - done);
+      }
+      assertArrayEquals(v, out);
+      d.reset();
+      assertTrue(ZstdDecompressor.LIVE_FRAME_CONTEXTS.get() - live <= 1,
+        "live frame contexts " + (ZstdDecompressor.LIVE_FRAME_CONTEXTS.get() - live));
+    }
+    d.end();
+    assertEquals(live, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get());
+    // A stream created without a decompressor ends its own on close
+    byte[] v = data(10_000, 1);
+    try (CompressionInputStream in =
+      codec.createInputStream(new ByteArrayInputStream(Zstd.compress(v, 3)))) {
+      assertArrayEquals(v, readAll(in));
+      assertEquals(1, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get() - live);
+    }
+    assertEquals(live, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get());
+  }
+
+  @Test
+  public void testFrameContextFreedAfterLargeFrame() throws IOException {
+    // Reset keeps the frame format context after frames of at most 1 MiB, and frees it after a
+    // larger one, with the native memory that frame needed
+    ZstdCodec codec = codec(false);
+    int live = ZstdDecompressor.LIVE_FRAME_CONTEXTS.get();
+    int created = ZstdDecompressor.CREATED_FRAME_CONTEXTS.get();
+    Decompressor d = codec.createDecompressor();
+    byte[] small = data(ZstdDecompressor.FRAME_CONTEXT_RETAINED_OUTPUT, 1);
+    assertArrayEquals(small, stream(codec, d, Zstd.compress(small, 3)));
+    d.reset();
+    assertEquals(1, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get() - live);
+    assertArrayEquals(small, stream(codec, d, Zstd.compress(small, 3)));
+    assertEquals(1, ZstdDecompressor.CREATED_FRAME_CONTEXTS.get() - created);
+    byte[] large = data(ZstdDecompressor.FRAME_CONTEXT_RETAINED_OUTPUT + 1, 2);
+    assertArrayEquals(large, stream(codec, d, streamFrames(large, 3, false)));
+    d.reset();
+    assertEquals(live, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get());
+    // and the next frame read starts a new one
+    assertArrayEquals(small, stream(codec, d, Zstd.compress(small, 3)));
+    assertEquals(2, ZstdDecompressor.CREATED_FRAME_CONTEXTS.get() - created);
+    d.end();
+    assertEquals(live, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get());
   }
 
   @Test

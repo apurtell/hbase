@@ -44,9 +44,13 @@ import org.apache.yetus.audience.InterfaceAudience;
  * <p>
  * The underlying stream may report its end and later supply more data, as the stream over one WAL
  * value at a time does; reading then continues where it stopped, in either format. A read before
- * any data has arrived returns -1 and leaves detection to the next read. The decompression context
- * holds native memory, which it frees when the data ends at the end of a frame, when it fails, when
- * the state is reset and when the stream is closed; a later read with more data starts a new one.
+ * any data has arrived returns -1 and leaves detection to the next read.
+ * <p>
+ * The decompression context, which holds native memory, belongs to the codec's decompressor, which
+ * the codec pool resets and which frees it on {@link Decompressor#end()}; the stream holds no
+ * native memory of its own. The stream starts a new session on the context when it detects the
+ * frame format, and again after a failure; data that ends at the end of a frame leaves the context
+ * ready for the next frame. A stream created without a decompressor ends its own on close.
  * <p>
  * A read of the underlying stream that returns no data, neither data nor its end, is repeated, at
  * most {@value #MAX_EMPTY_READS} times in a row before the read fails. A call of the decompression
@@ -68,6 +72,8 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   static final int FRAME_OUTPUT_BUFFER = 1 << 17;
 
   private final Decompressor decompressor;
+  /** Whether the stream created its decompressor, which it then ends on close. */
+  private final boolean ownsDecompressor;
   private final int bufferSize;
   private final ReplayInputStream source;
   private final byte[] header = new byte[HEADER_SIZE];
@@ -76,8 +82,10 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   private BlockDecompressorStream blocks;
   /** Whether the frame format was detected. */
   private boolean frameFormat;
-  /** The frame format decompression context, while it is decoding. */
+  /** The decompressor's frame format context, once the frame format is detected. */
   private ZstdDecompressCtx frames;
+  /** The bytes decoded so far of the current frame. */
+  private long frameBytes;
   /** Input read for the frame format, which the context reads from position to limit. */
   private byte[] frameInput;
   private ByteBuffer frameIn;
@@ -93,11 +101,13 @@ final class ZstdDecompressorStream extends CompressionInputStream {
    * @param in           the compressed data
    * @param decompressor the codec's decompressor, which decompresses block format chunks
    * @param bufferSize   the codec's buffer size
+   * @param owns         whether the stream created the decompressor, and ends it on close
    */
-  ZstdDecompressorStream(InputStream in, Decompressor decompressor, int bufferSize)
+  ZstdDecompressorStream(InputStream in, Decompressor decompressor, int bufferSize, boolean owns)
     throws IOException {
     super(Objects.requireNonNull(in, "in"));
     this.decompressor = Objects.requireNonNull(decompressor, "decompressor");
+    this.ownsDecompressor = owns;
     if (bufferSize <= 0) {
       throw new IllegalArgumentException("Illegal buffer size " + bufferSize);
     }
@@ -130,6 +140,13 @@ final class ZstdDecompressorStream extends CompressionInputStream {
     }
     source.replay(header, n);
     if (n == HEADER_SIZE && ZstdFormat.isFrameFormat(ZstdFormat.readIntBE(header, 0))) {
+      if (!(decompressor instanceof ZstdDecompressor)) {
+        throw new IOException(
+          "Reading the Zstandard frame format needs the codec's decompressor, not "
+            + decompressor.getClass().getName());
+      }
+      frames = ((ZstdDecompressor) decompressor).startFrames();
+      frameBytes = 0;
       frameFormat = true;
     } else {
       // The block format, as Hadoop's stream reads it from the first byte
@@ -154,20 +171,16 @@ final class ZstdDecompressorStream extends CompressionInputStream {
         return n;
       }
       if (!frameIn.hasRemaining() && !frameOutputPending && !fillFrameInput()) {
-        // The data ends; the decoder starts again if more arrives
-        closeFrames();
+        // The data ends; decoding continues with the next frame if more arrives
         if (frameDone) {
           return -1;
         }
-        frameDone = true;
+        failFrames();
         throw new EOFException("Zstandard stream ends inside a frame");
       }
       int inputBefore = frameIn.position();
       boolean done;
       try {
-        if (frames == null) {
-          frames = new ZstdDecompressCtx();
-        }
         frameOut.clear();
         done = frames.decompressDirectByteBufferStream(frameOut, frameIn);
       } catch (RuntimeException e) {
@@ -183,6 +196,11 @@ final class ZstdDecompressorStream extends CompressionInputStream {
         // frame header is wanted next.
         frameDone = done;
         stalls = 0;
+        frameBytes += frameOut.remaining();
+        ((ZstdDecompressor) decompressor).frameDecoded(frameBytes);
+        if (done) {
+          frameBytes = 0;
+        }
       } else if (++stalls >= MAX_EMPTY_READS) {
         failFrames();
         throw new IOException(
@@ -207,21 +225,21 @@ final class ZstdDecompressorStream extends CompressionInputStream {
     return true;
   }
 
-  /** Discards the frame format state after a failure, so that the stream can be reset. */
+  /**
+   * Discards the frame format state after a failure or the end of the data inside a frame, and
+   * starts a new session on the context, so that decoding can start again at a frame.
+   */
   private void failFrames() {
-    closeFrames();
-    frameIn.limit(0);
-    frameOut.limit(0);
+    if (frames != null) {
+      frames.reset();
+    }
+    frameBytes = 0;
+    if (frameIn != null) {
+      frameIn.limit(0);
+      frameOut.limit(0);
+    }
     frameDone = true;
     frameOutputPending = false;
-  }
-
-  private void closeFrames() {
-    ZstdDecompressCtx ctx = frames;
-    frames = null;
-    if (ctx != null) {
-      ctx.close();
-    }
   }
 
   @Override
@@ -236,9 +254,9 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   @Override
   public void resetState() throws IOException {
     checkOpen();
-    if (frameIn != null) {
-      failFrames();
-    }
+    // The decompressor's reset starts a new session on the frame format context
+    frames = null;
+    failFrames();
     frameFormat = false;
     blocks = null;
     source.clearReplay();
@@ -249,12 +267,15 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   public void close() throws IOException {
     if (!closed) {
       closed = true;
+      frames = null;
+      blocks = null;
       try {
-        closeFrames();
-      } finally {
-        blocks = null;
         // Closes the underlying stream, and returns a decompressor the codec pool tracks
         super.close();
+      } finally {
+        if (ownsDecompressor) {
+          decompressor.end();
+        }
       }
     }
   }

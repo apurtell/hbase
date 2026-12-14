@@ -109,13 +109,13 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
 
   @Override
   public CompressionInputStream createInputStream(InputStream in) throws IOException {
-    return createInputStream(in, createDecompressor());
+    return new ZstdDecompressorStream(in, createDecompressor(), bufferSize, true);
   }
 
   @Override
   public CompressionInputStream createInputStream(InputStream in, Decompressor d)
     throws IOException {
-    return new ZstdDecompressorStream(in, d, bufferSize);
+    return new ZstdDecompressorStream(in, d, bufferSize, false);
   }
 
   @Override
