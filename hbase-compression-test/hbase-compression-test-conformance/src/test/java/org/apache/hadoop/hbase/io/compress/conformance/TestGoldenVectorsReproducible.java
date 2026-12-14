@@ -35,9 +35,18 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Checks that the golden vectors are reproducible: every committed vector whose producer is
- * available here is produced again and must be byte for byte the committed file. Vectors whose
- * producer is not available, such as those of Hadoop's native bzip2 without libhadoop, are counted
- * and logged as not checked.
+ * available here is produced again.
+ * <ul>
+ * <li>A vector of a pure Java producer, such as the earlier aircompressor codecs or Hadoop's pure
+ * Java bzip2, must be byte for byte the committed file, on any platform.</li>
+ * <li>The output of a producer backed by native code, such as snappy-java, lz4-java, zstd-jni or
+ * Hadoop's native bzip2, may legitimately differ from one platform or native library version to
+ * another. It must decode, with the Java codec of its algorithm, to the vector's plain content. A
+ * difference in its bytes is reported, not failed: {@link TestGoldenVectors} already checks that
+ * the Java codec reads the committed bytes.</li>
+ * </ul>
+ * Vectors whose producer is not available, such as those of Hadoop's native bzip2 without
+ * libhadoop, are counted and reported as not checked.
  */
 @Tag(MediumTests.TAG)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -45,18 +54,23 @@ public class TestGoldenVectorsReproducible {
 
   private static final Logger LOG = LoggerFactory.getLogger(TestGoldenVectorsReproducible.class);
 
+  private final Report report =
+    new Report("7-GOLDEN-REPRODUCIBLE", "Golden vector reproducibility");
+
   @AfterAll
   public void tearDown() {
     for (Algo a : Algo.values()) {
       a.getAlgorithm().reload(new Configuration());
     }
+    report.write();
   }
 
   @Test
   public void testReproducible() throws IOException {
+    List<String> failed = new ArrayList<>();
     List<String> differ = new ArrayList<>();
     List<String> unchecked = new ArrayList<>();
-    int checked = 0;
+    int identical = 0;
     for (Vector v : GoldenVectors.committed()) {
       Plan p = GoldenVectors.plan(v);
       String unavailable = p.producer.unavailableReason();
@@ -65,13 +79,32 @@ public class TestGoldenVectorsReproducible {
         continue;
       }
       byte[] again = GoldenVectors.produce(p, TestGoldenVectors.scratch());
-      checked++;
-      if (!Corpus.sha256(again).equals(v.sha256)) {
-        differ.add(v.path + " (" + again.length + " bytes, committed " + v.length + ")");
+      if (Corpus.sha256(again).equals(v.sha256)) {
+        identical++;
+        continue;
+      }
+      String what = v.path + " (" + again.length + " bytes, committed " + v.length + ")";
+      if (p.producer.isPureJava()) {
+        failed.add(what + ": a pure Java producer must reproduce its vector byte for byte");
+        continue;
+      }
+      String decode = TestGoldenVectors.read(v, again, TestGoldenVectors.java(p.algo));
+      if (decode != null) {
+        failed.add(what + ": today's output does not decode with the Java codec: " + decode);
+      } else {
+        differ.add(what);
       }
     }
-    LOG.info("Reproduced {} golden vectors; {} not checked, producer unavailable: {}", checked,
-      unchecked.size(), unchecked);
-    assertTrue(differ.isEmpty(), "Not reproduced: " + String.join(", ", differ));
+    String summary = "Reproduced " + identical + " golden vectors byte for byte. " + differ.size()
+      + " vectors of producers backed by native code differ from the committed bytes on this"
+      + " platform and decode correctly with the Java codec"
+      + (differ.isEmpty() ? "" : ": " + differ) + ". " + unchecked.size()
+      + " not checked, producer unavailable" + (unchecked.isEmpty() ? "" : ": " + unchecked) + ".";
+    report.note(summary);
+    for (String f : failed) {
+      report.note("FAIL: " + f);
+    }
+    LOG.info(summary);
+    assertTrue(failed.isEmpty(), "Not reproduced: " + String.join("; ", failed));
   }
 }

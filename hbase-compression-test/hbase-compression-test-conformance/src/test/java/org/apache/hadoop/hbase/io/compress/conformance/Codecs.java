@@ -101,7 +101,7 @@ public final class Codecs {
         list.add(java(algo, "ZstdCodec").set("hbase.io.compress.zstd.level", "3").build());
         for (int level : ZSTD_LEVELS) {
           list.add(CodecSpec.builder(algo, "java@" + level, NEW, JAVA + "ZstdCodec")
-            .set("hbase.io.compress.zstd.level", Integer.toString(level)).variant()
+            .set("hbase.io.compress.zstd.level", Integer.toString(level)).variant().pureJava()
             .format(BLOCK + "/zstd").library("Java codec under test, level " + level).build());
         }
         list.add(airlift(algo, "ZstdCodec").build());
@@ -120,12 +120,12 @@ public final class Codecs {
       case BZIP2:
         list.add(java(algo, "BZip2Codec").build());
         list.add(CodecSpec.builder(algo, "java-bs1", NEW, JAVA + "BZip2Codec")
-          .set("hbase.io.compress.bzip2.blocksize", "1").variant().format("bzip2")
+          .set("hbase.io.compress.bzip2.blocksize", "1").variant().pureJava().format("bzip2")
           .library("Java codec under test, block size 1 (100 KB)").build());
         list.add(CodecSpec
           .builder(algo, "hadoop-java", EXISTING, "org.apache.hadoop.io.compress.BZip2Codec")
           .set("io.compression.codec.bzip2.library", "java-builtin").format("bzip2")
-          .library(Environment.hadoop() + " BZip2Codec, pure Java")
+          .library(Environment.hadoop() + " BZip2Codec, pure Java").pureJava()
           .limitation(Surface.HFILE_BLOCK, HADOOP_JAVA_BZIP2_POOL)
           .limitation(Surface.WAL_VALUE, HADOOP_JAVA_BZIP2_POOL).build());
         Supplier<String> noNative =
@@ -159,13 +159,13 @@ public final class Codecs {
   }
 
   private static CodecSpec.Builder java(Algo algo, String simpleName) {
-    return CodecSpec.builder(algo, "java", NEW, JAVA + simpleName)
+    return CodecSpec.builder(algo, "java", NEW, JAVA + simpleName).pureJava()
       .format(algo == Algo.BZIP2 ? "bzip2" : BLOCK + "/" + algo.name().toLowerCase())
       .library("Java codec under test (hbase-compression-java)");
   }
 
   private static CodecSpec.Builder airlift(Algo algo, String simpleName) {
-    return CodecSpec.builder(algo, "airlift", EXISTING, AIRLIFT + simpleName)
+    return CodecSpec.builder(algo, "airlift", EXISTING, AIRLIFT + simpleName).pureJava()
       .format(BLOCK + "/" + algo.name().toLowerCase())
       .library("HBase aircompressor codec as of 84030cd235a, on " + Environment.aircompressor());
   }

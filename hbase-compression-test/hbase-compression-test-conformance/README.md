@@ -170,7 +170,12 @@ mvn test -pl $M -Dtest=GoldenVectorGenerator -Dconformance.golden.generate=true 
 Run this with libhadoop on `LD_LIBRARY_PATH`, as described below. Vectors whose producer cannot
 load are not written, and the run logs which. Production is deterministic: the HFile creation time
 and the WAL write times are fixed. `TestGoldenVectorsReproducible` produces every vector again
-with whatever producers are available and requires byte-identical output.
+with whatever producers are available. Vectors of pure Java producers (`airlift` and Hadoop's pure
+Java bzip2) must be byte-identical on any platform. The output of producers backed by native code
+(snappy-java, lz4-java, zstd-jni and Hadoop's native bzip2) can differ between platforms and
+native library versions and still be valid: snappy-java, for example, writes different bytes on
+macOS aarch64 than on Linux aarch64. For those, today's output must decode with the Java codec to
+the vector's plain content, and a difference in bytes is listed in the report, not failed.
 
 ## Negative controls
 

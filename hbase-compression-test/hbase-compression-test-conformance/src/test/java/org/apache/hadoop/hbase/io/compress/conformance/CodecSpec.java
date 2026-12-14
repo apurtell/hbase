@@ -50,6 +50,7 @@ public final class CodecSpec {
   private final String library;
   private final boolean reader;
   private final boolean streamOnly;
+  private final boolean pureJava;
   private final Supplier<String> unavailable;
   private final Map<Surface, String> limitations;
   private final String note;
@@ -64,6 +65,7 @@ public final class CodecSpec {
     this.library = b.library;
     this.reader = b.reader;
     this.streamOnly = b.streamOnly;
+    this.pureJava = b.pureJava;
     this.unavailable = b.unavailable;
     this.limitations = Collections.unmodifiableMap(new EnumMap<>(b.limitations));
     this.note = b.note;
@@ -122,6 +124,15 @@ public final class CodecSpec {
    */
   public boolean isStreamOnly() {
     return streamOnly;
+  }
+
+  /**
+   * Whether the codec runs only Java code, so that its output does not depend on the platform or on
+   * the version of a native library. The output of a codec backed by native code may differ from
+   * one platform to another, for the same input and settings, and still be valid.
+   */
+  public boolean isPureJava() {
+    return pureJava;
   }
 
   /** Why the codec cannot be used in this JVM, or null if it can. */
@@ -185,6 +196,7 @@ public final class CodecSpec {
     private String library;
     private boolean reader = true;
     private boolean streamOnly;
+    private boolean pureJava;
     private Supplier<String> unavailable;
     private final Map<Surface, String> limitations = new EnumMap<>(Surface.class);
     private String note;
@@ -215,6 +227,12 @@ public final class CodecSpec {
     Builder variant() {
       this.reader = false;
       this.streamOnly = true;
+      return this;
+    }
+
+    /** The codec runs only Java code. */
+    Builder pureJava() {
+      this.pureJava = true;
       return this;
     }
 
