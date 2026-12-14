@@ -281,12 +281,23 @@ public class TestAircompressorFormatValidation {
     return out.toByteArray();
   }
 
-  /** A Zstandard frame of one compressed block with no checksum and a one byte content size. */
+  /**
+   * A Zstandard frame of one compressed block with no checksum, a 1 KiB window and a four byte
+   * content size. The window, not the content size, limits the block size, so that hand-built
+   * blocks larger than their content are within the limit.
+   */
   private static byte[] zstdFrame(int contentSize, byte[] block) {
     int header = 1 | (2 << 1) | (block.length << 3); // last block, compressed, block size
-    return concat(bytes(0x28, 0xB5, 0x2F, 0xFD), // magic number
-      bytes(0x20, contentSize), // single segment, one byte content size
+    return concat(zstdFrameHeader(contentSize),
       bytes(header & 0xFF, (header >>> 8) & 0xFF, (header >>> 16) & 0xFF), block);
+  }
+
+  /** The magic number and the frame header of {@link #zstdFrame}. */
+  private static byte[] zstdFrameHeader(int contentSize) {
+    return concat(bytes(0x28, 0xB5, 0x2F, 0xFD), // magic number
+      bytes(0x80, 0x00), // four byte content size, not single segment; 1 KiB window
+      bytes(contentSize & 0xFF, (contentSize >>> 8) & 0xFF, (contentSize >>> 16) & 0xFF,
+        contentSize >>> 24));
   }
 
   /**
@@ -413,12 +424,12 @@ public class TestAircompressorFormatValidation {
   }
 
   /**
-   * A Zstandard frame with a one byte content size and the given compressed blocks, the last marked
-   * as such.
+   * A Zstandard frame with the frame header of {@link #zstdFrame} and the given compressed blocks,
+   * the last marked as such.
    */
   private static byte[] zstdFrameOfBlocks(int contentSize, byte[]... blocks) {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    byte[] header = concat(bytes(0x28, 0xB5, 0x2F, 0xFD), bytes(0x20, contentSize));
+    byte[] header = zstdFrameHeader(contentSize);
     out.write(header, 0, header.length);
     for (int i = 0; i < blocks.length; i++) {
       int blockHeader = (i == blocks.length - 1 ? 1 : 0) | (2 << 1) | (blocks[i].length << 3);

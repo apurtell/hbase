@@ -15,6 +15,7 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static java.lang.Math.min;
 import static java.lang.Math.toIntExact;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MAX_BLOCK_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
 
 import java.util.Objects;
@@ -48,6 +49,14 @@ class FrameHeader {
       return toIntExact(contentSize);
     }
     return toIntExact(min(windowSize, contentSize));
+  }
+
+  /**
+   * The largest size of a block of the frame, and of the data a block decodes to: the frame's
+   * window, which for a single segment frame is its content size, and at most 128 KiB.
+   */
+  int blockSizeMax() {
+    return (int) min(windowSize < 0 ? contentSize : windowSize, MAX_BLOCK_SIZE);
   }
 
   @Override

@@ -135,6 +135,11 @@ public final class ZstdStreamDecoder {
     return used;
   }
 
+  /** The bytes held by the window and input buffers, which tests use to check memory use. */
+  public long bufferCapacity() {
+    return (long) decompressor.windowBufferCapacity() + inputBuffer.length;
+  }
+
   /** An estimate of the bytes that can be read without reading more input, as InputStream does. */
   public int available() {
     return decompressor.getRequestedOutputSize();

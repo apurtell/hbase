@@ -70,10 +70,16 @@ class ZstdFrameDecompressor {
    * The largest window this decoder accepts, 2^27 (128 MiB), the default limit of the reference
    * decoder (ZSTD_WINDOWLOG_LIMIT_DEFAULT). The reference compressor writes windows up to this size
    * at levels 20 to 22 when the content size is not known in advance, as when Hadoop's codec
-   * streams. The decoding of a whole frame into its output buffer needs no window buffer; the
-   * streaming decoder grows its window buffer with the data it decodes, up to this size.
+   * streams. Every decoder checks the window when it reads the frame header, before it sizes
+   * anything: the window descriptor's window, or for a single segment frame the content size, must
+   * be at most this size. The decoding of a whole frame into its output buffer needs no window
+   * buffer; the streaming decoder grows its window buffer with the data it decodes, within a bound
+   * derived from this size.
    */
   static final int MAX_WINDOW_SIZE = 1 << 27;
+
+  /** The reserved bit of the frame header descriptor, which must be zero. */
+  private static final int RESERVED_DESCRIPTOR_BIT = 0b1000;
 
   /** Skippable frames: magic numbers 0x184D2A50 to 0x184D2A5F, then a four byte content size. */
   static final int SKIPPABLE_MAGIC_NUMBER = 0x184D2A50;
@@ -164,10 +170,7 @@ class ZstdFrameDecompressor {
 
   public int decompress(final Object inputBase, final long inputAddress, final long inputLimit,
     final Object outputBase, final long outputAddress, final long outputLimit) {
-    if (outputAddress == outputLimit) {
-      return 0;
-    }
-
+    // Every frame is read and checked, also when there is no room for output
     long input = inputAddress;
     long output = outputAddress;
 
@@ -184,6 +187,7 @@ class ZstdFrameDecompressor {
 
       FrameHeader frameHeader = readFrameHeader(inputBase, input, inputLimit);
       input += frameHeader.headerSize;
+      final int blockSizeMax = frameHeader.blockSizeMax();
 
       boolean lastBlock;
       do {
@@ -196,6 +200,8 @@ class ZstdFrameDecompressor {
         lastBlock = (header & 1) != 0;
         int blockType = (header >>> 1) & 0b11;
         int blockSize = (header >>> 3) & 0x1F_FFFF; // 21 bits
+        // the block size of every block type, and the decoded size of an RLE block
+        verify(blockSize <= blockSizeMax, input, "Block size too large");
 
         int decodedSize;
         switch (blockType) {
@@ -214,7 +220,8 @@ class ZstdFrameDecompressor {
           case COMPRESSED_BLOCK:
             verify(input + blockSize <= inputLimit, input, "Not enough input bytes");
             decodedSize = decodeCompressedBlock(inputBase, input, blockSize, outputBase, output,
-              outputLimit, frameHeader.windowSize, outputAddress);
+              outputLimit, outputAddress);
+            verify(decodedSize <= blockSizeMax, input, "Decoded block size too large");
             input += blockSize;
             break;
           default:
@@ -223,6 +230,8 @@ class ZstdFrameDecompressor {
 
         output += decodedSize;
       } while (!lastBlock);
+
+      verifyContentSize(frameHeader, output - outputStart, input);
 
       if (frameHeader.hasChecksum) {
         int decodedFrameSize = (int) (output - outputStart);
@@ -293,9 +302,22 @@ class ZstdFrameDecompressor {
     return size;
   }
 
+  /**
+   * Fails unless the frame's decoded size is its declared content size, when it declares one.
+   */
+  static void verifyContentSize(FrameHeader frameHeader, long decodedSize, long input) {
+    if (frameHeader.contentSize >= 0 && decodedSize != frameHeader.contentSize) {
+      throw new MalformedInputException(input, "Frame decoded to " + decodedSize
+        + " bytes, but its header declares " + frameHeader.contentSize);
+    }
+  }
+
+  /**
+   * Decodes a compressed block whose size the caller has checked against the frame's largest block
+   * size. The frame's window was checked when its header was read.
+   */
   int decodeCompressedBlock(Object inputBase, final long inputAddress, int blockSize,
-    Object outputBase, long outputAddress, long outputLimit, int windowSize,
-    long outputAbsoluteBaseAddress) {
+    Object outputBase, long outputAddress, long outputLimit, long outputAbsoluteBaseAddress) {
     long inputLimit = inputAddress + blockSize;
     long input = inputAddress;
 
@@ -323,8 +345,6 @@ class ZstdFrameDecompressor {
       default:
         throw fail(input, "Invalid literals block encoding type");
     }
-
-    verify(windowSize <= MAX_WINDOW_SIZE, input, "Window size too large (not yet supported)");
 
     return decompressSequences(inputBase, input, inputAddress + blockSize, outputBase,
       outputAddress, outputLimit, literalsBase, literalsAddress, literalsLimit,
@@ -953,6 +973,8 @@ class ZstdFrameDecompressor {
     boolean singleSegment = (frameHeaderDescriptor & 0b100000) != 0;
     int dictionaryDescriptor = frameHeaderDescriptor & 0b11;
     int contentSizeDescriptor = frameHeaderDescriptor >>> 6;
+    verify((frameHeaderDescriptor & RESERVED_DESCRIPTOR_BIT) == 0, input,
+      "Reserved frame header bit is set");
 
     int headerSize = 1 + (singleSegment ? 0 : 1)
       + (dictionaryDescriptor == 0 ? 0 : (1 << (dictionaryDescriptor - 1)))
@@ -960,15 +982,18 @@ class ZstdFrameDecompressor {
 
     verify(headerSize <= inputLimit - inputAddress, input, "Not enough input bytes");
 
-    // decode window size
+    // decode window size, in long arithmetic: the descriptor can describe windows of up to 2^41 +
+    // 7 * 2^38 bytes, which are refused here, before anything is sized from them
     int windowSize = -1;
     if (!singleSegment) {
       int windowDescriptor = MEM.getByte(inputBase, input++) & 0xFF;
       int exponent = windowDescriptor >>> 3;
       int mantissa = windowDescriptor & 0b111;
 
-      int base = 1 << (MIN_WINDOW_LOG + exponent);
-      windowSize = base + (base / 8) * mantissa;
+      long base = 1L << (MIN_WINDOW_LOG + exponent);
+      long window = base + (base >>> 3) * mantissa;
+      verify(window <= MAX_WINDOW_SIZE, input, "Window size too large");
+      windowSize = (int) window;
     }
 
     // decode dictionary id
@@ -1017,9 +1042,11 @@ class ZstdFrameDecompressor {
         // not reached, the descriptor is two bits
     }
 
-    // a single segment frame has no window size, and an eight byte content size can be too large
-    // for a long
-    verify(contentSize >= 0 || windowSize >= 0, input, "Content size out of range");
+    // an eight byte content size can be too large for a long; no decoder output can be that large
+    verify(contentSizeDescriptor != 3 || contentSize >= 0, input, "Content size out of range");
+    // a single segment frame has no window descriptor: its window is its content size, which must
+    // be within the limit
+    verify(!singleSegment || contentSize <= MAX_WINDOW_SIZE, input, "Window size too large");
 
     boolean hasChecksum = (frameHeaderDescriptor & 0b100) != 0;
 

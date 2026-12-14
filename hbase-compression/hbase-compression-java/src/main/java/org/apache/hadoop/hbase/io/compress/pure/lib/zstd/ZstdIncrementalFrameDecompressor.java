@@ -74,6 +74,8 @@ public class ZstdIncrementalFrameDecompressor {
   private long windowAddress = 0;
   private long windowLimit = 0;
   private long windowPosition = 0;
+  // the data the current frame has decoded to so far
+  private long frameOutput;
 
   private XxHash64 partialHash;
 
@@ -99,6 +101,11 @@ public class ZstdIncrementalFrameDecompressor {
       windowBase = new byte[0];
       windowLimit = 0;
     }
+  }
+
+  /** The size of the window buffer, in bytes. */
+  int windowBufferCapacity() {
+    return windowBase.length;
   }
 
   public boolean isAtStoppingPoint() {
@@ -241,8 +248,22 @@ public class ZstdIncrementalFrameDecompressor {
       if (state == State.READ_BLOCK) {
         int blockType = (blockHeader >>> 1) & 0b11;
         int blockSize = (blockHeader >>> 3) & 0x1F_FFFF; // 21 bits
-
-        resizeWindowBufferIfNecessary(frameHeader, blockType, blockSize);
+        // Checked before the size is used for anything, input buffering included: the block size
+        // of every block type, and the decoded size of an RLE block
+        final int blockSizeMax = frameHeader.blockSizeMax();
+        verify(blockSize <= blockSizeMax, input, "Block size too large");
+        // What the block can decode to: its size, for raw and RLE blocks, which must be within the
+        // frame's declared content size; for compressed blocks the largest block size, or what
+        // remains of the declared content size, if less
+        final long remaining =
+          frameHeader.contentSize >= 0 ? frameHeader.contentSize - frameOutput : Long.MAX_VALUE;
+        final int blockOutput;
+        if (blockType == COMPRESSED_BLOCK) {
+          blockOutput = (int) min(blockSizeMax, remaining);
+        } else {
+          verify(blockSize <= remaining, input, "Frame data exceeds its declared content size");
+          blockOutput = blockSize;
+        }
 
         int decodedSize;
         switch (blockType) {
@@ -251,7 +272,7 @@ public class ZstdIncrementalFrameDecompressor {
               inputRequired(inputAddress, outputOffset, input, output, blockSize);
               return;
             }
-            verify(windowLimit - windowPosition >= blockSize, input, "window buffer is too small");
+            prepareWindowBuffer(blockOutput, input);
             decodedSize =
               decodeRawBlock(inputBase, input, blockSize, windowBase, windowPosition, windowLimit);
             input += blockSize;
@@ -262,7 +283,7 @@ public class ZstdIncrementalFrameDecompressor {
               inputRequired(inputAddress, outputOffset, input, output, 1);
               return;
             }
-            verify(windowLimit - windowPosition >= blockSize, input, "window buffer is too small");
+            prepareWindowBuffer(blockOutput, input);
             decodedSize =
               decodeRleBlock(blockSize, inputBase, input, windowBase, windowPosition, windowLimit);
             input += 1;
@@ -273,10 +294,13 @@ public class ZstdIncrementalFrameDecompressor {
               inputRequired(inputAddress, outputOffset, input, output, blockSize);
               return;
             }
-            verify(windowLimit - windowPosition >= MAX_BLOCK_SIZE, input,
-              "window buffer is too small");
+            prepareWindowBuffer(blockOutput, input);
             decodedSize = frameDecompressor.decodeCompressedBlock(inputBase, input, blockSize,
-              windowBase, windowPosition, windowLimit, frameHeader.windowSize, windowAddress);
+              windowBase, windowPosition, windowLimit, windowAddress);
+            verify(decodedSize <= blockOutput, input,
+              decodedSize > blockSizeMax
+                ? "Decoded block size too large"
+                : "Frame data exceeds its declared content size");
             input += blockSize;
             break;
           }
@@ -284,7 +308,9 @@ public class ZstdIncrementalFrameDecompressor {
             throw fail(input, "Invalid block type");
         }
         windowPosition += decodedSize;
+        frameOutput += decodedSize;
         if (lastBlock) {
+          ZstdFrameDecompressor.verifyContentSize(frameHeader, frameOutput, input);
           state = State.READ_BLOCK_CHECKSUM;
         } else {
           state = State.READ_BLOCK_HEADER;
@@ -328,6 +354,7 @@ public class ZstdIncrementalFrameDecompressor {
 
     windowAddress = 0;
     windowPosition = 0;
+    frameOutput = 0;
   }
 
   private int computeFlushableOutputSize(FrameHeader frameHeader) {
@@ -335,56 +362,57 @@ public class ZstdIncrementalFrameDecompressor {
       - (frameHeader == null ? 0 : frameHeader.computeRequiredOutputBufferLookBackSize())));
   }
 
-  private void resizeWindowBufferIfNecessary(FrameHeader frameHeader, int blockType,
-    int blockSize) {
-    int maxBlockOutput;
-    if (blockType == RAW_BLOCK || blockType == RLE_BLOCK) {
-      maxBlockOutput = blockSize;
-    } else {
-      maxBlockOutput = MAX_BLOCK_SIZE;
+  /**
+   * Makes room in the window buffer for a block that decodes to at most {@code blockOutput} bytes,
+   * which is at most the frame's largest block size and, if the frame declares its content size, at
+   * most what remains of it.
+   * <p>
+   * The buffer holds the window, the frame's last {@code lookBack} bytes of output, which later
+   * blocks may copy from, followed by the block being decoded. All output beyond the window has
+   * been flushed to the caller before a block is decoded, so the window is all the buffer must
+   * keep. When the free space after it is too small for the block, the window is moved to the front
+   * of the buffer, and if the space is still too small the buffer grows to twice what is needed,
+   * but never beyond its limit, which no valid frame needs to exceed:
+   * <ul>
+   * <li>at most four times the window, or four of the largest blocks if more, so that moving the
+   * window to the front happens once for every three windows of output or more;</li>
+   * <li>at most {@link ZstdFrameDecompressor#MAX_WINDOW_SIZE} plus one of the largest blocks;</li>
+   * <li>at most the declared content size, if the frame declares one.</li>
+   * </ul>
+   * The window was checked against {@link ZstdFrameDecompressor#MAX_WINDOW_SIZE} when the frame
+   * header was read, and the buffer grows only with what the frame decodes, so its size is bounded
+   * by the data decoded and by that limit, never by a size the frame header merely declares. The
+   * arithmetic is in long, with every bound applied before narrowing.
+   */
+  private void prepareWindowBuffer(int blockOutput, long input) {
+    if (windowLimit - windowPosition >= blockOutput) {
+      return;
+    }
+    final long lookBack = frameHeader.computeRequiredOutputBufferLookBackSize();
+    final long windowContentsSize = windowPosition - windowAddress;
+    // Output was flushed before the block, down to the window
+    checkState(windowContentsSize <= lookBack, "Expected output to be flushed");
+
+    // Move the window contents to the front of the buffer
+    if (windowAddress != 0) {
+      System.arraycopy(windowBase, (int) windowAddress, windowBase, 0, (int) windowContentsSize);
+      windowAddress = 0;
+      windowPosition = windowContentsSize;
     }
 
-    // if window buffer is full, move content to head of buffer and continue
-    if (windowLimit - windowPosition < MAX_BLOCK_SIZE) {
-      // output should have been flushed at the top of this method
-      int requiredWindowSize = frameHeader.computeRequiredOutputBufferLookBackSize();
-      checkState(windowPosition - windowAddress <= requiredWindowSize,
-        "Expected output to be flushed");
-
-      int windowContentsSize = toIntExact(windowPosition - windowAddress);
-
-      // if window content is currently offset from the array base, move to the front
-      if (windowAddress != 0) {
-        // copy the window contents to the head of the window buffer
-        System.arraycopy(windowBase, toIntExact(windowAddress), windowBase, 0, windowContentsSize);
-        windowAddress = 0;
-        windowPosition = windowAddress + windowContentsSize;
+    if (windowLimit - windowPosition < blockOutput) {
+      long needed = windowContentsSize + blockOutput;
+      long limit = min(4L * max(lookBack, MAX_BLOCK_SIZE), (long) MAX_WINDOW_SIZE + MAX_BLOCK_SIZE);
+      if (frameHeader.contentSize >= 0) {
+        limit = min(limit, frameHeader.contentSize);
       }
-      checkState(windowAddress == 0, "Window should be packed");
-
-      // if window free space is still too small, grow array
-      if (windowLimit - windowPosition < maxBlockOutput) {
-        // if content size is set and smaller than the required window size, use the content size
-        int newWindowSize;
-        if (frameHeader.contentSize >= 0 && frameHeader.contentSize < requiredWindowSize) {
-          newWindowSize = toIntExact(frameHeader.contentSize);
-        } else {
-          // double the current necessary window size
-          newWindowSize = (windowContentsSize + maxBlockOutput) * 2;
-          // limit to 4x the required window size (or block size if larger)
-          newWindowSize = min(newWindowSize, max(requiredWindowSize, MAX_BLOCK_SIZE) * 4);
-          // limit to the max window size with one max sized block
-          newWindowSize = min(newWindowSize, MAX_WINDOW_SIZE + MAX_BLOCK_SIZE);
-          // must allocate at least enough space for a max sized block
-          newWindowSize = max(windowContentsSize + maxBlockOutput, newWindowSize);
-          checkState(windowContentsSize + maxBlockOutput <= newWindowSize,
-            "Computed new window size buffer is not large enough");
-        }
-        windowBase = Arrays.copyOf(windowBase, newWindowSize);
-        windowLimit = newWindowSize;
-      }
-
-      checkState(windowLimit - windowPosition >= maxBlockOutput, "window buffer is too small");
+      // Holds for every frame whose header and blocks passed their checks: the window contents are
+      // at most the window, the block at most the largest block size, and both together at most
+      // the declared content size
+      verify(needed <= limit, input, "Frame needs a window buffer beyond its limit");
+      int newSize = (int) min(2 * needed, limit);
+      windowBase = Arrays.copyOf(windowBase, newSize);
+      windowLimit = newSize;
     }
   }
 
