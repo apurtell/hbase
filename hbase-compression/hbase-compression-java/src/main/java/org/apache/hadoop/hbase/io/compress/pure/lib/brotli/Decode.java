@@ -227,7 +227,8 @@ final class Decode {
 
   /**
    * Associates the input {@code input[offset, offset + length)} and the output limit with a new
-   * decoder state.
+   * decoder state, or with a state that was {@link State#reset()} after an earlier stream, whose
+   * arrays are reused.
    * @param s           uninitialized state without associated input
    * @param outputLimit the most the stream may decompress to; a stream whose meta-blocks declare
    *                    more is malformed
@@ -240,8 +241,12 @@ final class Decode {
     s.inputPos = offset;
     s.inputLimit = offset + length;
     s.outputLimit = outputLimit;
-    /* 6 trees + 1 extra "offset" slot to simplify table decoding logic. */
-    s.blockTrees = new int[7 + 3 * (HUFFMAN_TABLE_SIZE_258 + HUFFMAN_TABLE_SIZE_26)];
+    // The block trees and the distance tables of a state kept from an earlier stream are reused:
+    // they are written before they are read
+    if (s.blockTrees == null) {
+      /* 6 trees + 1 extra "offset" slot to simplify table decoding logic. */
+      s.blockTrees = new int[7 + 3 * (HUFFMAN_TABLE_SIZE_258 + HUFFMAN_TABLE_SIZE_26)];
+    }
     s.blockTrees[0] = 7;
     s.distRbIdx = 3;
     int result = calculateDistanceAlphabetLimit(s, MAX_ALLOWED_DISTANCE, 3, 15 << 3);
@@ -249,8 +254,10 @@ final class Decode {
       return result;
     }
     final int maxDistanceAlphabetLimit = result;
-    s.distExtraBits = new byte[maxDistanceAlphabetLimit];
-    s.distOffset = new int[maxDistanceAlphabetLimit];
+    if (s.distExtraBits == null) {
+      s.distExtraBits = new byte[maxDistanceAlphabetLimit];
+      s.distOffset = new int[maxDistanceAlphabetLimit];
+    }
     result = BitReader.initBitReader(s);
     if (result < BROTLI_OK) {
       return result;
@@ -376,8 +383,7 @@ final class Decode {
     v[0] = value;
   }
 
-  private static void inverseMoveToFrontTransform(byte[] v, int vLen) {
-    final int[] mtf = new int[256];
+  private static void inverseMoveToFrontTransform(byte[] v, int vLen, int[] mtf) {
     for (int i = 0; i < 256; ++i) {
       mtf[i] = i;
     }
@@ -397,9 +403,11 @@ final class Decode {
     int repeat = 0;
     int repeatCodeLen = 0;
     int space = 32768;
-    final int[] table = new int[32 + 1]; /* Speculative single entry table group. */
+    /* Speculative single entry table group. */
+    final int[] table = s.codeLengthTable;
     final int tableIdx = table.length - 1;
-    Huffman.buildHuffmanTable(table, tableIdx, 5, codeLengthCodeLengths, CODE_LENGTH_CODES);
+    table[tableIdx] = 0;
+    Huffman.buildHuffmanTable(table, tableIdx, 5, codeLengthCodeLengths, CODE_LENGTH_CODES, s);
 
     while (symbol < numSymbols && space > 0) {
       if (s.halfOffset > BitReader.HALF_WATERLINE) {
@@ -472,9 +480,9 @@ final class Decode {
    */
   private static int readSimpleHuffmanCode(int alphabetSizeMax, int alphabetSizeLimit,
     int[] tableGroup, int tableIdx, State s) {
-    // TODO(eustas): Avoid allocation?
-    final int[] codeLengths = new int[alphabetSizeLimit];
-    final int[] symbols = new int[4];
+    final int[] codeLengths = s.codeLengths;
+    Utils.fillIntsWithZeroes(codeLengths, 0, alphabetSizeLimit);
+    final int[] symbols = s.symbols;
 
     final int maxBits = 1 + log2floor(alphabetSizeMax - 1);
 
@@ -533,15 +541,16 @@ final class Decode {
 
     // TODO(eustas): Use specialized version?
     return Huffman.buildHuffmanTable(tableGroup, tableIdx, HUFFMAN_TABLE_BITS, codeLengths,
-      alphabetSizeLimit);
+      alphabetSizeLimit, s);
   }
 
   // Decode Huffman-coded code lengths.
   private static int readComplexHuffmanCode(int alphabetSizeLimit, int skip, int[] tableGroup,
     int tableIdx, State s) {
-    // TODO(eustas): Avoid allocation?
-    final int[] codeLengths = new int[alphabetSizeLimit];
-    final int[] codeLengthCodeLengths = new int[CODE_LENGTH_CODES];
+    // readHuffmanCodeLengths writes every code length up to alphabetSizeLimit
+    final int[] codeLengths = s.codeLengths;
+    final int[] codeLengthCodeLengths = s.codeLengthCodeLengths;
+    Utils.fillIntsWithZeroes(codeLengthCodeLengths, 0, CODE_LENGTH_CODES);
     int space = 32;
     int numCodes = 0;
     for (int i = skip; i < CODE_LENGTH_CODES; ++i) {
@@ -571,7 +580,7 @@ final class Decode {
     }
 
     return Huffman.buildHuffmanTable(tableGroup, tableIdx, HUFFMAN_TABLE_BITS, codeLengths,
-      alphabetSizeLimit);
+      alphabetSizeLimit, s);
   }
 
   /**
@@ -618,8 +627,9 @@ final class Decode {
     final int alphabetSize = numTrees + maxRunLengthPrefix;
     final int tableSize = MAX_HUFFMAN_TABLE_SIZE[(alphabetSize + 31) >> 5];
     /* Speculative single entry table group. */
-    final int[] table = new int[tableSize + 1];
-    final int tableIdx = table.length - 1;
+    final int[] table = s.contextMapTable;
+    final int tableIdx = tableSize;
+    table[tableIdx] = 0;
     result = readHuffmanCode(alphabetSize, alphabetSize, table, tableIdx, s);
     if (result < BROTLI_OK) {
       return result;
@@ -655,7 +665,7 @@ final class Decode {
     }
     BitReader.fillBitWindow(s);
     if (BitReader.readFewBits(s, 1) == 1) {
-      inverseMoveToFrontTransform(contextMap, contextMapSize);
+      inverseMoveToFrontTransform(contextMap, contextMapSize, s.mtf);
     }
     return numTrees;
   }
@@ -718,12 +728,18 @@ final class Decode {
       return;
     }
     final int ringBufferSizeWithSlack = newSize + MAX_TRANSFORMED_WORD_LENGTH;
-    final byte[] newBuffer = new byte[ringBufferSizeWithSlack];
     final byte[] oldBuffer = s.ringBuffer;
-    if (oldBuffer.length != 0) {
-      Utils.copyBytes(newBuffer, 0, oldBuffer, 0, s.ringBufferSize);
+    if (oldBuffer.length >= ringBufferSizeWithSlack) {
+      // A buffer kept from an earlier stream, or grown before, is large enough. Past the bytes
+      // decoded so far it is cleared, as a new buffer would be.
+      Utils.fillBytesWithZeroes(oldBuffer, s.ringBufferSize, ringBufferSizeWithSlack);
+    } else {
+      final byte[] newBuffer = new byte[ringBufferSizeWithSlack];
+      if (oldBuffer.length != 0) {
+        Utils.copyBytes(newBuffer, 0, oldBuffer, 0, s.ringBufferSize);
+      }
+      s.ringBuffer = newBuffer;
     }
-    s.ringBuffer = newBuffer;
     s.ringBufferSize = newSize;
   }
 
@@ -733,11 +749,6 @@ final class Decode {
       s.runningState = INIT_WRITE;
       return BROTLI_OK;
     }
-    // TODO(eustas): Reset? Do we need this?
-    s.literalTreeGroup = new int[0];
-    s.commandTreeGroup = new int[0];
-    s.distanceTreeGroup = new int[0];
-
     int result;
     if (s.halfOffset > BitReader.HALF_WATERLINE) {
       result = BitReader.readMoreInput(s);
@@ -874,8 +885,7 @@ final class Decode {
     BitReader.fillBitWindow(s);
     s.distancePostfixBits = BitReader.readFewBits(s, 2);
     s.numDirectDistanceCodes = BitReader.readFewBits(s, 4) << s.distancePostfixBits;
-    // TODO(eustas): Reuse?
-    s.contextModes = new byte[s.numLiteralBlockTypes];
+    s.contextModes = ensureCapacity(s.contextModes, s.numLiteralBlockTypes);
     int i = 0;
     while (i < s.numLiteralBlockTypes) {
       /* Ensure that less than 256 bits read between readMoreInput. */
@@ -893,9 +903,8 @@ final class Decode {
       }
     }
 
-    // TODO(eustas): Reuse?
     final int contextMapLength = s.numLiteralBlockTypes << LITERAL_CONTEXT_BITS;
-    s.contextMap = new byte[contextMapLength];
+    s.contextMap = ensureCapacity(s.contextMap, contextMapLength);
     result = decodeContextMap(contextMapLength, s.contextMap, s);
     if (result < BROTLI_OK) {
       return result;
@@ -909,8 +918,8 @@ final class Decode {
       }
     }
 
-    // TODO(eustas): Reuse?
-    s.distContextMap = new byte[s.numDistanceBlockTypes << DISTANCE_CONTEXT_BITS];
+    s.distContextMap =
+      ensureCapacity(s.distContextMap, s.numDistanceBlockTypes << DISTANCE_CONTEXT_BITS);
     result =
       decodeContextMap(s.numDistanceBlockTypes << DISTANCE_CONTEXT_BITS, s.distContextMap, s);
     if (result < BROTLI_OK) {
@@ -918,14 +927,15 @@ final class Decode {
     }
     final int numDistTrees = result;
 
-    s.literalTreeGroup = new int[huffmanTreeGroupAllocSize(NUM_LITERAL_CODES, numLiteralTrees)];
+    s.literalTreeGroup = ensureCapacity(s.literalTreeGroup,
+      huffmanTreeGroupAllocSize(NUM_LITERAL_CODES, numLiteralTrees));
     result = decodeHuffmanTreeGroup(NUM_LITERAL_CODES, NUM_LITERAL_CODES, numLiteralTrees, s,
       s.literalTreeGroup);
     if (result < BROTLI_OK) {
       return result;
     }
-    s.commandTreeGroup =
-      new int[huffmanTreeGroupAllocSize(NUM_COMMAND_CODES, s.numCommandBlockTypes)];
+    s.commandTreeGroup = ensureCapacity(s.commandTreeGroup,
+      huffmanTreeGroupAllocSize(NUM_COMMAND_CODES, s.numCommandBlockTypes));
     result = decodeHuffmanTreeGroup(NUM_COMMAND_CODES, NUM_COMMAND_CODES, s.numCommandBlockTypes, s,
       s.commandTreeGroup);
     if (result < BROTLI_OK) {
@@ -934,8 +944,8 @@ final class Decode {
     int distanceAlphabetSizeMax = calculateDistanceAlphabetSize(s.distancePostfixBits,
       s.numDirectDistanceCodes, MAX_DISTANCE_BITS);
     int distanceAlphabetSizeLimit = distanceAlphabetSizeMax;
-    s.distanceTreeGroup =
-      new int[huffmanTreeGroupAllocSize(distanceAlphabetSizeLimit, numDistTrees)];
+    s.distanceTreeGroup = ensureCapacity(s.distanceTreeGroup,
+      huffmanTreeGroupAllocSize(distanceAlphabetSizeLimit, numDistTrees));
     result = decodeHuffmanTreeGroup(distanceAlphabetSizeMax, distanceAlphabetSizeLimit,
       numDistTrees, s, s.distanceTreeGroup);
     if (result < BROTLI_OK) {
@@ -1009,6 +1019,19 @@ final class Decode {
       return BROTLI_OK_NEED_MORE_OUTPUT;
     }
     return BROTLI_OK;
+  }
+
+  /**
+   * Returns the array if it holds at least {@code length} entries, otherwise a new array of that
+   * length. The decoder writes every entry it reads in the first {@code length}.
+   */
+  private static byte[] ensureCapacity(byte[] array, int length) {
+    return array != null && array.length >= length ? array : new byte[length];
+  }
+
+  /** As {@link #ensureCapacity(byte[], int)}. */
+  private static int[] ensureCapacity(int[] array, int length) {
+    return array != null && array.length >= length ? array : new int[length];
   }
 
   private static int huffmanTreeGroupAllocSize(int alphabetSizeLimit, int n) {

@@ -37,14 +37,18 @@ import org.apache.yetus.audience.InterfaceAudience;
  * larger than twice the output length, or 16 KiB. Streams that use the large window extension are
  * refused.
  * <p>
- * A decoder is not safe for use by more than one thread at a time.
+ * A decoder keeps its working memory, its tables and its window, from one stream to the next, so
+ * that decoding many similar streams, such as the blocks of an HFile, allocates little after the
+ * first. Each stream is decoded exactly as by a new decoder. A window larger than 1 MiB, and
+ * Huffman tables larger than streams of that size need, are released when the next stream starts. A
+ * decoder is not safe for use by more than one thread at a time.
  */
 @InterfaceAudience.Private
 public final class BrotliDecoder {
 
   private static final byte[] EMPTY = new byte[0];
 
-  private State state;
+  private final State state = new State();
   /** Whether a stream was set with {@link #reset(byte[], int, int)} and has output left. */
   private boolean active;
   private byte[] inputScratch = EMPTY;
@@ -168,9 +172,9 @@ public final class BrotliDecoder {
     return !active;
   }
 
-  /** The state for the next stream. */
+  /** The state for the next stream: the decoder's state, reset. */
   private State newState() {
-    state = new State();
+    state.reset();
     return state;
   }
 

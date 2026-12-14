@@ -66,16 +66,20 @@ final class Huffman {
   }
 
   /**
-   * Builds Huffman lookup table assuming code lengths are in symbol order.
+   * Builds Huffman lookup table assuming code lengths are in symbol order. The scratch arrays of
+   * the state are used for the symbols sorted by code length and the counts and offsets of each
+   * length.
    * @return number of slots used by resulting Huffman table
    */
   static int buildHuffmanTable(int[] tableGroup, int tableIdx, int rootBits, int[] codeLengths,
-    int codeLengthsSize) {
+    int codeLengthsSize, State s) {
     final int tableOffset = tableGroup[tableIdx];
-    final int[] sorted = new int[codeLengthsSize]; // Symbols sorted by code length.
-    // TODO(eustas): fill with zeroes?
-    final int[] count = new int[MAX_LENGTH + 1]; // Number of codes of each length.
-    final int[] offset = new int[MAX_LENGTH + 1]; // Offsets in sorted table for each length.
+    final int[] sorted = s.huffmanSorted; // Symbols sorted by code length.
+    final int[] count = s.huffmanCount; // Number of codes of each length.
+    final int[] offset = s.huffmanOffset; // Offsets in sorted table for each length.
+    for (int len = 0; len <= MAX_LENGTH; ++len) {
+      count[len] = 0;
+    }
 
     // Build histogram of code lengths.
     for (int sym = 0; sym < codeLengthsSize; ++sym) {

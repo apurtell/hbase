@@ -195,10 +195,20 @@ final class BitReader {
   }
 
   static int initBitReader(State s) {
-    s.byteBuffer = new byte[BUFFER_SIZE];
+    // Buffers kept from an earlier stream are cleared, so that the bit reader starts as with new
+    // buffers
+    if (s.byteBuffer == null) {
+      s.byteBuffer = new byte[BUFFER_SIZE];
+    } else {
+      Utils.fillBytesWithZeroes(s.byteBuffer, 0, BUFFER_SIZE);
+    }
     if (BITNESS == 64) {
       s.accumulator64 = 0;
-      s.intBuffer = new int[HALF_BUFFER_SIZE];
+      if (s.intBuffer == null) {
+        s.intBuffer = new int[HALF_BUFFER_SIZE];
+      } else {
+        Utils.fillIntsWithZeroes(s.intBuffer, 0, HALF_BUFFER_SIZE);
+      }
     } else {
       s.accumulator32 = 0;
       s.shortBuffer = new short[HALF_BUFFER_SIZE];
