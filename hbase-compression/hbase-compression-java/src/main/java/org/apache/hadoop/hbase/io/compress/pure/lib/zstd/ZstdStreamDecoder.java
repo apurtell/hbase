@@ -48,6 +48,14 @@ public final class ZstdStreamDecoder {
 
   private static final int MIN_BUFFER_SIZE = 4096;
 
+  /**
+   * The most consecutive reads of the input stream that may return no data. A read for a nonzero
+   * length returns at least one byte or reports the end of the stream, by the contract of
+   * InputStream; a stream that keeps returning no data makes no progress, and decoding fails rather
+   * than read forever.
+   */
+  public static final int MAX_EMPTY_READS = 16;
+
   private final ZstdIncrementalFrameDecompressor decompressor =
     new ZstdIncrementalFrameDecompressor();
   private final int maxRetainedBuffer;
@@ -159,16 +167,33 @@ public final class ZstdStreamDecoder {
     if (inputBuffer.length < requiredSize) {
       inputBuffer = Arrays.copyOf(inputBuffer, max(requiredSize, MIN_BUFFER_SIZE));
     }
+    int emptyReads = 0;
     while (inputBufferLimit < inputBuffer.length) {
       int n = in.read(inputBuffer, inputBufferLimit, inputBuffer.length - inputBufferLimit);
       if (n < 0) {
         break;
       }
+      if (n == 0) {
+        checkEmptyReads(++emptyReads);
+        continue;
+      }
+      emptyReads = 0;
       inputBufferLimit += n;
       if (inputBufferLimit - inputBufferOffset >= requiredSize) {
         break;
       }
     }
     return inputBufferLimit - inputBufferOffset >= requiredSize;
+  }
+
+  /**
+   * Fails when the given number of consecutive reads of an input stream returned no data reaches
+   * {@link #MAX_EMPTY_READS}.
+   */
+  public static void checkEmptyReads(int emptyReads) throws IOException {
+    if (emptyReads >= MAX_EMPTY_READS) {
+      throw new IOException("The input stream returned no data in " + emptyReads
+        + " consecutive reads, neither data nor its end");
+    }
   }
 }

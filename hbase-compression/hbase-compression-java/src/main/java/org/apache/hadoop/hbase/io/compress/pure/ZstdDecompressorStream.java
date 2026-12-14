@@ -132,11 +132,17 @@ final class ZstdDecompressorStream extends CompressionInputStream {
    */
   private boolean detect() throws IOException {
     int n = 0;
+    int emptyReads = 0;
     while (n < HEADER_SIZE) {
       int r = in.read(header, n, HEADER_SIZE - n);
       if (r < 0) {
         break;
       }
+      if (r == 0) {
+        ZstdStreamDecoder.checkEmptyReads(++emptyReads);
+        continue;
+      }
+      emptyReads = 0;
       n += r;
     }
     if (n == 0) {
@@ -243,11 +249,17 @@ final class ZstdDecompressorStream extends CompressionInputStream {
         new byte[Math.max(len, Math.min(bufferSize, BlockDecompressorStreams.INITIAL_BUFFER_SIZE))];
     }
     int n = 0;
+    int emptyReads = 0;
     while (n < len) {
       int count = in.read(buffer, n, len - n);
       if (count < 0) {
         throw new EOFException("Unexpected end of block in input stream");
       }
+      if (count == 0) {
+        ZstdStreamDecoder.checkEmptyReads(++emptyReads);
+        continue;
+      }
+      emptyReads = 0;
       n += count;
     }
     return len;
