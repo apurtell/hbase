@@ -126,6 +126,13 @@ final class XxHash64 {
   }
 
   private int updateBody(Object base, long address, int length) {
+    // The accumulators are kept in locals for the loop and stored once after it: stores to fields
+    // between the memory reads of each step kept them out of registers, which made the hashing of
+    // data decoded by the streaming decoder several times slower than the one-shot hash
+    long v1 = this.v1;
+    long v2 = this.v2;
+    long v3 = this.v3;
+    long v4 = this.v4;
     int remaining = length;
     while (remaining >= 32) {
       v1 = mix(v1, MEM.getLong(base, address));
@@ -136,6 +143,10 @@ final class XxHash64 {
       address += 32;
       remaining -= 32;
     }
+    this.v1 = v1;
+    this.v2 = v2;
+    this.v3 = v3;
+    this.v4 = v4;
 
     int index = length - remaining;
     bodyLength += index;
