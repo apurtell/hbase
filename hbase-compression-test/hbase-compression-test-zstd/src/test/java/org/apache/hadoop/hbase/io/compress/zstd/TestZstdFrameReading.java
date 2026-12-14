@@ -19,6 +19,7 @@ package org.apache.hadoop.hbase.io.compress.zstd;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -401,6 +402,45 @@ public class TestZstdFrameReading {
     assertEquals(2, ZstdDecompressor.CREATED_FRAME_CONTEXTS.get() - created);
     d.end();
     assertEquals(live, ZstdDecompressor.LIVE_FRAME_CONTEXTS.get());
+  }
+
+  @Test
+  public void testReadAfterContextFreed() throws IOException {
+    // A stream whose decompressor freed the frame format context, by a reset after a frame larger
+    // than the retained size or by end, fails its next read with an IOException, and reads again
+    // after its state is reset
+    ZstdCodec codec = codec(false);
+    byte[] large = data(3 * ZstdDecompressor.FRAME_CONTEXT_RETAINED_OUTPUT, 1);
+    byte[] small = data(10_000, 2);
+    for (boolean end : new boolean[] { false, true }) {
+      SegmentedStream lower = new SegmentedStream();
+      lower.add(streamFrames(large, 3, false));
+      lower.add(Zstd.compress(small, 3));
+      lower.next();
+      Decompressor d = codec.createDecompressor();
+      CompressionInputStream in = codec.createInputStream(lower, d);
+      byte[] part = new byte[2 * ZstdDecompressor.FRAME_CONTEXT_RETAINED_OUTPUT];
+      int done = 0;
+      while (done < part.length) {
+        done += in.read(part, done, part.length - done);
+      }
+      assertArrayEquals(Arrays.copyOf(large, part.length), part);
+      if (end) {
+        d.end();
+      } else {
+        d.reset();
+      }
+      assertNull(((ZstdDecompressor) d).frameContext(), "end " + end);
+      assertThrows(IOException.class, () -> in.read(part, 0, 1000), "end " + end);
+      assertThrows(IOException.class, () -> in.read(part, 0, 1000), "end " + end);
+      if (!end) {
+        lower.next();
+        in.resetState();
+        assertArrayEquals(small, readAll(in));
+      }
+      in.close();
+      d.end();
+    }
   }
 
   @Test

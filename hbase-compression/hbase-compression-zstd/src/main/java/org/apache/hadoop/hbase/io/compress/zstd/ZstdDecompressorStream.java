@@ -50,7 +50,9 @@ import org.apache.yetus.audience.InterfaceAudience;
  * the codec pool resets and which frees it on {@link Decompressor#end()}; the stream holds no
  * native memory of its own. The stream starts a new session on the context when it detects the
  * frame format, and again after a failure; data that ends at the end of a frame leaves the context
- * ready for the next frame. A stream created without a decompressor ends its own on close.
+ * ready for the next frame. A read of frames after the decompressor freed the context, when it was
+ * reset or ended, fails with an IOException, until {@link #resetState()}. A stream created without
+ * a decompressor ends its own on close.
  * <p>
  * A read of the underlying stream that returns no data, neither data nor its end, is repeated, at
  * most {@value #MAX_EMPTY_READS} times in a row before the read fails. A call of the decompression
@@ -156,6 +158,11 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   }
 
   private int readFrames(byte[] b, int off, int len) throws IOException {
+    if (frames != ((ZstdDecompressor) decompressor).frameContext()) {
+      // The decompressor freed the context this stream reads with, when it was reset or ended
+      throw new IOException("The decompressor freed the Zstandard frame context of this stream;"
+        + " the stream cannot read on until its state is reset");
+    }
     if (frameIn == null) {
       frameInput = new byte[FRAME_INPUT_BUFFER];
       frameIn = ByteBuffer.allocateDirect(FRAME_INPUT_BUFFER);

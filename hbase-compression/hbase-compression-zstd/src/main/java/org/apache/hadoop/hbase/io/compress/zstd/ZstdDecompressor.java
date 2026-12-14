@@ -121,6 +121,11 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
     return frameCtx;
   }
 
+  /** The frame format context, or null if there is none. */
+  ZstdDecompressCtx frameContext() {
+    return frameCtx;
+  }
+
   /** Notes the decoded size of a frame, or of the part of one, that the frame context decoded. */
   void frameDecoded(long size) {
     largestFrame = Math.max(largestFrame, size);
