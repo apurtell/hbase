@@ -34,6 +34,11 @@ class Huffman {
   public static final int MAX_SYMBOL_COUNT = MAX_SYMBOL + 1;
 
   public static final int MAX_TABLE_LOG = 12;
+  /**
+   * Tables of a smaller log are built at this log, each entry repeated, so that decoders can use a
+   * constant shift for the common logs; decoding is the same, as the entries keep the code lengths.
+   */
+  static final int FAST_TABLE_LOG = 11;
   public static final int MIN_TABLE_LOG = 5;
   public static final int MAX_FSE_TABLE_LOG = 6;
 
@@ -135,17 +140,20 @@ class Huffman {
 
     int numberOfSymbols = outputSize + 1;
 
-    // populate table
+    // populate table, at FAST_TABLE_LOG if the log is smaller: each range then covers
+    // 2^(FAST_TABLE_LOG - newTableLog) times as many entries, the same share of the table
+    int decodeTableLog = Math.max(newTableLog, FAST_TABLE_LOG);
+    int scale = decodeTableLog - newTableLog;
     int nextRankStart = 0;
     for (int i = 1; i < newTableLog + 1; ++i) {
       int current = nextRankStart;
-      nextRankStart += ranks[i] << (i - 1);
+      nextRankStart += (ranks[i] << (i - 1)) << scale;
       ranks[i] = current;
     }
 
     for (int n = 0; n < numberOfSymbols; n++) {
       int weight = weights[n];
-      int length = (1 << weight) >> 1;
+      int length = ((1 << weight) >> 1) << scale;
 
       short entry = (short) (((newTableLog + 1 - weight) << 8) | n);
       int rankStart = ranks[weight];
@@ -153,7 +161,7 @@ class Huffman {
       ranks[weight] = rankStart + length;
     }
 
-    tableLog = newTableLog;
+    tableLog = decodeTableLog;
     return inputSize + 1;
   }
 

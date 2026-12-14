@@ -46,6 +46,17 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
 
   private static final MemoryAccess MEM = ByteAccess.memoryAccess();
 
+  /** The index shift of the fast loop of {@link #decode4Streams}, for tables of that log. */
+  private static final int FAST_SHIFT = 64 - Huffman.FAST_TABLE_LOG;
+
+  /**
+   * How far a stream's loaded bytes move back, at most, in a round of the fast loop of
+   * {@link #decode4Streams}: a round starts with at most 7 bits consumed and decodes four symbols
+   * of at most {@link Huffman#FAST_TABLE_LOG} bits, 51 bits in all, below the 53 bits under the top
+   * 11 bits an index reads.
+   */
+  private static final int FAST_ROUND_BYTES = (7 + 4 * Huffman.FAST_TABLE_LOG) / 8;
+
   /** Decodes {@code input[inputOffset, inputLimit)}, one stream, into the whole output range. */
   @Override
   public void decodeSingleStream(short[] table, int tableLog, byte[] input, int inputOffset,
@@ -214,6 +225,130 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
 
     final int shift = 64 - tableLog;
     final int fastOutputLimit = outputLimit - 7;
+    // The fast loop, for tables of log FAST_TABLE_LOG: the index shift is a constant, and each
+    // stream keeps its loaded bits shifted left by the number of bits consumed, the next bit to
+    // decode at the top, with bit 0 of the loaded bits set as a marker, so that the number of bits
+    // consumed is the number of trailing zeros and consuming a code takes one shift.
+    // It runs only if every stream has at least eight bytes: the loaded bytes of each are then a
+    // full eight bytes of the stream with at most 7 bits consumed. A round decodes four symbols
+    // from each stream, at most 4 * FAST_TABLE_LOG = 44 bits, so after it at most 7 + 44 = 51 bits
+    // are consumed: the marker, which moves up by the bits consumed, stays below the top 11 bits
+    // that an index reads, and the reload at the end of the round moves the loaded bytes back by
+    // at most 51 / 8 = 6 = FAST_ROUND_BYTES bytes, leaving at most 7 bits consumed again.
+    // Margins, from the caller's limits: a reload stays at or after the start of its stream if the
+    // loaded bytes are at least FAST_ROUND_BYTES after it, so with them current - start bytes
+    // after it, (current - start) / FAST_ROUND_BYTES rounds can run; the stores of a round end at
+    // output4 + 4 for the fourth stream (and before the start of the next segment for the
+    // others, whose outputs are behind by whole segments of at least the fourth's size), so
+    // (outputLimit - output4) / 4 rounds can run. The number of rounds is computed from both
+    // before each batch, so the rounds need no tests. At the end the streams are converted to the
+    // state the loop below starts from, as after a reload.
+    if (
+      tableLog == Huffman.FAST_TABLE_LOG && start2 - start1 >= SIZE_OF_LONG
+        && start3 - start2 >= SIZE_OF_LONG && start4 - start3 >= SIZE_OF_LONG
+        && inputLimit - start4 >= SIZE_OF_LONG
+    ) {
+      long marked1 = (bits1 | 1) << consumed1;
+      long marked2 = (bits2 | 1) << consumed2;
+      long marked3 = (bits3 | 1) << consumed3;
+      long marked4 = (bits4 | 1) << consumed4;
+      while (true) {
+        int rounds = (outputLimit - output4) / SIZE_OF_INT;
+        rounds = Math.min(rounds, (current1 - start1) / FAST_ROUND_BYTES);
+        rounds = Math.min(rounds, (current2 - start2) / FAST_ROUND_BYTES);
+        rounds = Math.min(rounds, (current3 - start3) / FAST_ROUND_BYTES);
+        rounds = Math.min(rounds, (current4 - start4) / FAST_ROUND_BYTES);
+        if (rounds <= 0) {
+          break;
+        }
+        for (int round = 0; round < rounds; round++) {
+          int entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
+          int entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
+          int entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
+          int entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
+          marked1 <<= entry1 >>> 8;
+          marked2 <<= entry2 >>> 8;
+          marked3 <<= entry3 >>> 8;
+          marked4 <<= entry4 >>> 8;
+          int value1 = entry1 & 0xFF;
+          int value2 = entry2 & 0xFF;
+          int value3 = entry3 & 0xFF;
+          int value4 = entry4 & 0xFF;
+
+          entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
+          entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
+          entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
+          entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
+          marked1 <<= entry1 >>> 8;
+          marked2 <<= entry2 >>> 8;
+          marked3 <<= entry3 >>> 8;
+          marked4 <<= entry4 >>> 8;
+          value1 |= (entry1 & 0xFF) << 8;
+          value2 |= (entry2 & 0xFF) << 8;
+          value3 |= (entry3 & 0xFF) << 8;
+          value4 |= (entry4 & 0xFF) << 8;
+
+          entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
+          entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
+          entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
+          entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
+          marked1 <<= entry1 >>> 8;
+          marked2 <<= entry2 >>> 8;
+          marked3 <<= entry3 >>> 8;
+          marked4 <<= entry4 >>> 8;
+          value1 |= (entry1 & 0xFF) << 16;
+          value2 |= (entry2 & 0xFF) << 16;
+          value3 |= (entry3 & 0xFF) << 16;
+          value4 |= (entry4 & 0xFF) << 16;
+
+          entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
+          entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
+          entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
+          entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
+          marked1 <<= entry1 >>> 8;
+          marked2 <<= entry2 >>> 8;
+          marked3 <<= entry3 >>> 8;
+          marked4 <<= entry4 >>> 8;
+          value1 |= entry1 << 24;
+          value2 |= entry2 << 24;
+          value3 |= entry3 << 24;
+          value4 |= entry4 << 24;
+
+          MEM.putInt(output, output1 + (round << 2), value1);
+          MEM.putInt(output, output2 + (round << 2), value2);
+          MEM.putInt(output, output3 + (round << 2), value3);
+          MEM.putInt(output, output4 + (round << 2), value4);
+
+          // reload, as the loop below does
+          int consumed = Long.numberOfTrailingZeros(marked1);
+          current1 -= consumed >>> 3;
+          marked1 = (MEM.getLong(input, current1) | 1) << (consumed & 0b111);
+          consumed = Long.numberOfTrailingZeros(marked2);
+          current2 -= consumed >>> 3;
+          marked2 = (MEM.getLong(input, current2) | 1) << (consumed & 0b111);
+          consumed = Long.numberOfTrailingZeros(marked3);
+          current3 -= consumed >>> 3;
+          marked3 = (MEM.getLong(input, current3) | 1) << (consumed & 0b111);
+          consumed = Long.numberOfTrailingZeros(marked4);
+          current4 -= consumed >>> 3;
+          marked4 = (MEM.getLong(input, current4) | 1) << (consumed & 0b111);
+        }
+        output1 += rounds << 2;
+        output2 += rounds << 2;
+        output3 += rounds << 2;
+        output4 += rounds << 2;
+      }
+      // back to the representation of the loop below, just after a reload
+      consumed1 = Long.numberOfTrailingZeros(marked1);
+      bits1 = MEM.getLong(input, current1);
+      consumed2 = Long.numberOfTrailingZeros(marked2);
+      bits2 = MEM.getLong(input, current2);
+      consumed3 = Long.numberOfTrailingZeros(marked3);
+      bits3 = MEM.getLong(input, current3);
+      consumed4 = Long.numberOfTrailingZeros(marked4);
+      bits4 = MEM.getLong(input, current4);
+    }
+
     while (output4 < fastOutputLimit) {
       // four symbols from each stream, interleaved
       int entry1 = table[(int) ((bits1 << consumed1) >>> shift)];
