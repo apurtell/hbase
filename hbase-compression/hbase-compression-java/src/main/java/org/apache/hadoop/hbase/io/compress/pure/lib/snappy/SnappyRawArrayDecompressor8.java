@@ -17,10 +17,12 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.snappy;
 
+import java.nio.ByteOrder;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
+import org.apache.hadoop.hbase.unsafe.HBasePlatformDependent;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -41,12 +43,27 @@ import org.apache.yetus.audience.InterfaceAudience;
  * {@link MalformedInputException}; a recorded length larger than the output is rejected with
  * {@link IllegalArgumentException}, as by {@link SnappyRawDecompressor}.
  * <p>
+ * Multi-byte values are read and written with this class's own accessors, not those of
+ * {@link MemoryAccess}: they check the bounds of the array with one comparison per access instead
+ * of two, which measured markedly faster for this kernel, whose common elements are straight-line
+ * eight byte moves. The shared accessors keep their two comparisons, which the JIT can remove from
+ * the counted copy loops of other kernels.
+ * <p>
  * This is the tier 8 implementation of {@link SnappyRawArrayDecompressor}.
  */
 @InterfaceAudience.Private
 final class SnappyRawArrayDecompressor8 implements SnappyRawArrayDecompressor {
 
   private static final MemoryAccess MEM = ByteAccess.memoryAccess();
+
+  /**
+   * Whether the accessors below use {@code sun.misc.Unsafe} directly: when it is available with
+   * unaligned access on a little-endian platform. Otherwise they delegate to {@link #MEM}.
+   */
+  private static final boolean UNSAFE = HBasePlatformDependent.isUnsafeAvailable()
+    && HBasePlatformDependent.unaligned() && ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
+  private static final long BYTE_ARRAY_BASE_OFFSET =
+    UNSAFE ? HBasePlatformDependent.arrayBaseOffset(byte[].class) : 0;
 
   /** Bytes of input and output that must remain for the unconditional sixteen byte copies. */
   private static final int SLOP = 16;
@@ -123,8 +140,8 @@ final class SnappyRawArrayDecompressor8 implements SnappyRawArrayDecompressor {
         int length = (tag >>> 2) + 1;
         if (length <= SLOP) {
           if (inputLimit - ip >= SLOP && outputLimit - op >= SLOP) {
-            MEM.putLong(output, op, MEM.getLong(input, ip));
-            MEM.putLong(output, op + 8, MEM.getLong(input, ip + 8));
+            putLong(output, op, getLong(input, ip));
+            putLong(output, op + 8, getLong(input, ip + 8));
             ip += length;
             op += length;
             continue;
@@ -151,7 +168,7 @@ final class SnappyRawArrayDecompressor8 implements SnappyRawArrayDecompressor {
         if (length <= 64 && inputLimit - ip >= length + 8 && outputLimit - op >= length + 8) {
           int i = 0;
           do {
-            MEM.putLong(output, op + i, MEM.getLong(input, ip + i));
+            putLong(output, op + i, getLong(input, ip + i));
             i += 8;
           } while (i < length);
         } else {
@@ -175,14 +192,14 @@ final class SnappyRawArrayDecompressor8 implements SnappyRawArrayDecompressor {
           throw new MalformedInputException(ip - inputBase);
         }
         length = (tag >>> 2) + 1;
-        offset = MEM.getShort(input, ip) & 0xFFFF;
+        offset = getShort(input, ip) & 0xFFFF;
         ip += 2;
       } else {
         if (inputLimit - ip < 4) {
           throw new MalformedInputException(ip - inputBase);
         }
         length = (tag >>> 2) + 1;
-        offset = MEM.getInt(input, ip);
+        offset = getInt(input, ip);
         ip += 4;
       }
       // A negative four byte offset is out of range too
@@ -193,15 +210,15 @@ final class SnappyRawArrayDecompressor8 implements SnappyRawArrayDecompressor {
       if (offset >= 8) {
         // Eight byte moves in order are correct for any overlap at this distance
         if (length <= SLOP && outputLimit - op >= SLOP) {
-          MEM.putLong(output, op, MEM.getLong(output, match));
-          MEM.putLong(output, op + 8, MEM.getLong(output, match + 8));
+          putLong(output, op, getLong(output, match));
+          putLong(output, op + 8, getLong(output, match + 8));
           op += length;
           continue;
         }
         if (outputLimit - op >= length + 8) {
           int i = 0;
           do {
-            MEM.putLong(output, op + i, MEM.getLong(output, match + i));
+            putLong(output, op + i, getLong(output, match + i));
             i += 8;
           } while (i < length);
           op += length;
@@ -217,11 +234,11 @@ final class SnappyRawArrayDecompressor8 implements SnappyRawArrayDecompressor {
         output[op + 2] = output[match + 2];
         output[op + 3] = output[match + 3];
         match += INCREMENT_32[offset];
-        MEM.putInt(output, op + 4, MEM.getInt(output, match));
+        putInt(output, op + 4, getInt(output, match));
         op += 8;
         match -= DECREMENT_64[offset];
         while (op < end) {
-          MEM.putLong(output, op, MEM.getLong(output, match));
+          putLong(output, op, getLong(output, match));
           op += 8;
           match += 8;
         }
@@ -235,5 +252,61 @@ final class SnappyRawArrayDecompressor8 implements SnappyRawArrayDecompressor {
       }
     }
     return op - outputStart;
+  }
+
+  /**
+   * Throws {@link ArrayIndexOutOfBoundsException} unless {@code size} bytes at {@code index} lie
+   * within {@code base}, the same condition as {@code index < 0 || index > base.length - size}
+   * tested with one comparison: a negative index, taken as unsigned, becomes a long of at least
+   * 2^31, greater than any array length, and {@code base.length - size} is negative, below every
+   * index, when the array is shorter than the access.
+   */
+  private static void checkIndex(byte[] base, int index, int size) {
+    if (Integer.toUnsignedLong(index) > base.length - size) {
+      throw new ArrayIndexOutOfBoundsException("Index " + index + " out of bounds for an access of "
+        + size + " bytes in an array of " + base.length + " bytes");
+    }
+  }
+
+  private static short getShort(byte[] base, int index) {
+    if (!UNSAFE) {
+      return MEM.getShort(base, index);
+    }
+    checkIndex(base, index, 2);
+    return HBasePlatformDependent.getShort(base, BYTE_ARRAY_BASE_OFFSET + index);
+  }
+
+  private static int getInt(byte[] base, int index) {
+    if (!UNSAFE) {
+      return MEM.getInt(base, index);
+    }
+    checkIndex(base, index, 4);
+    return HBasePlatformDependent.getInt(base, BYTE_ARRAY_BASE_OFFSET + index);
+  }
+
+  private static void putInt(byte[] base, int index, int value) {
+    if (!UNSAFE) {
+      MEM.putInt(base, index, value);
+      return;
+    }
+    checkIndex(base, index, 4);
+    HBasePlatformDependent.putInt(base, BYTE_ARRAY_BASE_OFFSET + index, value);
+  }
+
+  private static long getLong(byte[] base, int index) {
+    if (!UNSAFE) {
+      return MEM.getLong(base, index);
+    }
+    checkIndex(base, index, 8);
+    return HBasePlatformDependent.getLong(base, BYTE_ARRAY_BASE_OFFSET + index);
+  }
+
+  private static void putLong(byte[] base, int index, long value) {
+    if (!UNSAFE) {
+      MEM.putLong(base, index, value);
+      return;
+    }
+    checkIndex(base, index, 8);
+    HBasePlatformDependent.putLong(base, BYTE_ARRAY_BASE_OFFSET + index, value);
   }
 }
