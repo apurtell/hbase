@@ -67,7 +67,8 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
   private static int compress0(final byte[] input, final int inputOffset, final int inputLength,
     final byte[] output, final int outputOffset, final int maxOutputLength, final int[] table) {
     int tableSize = LzoRawCompressor.computeTableSize(inputLength);
-    Arrays.fill(table, 0, tableSize, 0);
+    // entries hold input indexes, all starting at the start of the input
+    Arrays.fill(table, 0, tableSize, inputOffset);
     int mask = tableSize - 1;
 
     if (inputLength > MAX_INPUT_SIZE) {
@@ -94,7 +95,7 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
     }
 
     int anchor = ip;
-    table[hash(MEM.getLong(input, ip), mask)] = ip - inputOffset;
+    table[hash(MEM.getLong(input, ip), mask)] = ip;
     ip++;
     // the eight bytes at the next position to look at, and their hash
     long nextValue = MEM.getLong(input, ip);
@@ -119,10 +120,10 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
           return emitLastLiteral(firstLiteral, output, op, input, anchor, inputLimit - anchor)
             - outputOffset;
         }
-        match = inputOffset + table[hash];
+        match = table[hash];
         nextValue = MEM.getLong(input, next);
         nextHash = hash(nextValue, mask);
-        table[hash] = ip - inputOffset;
+        table[hash] = ip;
         // the low four bytes of value are the four bytes at ip
       } while (MEM.getInt(input, match) != (int) value || match + MAX_DISTANCE < ip);
 
@@ -160,13 +161,13 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
         }
 
         int position = ip - 2;
-        table[hash(MEM.getLong(input, position), mask)] = position - inputOffset;
+        table[hash(MEM.getLong(input, position), mask)] = position;
 
         // test the next position for an immediate match
         value = MEM.getLong(input, ip);
         int hash = hash(value, mask);
-        match = inputOffset + table[hash];
-        table[hash] = ip - inputOffset;
+        match = table[hash];
+        table[hash] = ip;
         if (match + MAX_DISTANCE < ip || MEM.getInt(input, match) != (int) value) {
           ip++;
           nextValue = MEM.getLong(input, ip);
