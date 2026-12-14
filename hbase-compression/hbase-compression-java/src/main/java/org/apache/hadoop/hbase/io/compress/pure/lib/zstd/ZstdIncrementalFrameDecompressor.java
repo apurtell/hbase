@@ -18,7 +18,6 @@ import static java.lang.Math.min;
 import static java.lang.Math.toIntExact;
 import static java.lang.String.format;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.COMPRESSED_BLOCK;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MAX_BLOCK_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.RAW_BLOCK;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.RLE_BLOCK;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_BLOCK_HEADER;
@@ -27,7 +26,6 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkArgume
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.checkState;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.fail;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.MAX_WINDOW_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.SKIPPABLE_FRAME_HEADER_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.decodeRawBlock;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.decodeRleBlock;
@@ -35,7 +33,6 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompr
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.readFrameHeader;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameDecompressor.verifyMagic;
 
-import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
@@ -82,6 +79,9 @@ public class ZstdIncrementalFrameDecompressor {
   // what remains to be skipped of the current skippable frame
   private long skipRemaining;
 
+  // the bytes of window data copied so far, within the window buffer or into a larger one
+  private long windowBytesMoved;
+
   /**
    * Prepares for a new stream, keeping working memory: the window buffer, if it is no larger than
    * the given size, and the tables of the frame decoder.
@@ -106,6 +106,11 @@ public class ZstdIncrementalFrameDecompressor {
   /** The size of the window buffer, in bytes. */
   int windowBufferCapacity() {
     return windowBase.length;
+  }
+
+  /** The bytes of window data copied within or between window buffers, which tests count. */
+  long windowBytesMoved() {
+    return windowBytesMoved;
   }
 
   public boolean isAtStoppingPoint() {
@@ -367,53 +372,60 @@ public class ZstdIncrementalFrameDecompressor {
    * which is at most the frame's largest block size and, if the frame declares its content size, at
    * most what remains of it.
    * <p>
-   * The buffer holds the window, the frame's last {@code lookBack} bytes of output, which later
-   * blocks may copy from, followed by the block being decoded. All output beyond the window has
-   * been flushed to the caller before a block is decoded, so the window is all the buffer must
-   * keep. When the free space after it is too small for the block, the window is moved to the front
-   * of the buffer, and if the space is still too small the buffer grows to twice what is needed,
-   * but never beyond its limit, which no valid frame needs to exceed:
-   * <ul>
-   * <li>at most four times the window, or four of the largest blocks if more, so that moving the
-   * window to the front happens once for every three windows of output or more;</li>
-   * <li>at most {@link ZstdFrameDecompressor#MAX_WINDOW_SIZE} plus one of the largest blocks;</li>
-   * <li>at most the declared content size, if the frame declares one.</li>
-   * </ul>
-   * The window was checked against {@link ZstdFrameDecompressor#MAX_WINDOW_SIZE} when the frame
-   * header was read, and the buffer grows only with what the frame decodes, so its size is bounded
-   * by the data decoded and by that limit, never by a size the frame header merely declares. The
-   * arithmetic is in long, with every bound applied before narrowing.
+   * The buffer holds the window contents, the frame's last {@code lookBack} bytes of output at
+   * most, which later blocks may copy from, followed by the block being decoded. All output beyond
+   * the window has been flushed to the caller before a block is decoded, so the window contents are
+   * all the buffer must keep. When the free space after them is too small for the block, the window
+   * contents are copied to the front of the buffer, within it if the space after the contents and
+   * the block is then at least the contents, and otherwise into a new buffer of twice the contents
+   * and the block, which gives that space.
+   * <p>
+   * So after every copy of {@code n} bytes of contents for a block of {@code b} bytes, the next
+   * copy comes after at least {@code n + b - b'} bytes of output, where {@code b'} is the size of
+   * the block that needs it. Over a frame the sizes of the blocks cancel out, and the copies add up
+   * to at most the frame's output, one of its largest blocks and one window: at most about a byte
+   * copied per byte of output, whatever the window.
+   * <p>
+   * The buffer never grows beyond its limit, which no valid frame needs to exceed: twice the window
+   * and one of the frame's largest blocks, and at most the declared content size, if the frame
+   * declares one. The space after the contents and a block of a buffer at its limit is more than
+   * the contents, so they are always copied within the buffer, and a buffer of the declared content
+   * size has room for all the frame's output, so needs no copy. The window was checked against
+   * {@link ZstdFrameDecompressor#MAX_WINDOW_SIZE} when the frame header was read. The buffer grows
+   * only with what the frame decodes, to twice the window contents and the block, so a frame that
+   * declares a large window and decodes to little gets a small buffer. The arithmetic is in long,
+   * with every bound applied before narrowing.
    */
   private void prepareWindowBuffer(int blockOutput, long input) {
     if (windowLimit - windowPosition >= blockOutput) {
       return;
     }
     final long lookBack = frameHeader.computeRequiredOutputBufferLookBackSize();
-    final long windowContentsSize = windowPosition - windowAddress;
+    final long contents = windowPosition - windowAddress;
     // Output was flushed before the block, down to the window
-    checkState(windowContentsSize <= lookBack, "Expected output to be flushed");
-
-    // Move the window contents to the front of the buffer
-    if (windowAddress != 0) {
-      System.arraycopy(windowBase, (int) windowAddress, windowBase, 0, (int) windowContentsSize);
-      windowAddress = 0;
-      windowPosition = windowContentsSize;
+    checkState(contents <= lookBack, "Expected output to be flushed");
+    final long needed = contents + blockOutput;
+    long limit = 2 * (lookBack + frameHeader.blockSizeMax());
+    if (frameHeader.contentSize >= 0) {
+      limit = min(limit, frameHeader.contentSize);
     }
+    // Holds for every frame whose header and blocks passed their checks: the window contents are
+    // at most the window, the block at most the largest block size, and both together at most the
+    // declared content size
+    verify(needed <= limit, input, "Frame needs a window buffer beyond its limit");
 
-    if (windowLimit - windowPosition < blockOutput) {
-      long needed = windowContentsSize + blockOutput;
-      long limit = min(4L * max(lookBack, MAX_BLOCK_SIZE), (long) MAX_WINDOW_SIZE + MAX_BLOCK_SIZE);
-      if (frameHeader.contentSize >= 0) {
-        limit = min(limit, frameHeader.contentSize);
-      }
-      // Holds for every frame whose header and blocks passed their checks: the window contents are
-      // at most the window, the block at most the largest block size, and both together at most
-      // the declared content size
-      verify(needed <= limit, input, "Frame needs a window buffer beyond its limit");
-      int newSize = (int) min(2 * needed, limit);
-      windowBase = Arrays.copyOf(windowBase, newSize);
+    if (windowLimit - needed >= contents || windowLimit >= limit) {
+      System.arraycopy(windowBase, (int) windowAddress, windowBase, 0, (int) contents);
+    } else {
+      final int newSize = (int) min(2 * needed, limit);
+      final byte[] newBase = new byte[newSize];
+      System.arraycopy(windowBase, (int) windowAddress, newBase, 0, (int) contents);
+      windowBase = newBase;
       windowLimit = newSize;
     }
+    windowBytesMoved += contents;
+    windowAddress = 0;
+    windowPosition = contents;
   }
 
   private static int determineFrameHeaderSize(final Object inputBase, final long inputAddress,

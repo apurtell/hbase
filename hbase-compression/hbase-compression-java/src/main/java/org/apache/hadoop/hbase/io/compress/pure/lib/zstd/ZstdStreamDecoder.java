@@ -146,6 +146,16 @@ public final class ZstdStreamDecoder {
     return (long) decompressor.windowBufferCapacity() + inputBuffer.length;
   }
 
+  /** The decoder's window buffer size, which tests use to check its bound. */
+  int windowBufferCapacity() {
+    return decompressor.windowBufferCapacity();
+  }
+
+  /** The bytes of window data the decoder has copied, which tests count. */
+  long windowBytesMoved() {
+    return decompressor.windowBytesMoved();
+  }
+
   /** An estimate of the bytes that can be read without reading more input, as InputStream does. */
   public int available() {
     return decompressor.getRequestedOutputSize();
