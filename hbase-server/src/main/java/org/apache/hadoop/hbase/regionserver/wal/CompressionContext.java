@@ -185,11 +185,15 @@ public class CompressionContext {
         }
       }
       lowerIn = null;
+      // Return the compressor and decompressor to the codec pool, which resets them; the next value
+      // borrows them again. Some hold native memory, which only the pool keeps track of.
       if (compressor != null) {
-        compressor.reset();
+        algorithm.returnCompressor(compressor);
+        compressor = null;
       }
       if (decompressor != null) {
-        decompressor.reset();
+        algorithm.returnDecompressor(decompressor);
+        decompressor = null;
       }
     }
 

@@ -555,6 +555,15 @@ public abstract class AbstractProtobufWALReader
 
   @Override
   public void close() {
+    closeInputStream();
+    if (compressionCtx != null) {
+      // Returns the value compression codec's decompressor to the codec pool
+      compressionCtx.clear();
+    }
+  }
+
+  /** Closes the input stream, keeping the compression context, to reopen the file. */
+  protected final void closeInputStream() {
     if (inputStream != null) {
       IOUtils.closeQuietly(inputStream);
       inputStream = null;

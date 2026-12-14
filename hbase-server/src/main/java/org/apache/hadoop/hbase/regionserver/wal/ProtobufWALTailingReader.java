@@ -268,7 +268,7 @@ public class ProtobufWALTailingReader extends AbstractProtobufWALReader
 
   @Override
   public void resetTo(long position, boolean resetCompression) throws IOException {
-    close();
+    closeInputStream();
     Pair<FSDataInputStream, FileStatus> pair = open();
     boolean resetSucceed = false;
     try {
@@ -299,7 +299,7 @@ public class ProtobufWALTailingReader extends AbstractProtobufWALReader
     } finally {
       if (!resetSucceed) {
         // close the input stream to avoid resource leak
-        close();
+        closeInputStream();
       }
     }
   }
