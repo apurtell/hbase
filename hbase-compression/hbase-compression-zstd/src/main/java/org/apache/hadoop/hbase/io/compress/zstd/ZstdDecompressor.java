@@ -38,7 +38,12 @@ import org.apache.yetus.audience.InterfaceAudience;
  * decompressor is returned, starts a new session on it, or frees it if a frame it started since the
  * last reset decoded more than {@value #FRAME_CONTEXT_RETAINED_OUTPUT} bytes or declared a window
  * larger than that, so that a pooled decompressor keeps little native memory for frames.
- * {@link #end()} frees it.
+ * <p>
+ * {@link #end()} frees every native resource the decompressor holds: both contexts and the
+ * dictionary, which the decompressor creates itself. It may be called more than once. An ended
+ * decompressor is not used again: decompression and frame reads fail with an IOException, and
+ * {@link #reset()} and {@link #reinit(Configuration)} do nothing, so a codec pool that is given it
+ * back cannot give it native resources again.
  */
 @InterfaceAudience.Private
 public class ZstdDecompressor implements CanReinit, Decompressor {
@@ -74,6 +79,8 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
    * started since the last reset, in bytes.
    */
   private long largestWindow;
+  /** Whether {@link #end()} freed the native resources. */
+  private boolean ended;
 
   ZstdDecompressor(final int bufferSize, final byte[] dictionary) {
     this.bufferSize = bufferSize;
@@ -100,6 +107,7 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
       return n;
     }
     if (inBuf.position() > 0) {
+      checkNotEnded();
       inBuf.flip();
       int remaining = inBuf.remaining();
       inLen -= remaining;
@@ -119,7 +127,8 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
    * Returns the frame format context, without a dictionary, at the start of a new session, creating
    * it if there is none. Called by a stream when it starts to read frames.
    */
-  ZstdDecompressCtx startFrames() {
+  ZstdDecompressCtx startFrames() throws IOException {
+    checkNotEnded();
     if (frameCtx == null) {
       frameCtx = new ZstdDecompressCtx();
       LIVE_FRAME_CONTEXTS.incrementAndGet();
@@ -172,12 +181,28 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
     }
   }
 
-  /** Frees the frame format context. A later frame read creates a new one. */
+  private void checkNotEnded() throws IOException {
+    if (ended) {
+      throw new IOException("The Zstandard decompressor was ended");
+    }
+  }
+
+  /** Frees the contexts and the dictionary. May be called more than once. */
   @Override
   public void end() {
+    if (ended) {
+      return;
+    }
+    ended = true;
     freeFrames();
     largestFrame = 0;
     largestWindow = 0;
+    // The context refers to the dictionary, so it is closed first
+    ctx.close();
+    if (dict != null) {
+      dict.close();
+      dict = null;
+    }
   }
 
   @Override
@@ -197,6 +222,9 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
 
   @Override
   public void reset() {
+    if (ended) {
+      return;
+    }
     inBuf.clear();
     inLen = 0;
     outBuf.clear();
@@ -241,6 +269,10 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
 
   @Override
   public void reinit(final Configuration conf) {
+    if (ended) {
+      return;
+    }
+    ZstdDictDecompress previous = dict;
     if (conf != null) {
       // Dictionary may have changed
       byte[] b = ZstdCodec.getDictionary(conf);
@@ -263,6 +295,11 @@ public class ZstdDecompressor implements CanReinit, Decompressor {
       }
     }
     reset();
+    // The context now refers to the current dictionary, if there is one, so one it replaced can be
+    // closed
+    if (previous != null && previous != dict) {
+      previous.close();
+    }
   }
 
 }
