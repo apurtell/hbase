@@ -56,9 +56,39 @@ class ZstdArraySequenceDecoder17 implements ZstdArraySequenceDecoder {
   private static final int[] INCREMENT_32 = { 4, 1, 2, 1, 4, 4, 4, 4 };
   private static final int[] DECREMENT_64 = { 0, 0, 0, -1, 0, 1, 2, 3 };
 
+  /**
+   * The masks of the low n bits, for n below 64. The fast loop of {@link #decode0} reads a field of
+   * n bits, n at most 28 for extra bits and at most 9 for a state, with one shift and this mask;
+   * the index is masked to six bits so that it needs no bounds check.
+   */
+  private static final long[] MASKS = new long[64];
+
+  static {
+    for (int n = 1; n < MASKS.length; n++) {
+      MASKS[n] = (1L << n) - 1;
+    }
+  }
+
   /** Above this many extra bits in one sequence, the bit stream is reloaded before the states. */
   private static final int RELOAD_THRESHOLD =
     64 - 7 - (LITERAL_LENGTH_TABLE_LOG + MATCH_LENGTH_TABLE_LOG + OFFSET_TABLE_LOG);
+
+  /**
+   * The most bits a sequence of the fast loop of {@link #decode0} consumes after its reload: at
+   * most 7 left over from the reload, at most {@link #RELOAD_THRESHOLD} extra bits (sequences with
+   * more leave the fast loop before consuming anything), and the three state updates, at most
+   * {@link Constants#LITERAL_LENGTH_TABLE_LOG} + {@link Constants#MATCH_LENGTH_TABLE_LOG} +
+   * {@link Constants#OFFSET_TABLE_LOG} bits: 7 + 31 + 9 + 9 + 8 = 64, all within the loaded long.
+   */
+  private static final int FAST_LOOP_BITS =
+    7 + RELOAD_THRESHOLD + LITERAL_LENGTH_TABLE_LOG + MATCH_LENGTH_TABLE_LOG + OFFSET_TABLE_LOG;
+
+  static {
+    // the fast loop relies on this; see FAST_LOOP_BITS
+    if (FAST_LOOP_BITS > 64) {
+      throw new AssertionError("FAST_LOOP_BITS");
+    }
+  }
 
   /**
    * Builds the decoding table of a sequence code from its FSE table: one long per state, holding
@@ -170,6 +200,158 @@ class ZstdArraySequenceDecoder17 implements ZstdArraySequenceDecoder {
     int offset0 = previousOffsets[0];
     int offset1 = previousOffsets[1];
     int offset2 = previousOffsets[2];
+
+    // The fast loop, while the loaded bytes are at least eight bytes after the start of the stream:
+    // one reload per sequence, which needs no test. FAST_LOOP_BITS bounds what a sequence of this
+    // loop consumes after its reload, so at the top of the loop at most 64 bits are consumed (the
+    // states read first take at most 8 + 9 + 8 + 9 = 34), the stream has not run out, and moving
+    // back consumed / 8 <= 8 bytes keeps the loaded bytes at or after start. A sequence with more
+    // extra bits than that bound allows, and the sequences near the start of the stream, are
+    // decoded by the general loop below, as they always were.
+    while (sequenceCount > 0 && current - start >= SIZE_OF_LONG) {
+      current -= consumed >>> 3;
+      bits = MEM.getLong(input, current);
+      consumed &= 0b111;
+      // the bits not consumed yet are the low avail bits of bits; a field of n bits is the top n
+      // of them
+      int avail = 64 - consumed;
+
+      // decode the sequence. Codes without extra bits read none: the mask of zero bits is zero.
+      final long literalsLengthEntry = literalsLengthDecode[literalsLengthState];
+      final long matchLengthEntry = matchLengthDecode[matchLengthState];
+      final long offsetCodesEntry = offsetCodesDecode[offsetCodesState];
+
+      int literalsLengthBits = extraBits(literalsLengthEntry);
+      int matchLengthBits = extraBits(matchLengthEntry);
+      // the number of extra bits of an offset code is the code
+      int offsetBits = extraBits(offsetCodesEntry);
+      if (literalsLengthBits + matchLengthBits + offsetBits > RELOAD_THRESHOLD) {
+        // the general loop decodes this sequence from the same state: its reload moves nothing
+        // now that fewer than eight bits are consumed
+        break;
+      }
+      sequenceCount--;
+
+      avail -= offsetBits;
+      int offset =
+        baseValue(offsetCodesEntry) + (int) ((bits >>> avail) & MASKS[offsetBits & 0x3F]);
+
+      if (offsetBits <= 1) {
+        // literal length code zero is the only code with a base value of zero
+        if (baseValue(literalsLengthEntry) == 0) {
+          offset++;
+        }
+        if (offset != 0) {
+          int temp;
+          if (offset == 3) {
+            temp = offset0 - 1;
+          } else if (offset == 1) {
+            temp = offset1;
+          } else {
+            temp = offset2;
+          }
+          if (temp == 0) {
+            temp = 1;
+          }
+          if (offset != 1) {
+            offset2 = offset1;
+          }
+          offset1 = offset0;
+          offset0 = temp;
+          offset = temp;
+        } else {
+          offset = offset0;
+        }
+      } else {
+        offset2 = offset1;
+        offset1 = offset0;
+        offset0 = offset;
+      }
+
+      avail -= matchLengthBits;
+      int matchLength =
+        baseValue(matchLengthEntry) + (int) ((bits >>> avail) & MASKS[matchLengthBits & 0x3F]);
+
+      avail -= literalsLengthBits;
+      int literalsLength = baseValue(literalsLengthEntry)
+        + (int) ((bits >>> avail) & MASKS[literalsLengthBits & 0x3F]);
+
+      // update the states
+      int numberOfBits = stateBits(literalsLengthEntry);
+      avail -= numberOfBits;
+      literalsLengthState =
+        stateBase(literalsLengthEntry) + (int) ((bits >>> avail) & MASKS[numberOfBits & 0x3F]);
+
+      numberOfBits = stateBits(matchLengthEntry);
+      avail -= numberOfBits;
+      matchLengthState =
+        stateBase(matchLengthEntry) + (int) ((bits >>> avail) & MASKS[numberOfBits & 0x3F]);
+
+      numberOfBits = stateBits(offsetCodesEntry);
+      avail -= numberOfBits;
+      offsetCodesState =
+        stateBase(offsetCodesEntry) + (int) ((bits >>> avail) & MASKS[numberOfBits & 0x3F]);
+      consumed = 64 - avail;
+
+      // execute the sequence; the lengths are below 2^18, so the sums cannot overflow
+      verify(literalsLength + matchLength <= outputLimit - op, inputOffset,
+        "Output buffer too small");
+      verify(literalsLength <= literalsLimit - literalsInput, inputOffset, "Input is corrupted");
+      final int literalOutputLimit = op + literalsLength;
+      final int matchOutputLimit = literalOutputLimit + matchLength;
+      int match = literalOutputLimit - offset;
+      verify(match >= outputStart, inputOffset, "Input is corrupted");
+
+      if (literalOutputLimit > fastOutputLimit) {
+        executeLastSequence(output, op, literalOutputLimit, matchOutputLimit, fastOutputLimit,
+          literals, literalsInput, match);
+      } else {
+        // literals, eight bytes at a time, with room after them in the output and the literals
+        int i = 0;
+        do {
+          MEM.putLong(output, op + i, MEM.getLong(literals, literalsInput + i));
+          i += SIZE_OF_LONG;
+        } while (i < literalsLength);
+        op = literalOutputLimit;
+
+        // the first eight bytes of the match, which may pass its end
+        if (offset < 8) {
+          output[op] = output[match];
+          output[op + 1] = output[match + 1];
+          output[op + 2] = output[match + 2];
+          output[op + 3] = output[match + 3];
+          match += INCREMENT_32[offset];
+          MEM.putInt(output, op + 4, MEM.getInt(output, match));
+          match -= DECREMENT_64[offset];
+        } else {
+          MEM.putLong(output, op, MEM.getLong(output, match));
+          match += SIZE_OF_LONG;
+        }
+        op += SIZE_OF_LONG;
+
+        // the rest of the match
+        if (matchOutputLimit < fastMatchOutputLimit) {
+          int copied = SIZE_OF_LONG;
+          do {
+            MEM.putLong(output, op, MEM.getLong(output, match));
+            op += SIZE_OF_LONG;
+            match += SIZE_OF_LONG;
+            copied += SIZE_OF_LONG;
+          } while (copied < matchLength);
+        } else {
+          while (op < fastOutputLimit) {
+            MEM.putLong(output, op, MEM.getLong(output, match));
+            match += SIZE_OF_LONG;
+            op += SIZE_OF_LONG;
+          }
+          while (op < matchOutputLimit) {
+            output[op++] = output[match++];
+          }
+        }
+      }
+      op = matchOutputLimit;
+      literalsInput += literalsLength;
+    }
 
     while (sequenceCount > 0) {
       sequenceCount--;

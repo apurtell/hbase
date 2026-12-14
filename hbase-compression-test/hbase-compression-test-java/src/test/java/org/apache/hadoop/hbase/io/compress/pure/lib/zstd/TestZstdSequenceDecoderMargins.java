@@ -106,20 +106,40 @@ public class TestZstdSequenceDecoderMargins {
 
   /** A decoding table entry with one state, as the decoders pack it. */
   private static long[] table(int base, int extraBits) {
-    return new long[] { (base & 0xFFFF_FFFFL) | ((long) extraBits << 32) };
+    return table(base, extraBits, 0);
+  }
+
+  /**
+   * A decoding table of 2^stateBits states that all decode the same code and all read stateBits
+   * bits for the next state, from a state base of zero: the states consume bits, as real ones do,
+   * without changing what is decoded.
+   */
+  private static long[] table(int base, int extraBits, int stateBits) {
+    long[] table = new long[1 << stateBits];
+    Arrays.fill(table, (base & 0xFFFF_FFFFL) | ((long) extraBits << 32) | ((long) stateBits << 40));
+    return table;
   }
 
   /**
    * The bit stream of the sequences: for each, its offset, match length and literal length, in the
-   * order the decoder reads them, starting from the end of the stream. The tables have no state
-   * bits.
+   * order the decoder reads them, starting from the end of the stream, each field of the given
+   * width (literal length, match length, offset), each followed by random state bits of the given
+   * widths (literal length, match length, offset states), after random initial states.
    */
-  private static byte[] bitStream(Sequence[] sequences) {
+  private static byte[] bitStream(Sequence[] sequences, int[] widths) {
+    SplittableRandom random = new SplittableRandom(sequences.length);
     BigInteger bits = BigInteger.ONE; // the end mark
+    // the initial states, then for each sequence its values and its state updates
+    bits = bits.shiftLeft(widths[3]).or(BigInteger.valueOf(random.nextInt(1 << widths[3])));
+    bits = bits.shiftLeft(widths[5]).or(BigInteger.valueOf(random.nextInt(1 << widths[5])));
+    bits = bits.shiftLeft(widths[4]).or(BigInteger.valueOf(random.nextInt(1 << widths[4])));
     for (Sequence s : sequences) {
-      bits = bits.shiftLeft(OFFSET_BITS).or(BigInteger.valueOf(s.offset - 1));
-      bits = bits.shiftLeft(MATCH_LENGTH_BITS).or(BigInteger.valueOf(s.matchLength - MIN_MATCH));
-      bits = bits.shiftLeft(LITERALS_LENGTH_BITS).or(BigInteger.valueOf(s.literalsLength));
+      bits = bits.shiftLeft(widths[2]).or(BigInteger.valueOf(s.offset - 1));
+      bits = bits.shiftLeft(widths[1]).or(BigInteger.valueOf(s.matchLength - MIN_MATCH));
+      bits = bits.shiftLeft(widths[0]).or(BigInteger.valueOf(s.literalsLength));
+      bits = bits.shiftLeft(widths[3]).or(BigInteger.valueOf(random.nextInt(1 << widths[3])));
+      bits = bits.shiftLeft(widths[4]).or(BigInteger.valueOf(random.nextInt(1 << widths[4])));
+      bits = bits.shiftLeft(widths[5]).or(BigInteger.valueOf(random.nextInt(1 << widths[5])));
     }
     byte[] bigEndian = bits.toByteArray();
     int length = (bits.bitLength() + 7) / 8;
@@ -228,11 +248,19 @@ public class TestZstdSequenceDecoderMargins {
     return outcome;
   }
 
+  /** The field widths of most tests: more extra bits than the decoders' fast loops take. */
+  private static final int[] WIDE =
+    { LITERALS_LENGTH_BITS, MATCH_LENGTH_BITS, OFFSET_BITS, 0, 0, 0 };
+
   private static void check(Sequence[] sequences, Layout layout, long seed) {
-    byte[] stream = bitStream(sequences);
-    long[] literalsLengthTable = table(0, LITERALS_LENGTH_BITS);
-    long[] matchLengthTable = table(MIN_MATCH, MATCH_LENGTH_BITS);
-    long[] offsetTable = table(1, OFFSET_BITS);
+    check(sequences, layout, seed, WIDE);
+  }
+
+  private static void check(Sequence[] sequences, Layout layout, long seed, int[] widths) {
+    byte[] stream = bitStream(sequences, widths);
+    long[] literalsLengthTable = table(0, widths[0], widths[3]);
+    long[] matchLengthTable = table(MIN_MATCH, widths[1], widths[4]);
+    long[] offsetTable = table(1, widths[2], widths[5]);
     Kernel model = (output, outputOffset, outputLimit, outputStart, literals, literalsOffset,
       literalsLimit) -> model(sequences, output, outputOffset, outputLimit, outputStart, literals,
         literalsOffset, literalsLimit);
@@ -241,11 +269,12 @@ public class TestZstdSequenceDecoderMargins {
       ZstdArraySequenceDecoder.INSTANCE, new ZstdArraySequenceDecoderReference() }) {
       Kernel kernel = (output, outputOffset, outputLimit, outputStart, literals, literalsOffset,
         literalsLimit) -> decoder.decode(stream, 0, stream.length, sequences.length,
-          literalsLengthTable, 0, offsetTable, 0, matchLengthTable, 0, new int[] { 1, 4, 8 },
-          output, outputOffset, outputLimit, outputStart, literals, literalsOffset, literalsLimit);
+          literalsLengthTable, widths[3], offsetTable, widths[5], matchLengthTable, widths[4],
+          new int[] { 1, 4, 8 }, output, outputOffset, outputLimit, outputStart, literals,
+          literalsOffset, literalsLimit);
       Outcome actual = run(kernel, layout, seed);
-      assertEquals(expected, actual,
-        decoder.getClass().getSimpleName() + " " + Arrays.toString(sequences) + ", " + layout);
+      assertEquals(expected, actual, decoder.getClass().getSimpleName() + " "
+        + Arrays.toString(sequences) + ", " + layout + ", widths " + Arrays.toString(widths));
     }
   }
 
@@ -294,6 +323,98 @@ public class TestZstdSequenceDecoderMargins {
               }
             }
           }
+        }
+      }
+    }
+  }
+
+  /**
+   * The field widths of the fast-loop tests: literal and match lengths of 8 bits each and offsets
+   * of 15, 31 extra bits in all, the most a sequence of the decoders' fast loops may carry, and the
+   * largest state tables (9, 9 and 8 bits), so that a sequence consumes 57 bits.
+   */
+  private static final int[] FAST = { 8, 8, 15, 9, 9, 8 };
+
+  /**
+   * As {@link #testSequenceAtEveryMargin}, with extra bits the fast sequence loop takes, and enough
+   * lead sequences before the one under test that it is decoded by the fast loop (with six leads,
+   * the stream has more than eight bytes left when the decoder reaches it) or near the start of the
+   * stream, by the general loop (with one lead).
+   */
+  @Test
+  public void testSequenceAtEveryMarginInFastLoop() {
+    long seed = 1;
+    Sequence lead = new Sequence(5, 6, 3);
+    for (int leads : new int[] { 1, 6 }) {
+      for (int literalsLength : LITERAL_LENGTHS) {
+        for (int matchLength : MATCH_LENGTHS) {
+          for (int offset : OFFSETS) {
+            Sequence s = new Sequence(literalsLength, matchLength, offset);
+            Sequence[] sequences = new Sequence[leads + 1];
+            Arrays.fill(sequences, lead);
+            sequences[leads] = s;
+            int leadOutput = leads * (lead.literalsLength + lead.matchLength);
+            int history = Math.max(0, offset - literalsLength - leadOutput);
+            for (int left : LITERALS_LEFT) {
+              int literalsCount = leads * lead.literalsLength + literalsLength + left;
+              int needed = literalsLength + matchLength + Math.max(0, left);
+              TreeSet<Integer> rooms = new TreeSet<>();
+              for (int d = -1; d <= 1; d++) {
+                rooms.add(needed + d);
+                rooms.add(needed + 8 + d);
+                rooms.add(48 + d);
+              }
+              for (int room : rooms) {
+                for (int h = history - 1; h <= history + 1; h++) {
+                  if (h < 0 || room < 0) {
+                    continue;
+                  }
+                  for (boolean atEnd : new boolean[] { false, true }) {
+                    check(sequences, new Layout(h, leadOutput + room, literalsCount, atEnd), seed++,
+                      FAST);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Streams of 1 to 16 sequences whose extra bits come to one fewer than, as many as, and one more
+   * than the fast loop takes (30, 31, 32 and around), with the largest state tables, so that the
+   * loaded bytes pass the eight bytes from the start of the stream where the fast loop ends at
+   * every alignment, and sequences that leave the fast loop for the general one at any point.
+   */
+  @Test
+  public void testFastLoopEntryAndExit() {
+    SplittableRandom random = new SplittableRandom(0x46617374L);
+    int c = 0;
+    for (int total = 28; total <= 34; total++) {
+      int[] widths = { 8, 8, total - 16, 9, 9, 8 };
+      for (int count = 1; count <= 16; count++) {
+        for (int k = 0; k < 6; k++) {
+          Sequence[] sequences = new Sequence[count];
+          int literals = 0;
+          int output = 0;
+          for (int i = 0; i < count; i++) {
+            int literalsLength = LITERAL_LENGTHS[random.nextInt(LITERAL_LENGTHS.length)];
+            int matchLength = MATCH_LENGTHS[random.nextInt(MATCH_LENGTHS.length)];
+            int offset = OFFSETS[random.nextInt(OFFSETS.length)];
+            sequences[i] = new Sequence(literalsLength, matchLength, offset);
+            literals += literalsLength;
+            output += literalsLength + matchLength;
+          }
+          int left = random.nextInt(20);
+          int history = 100 + random.nextInt(-1, 2);
+          int space = output + left + random.nextInt(-2, 60);
+          if (space < 0) {
+            continue;
+          }
+          check(sequences, new Layout(history, space, literals + left, random.nextBoolean()), c++,
+            widths);
         }
       }
     }
@@ -368,6 +489,87 @@ public class TestZstdSequenceDecoderMargins {
         Kernel kernel = (output, outputOffset, outputLimit, outputStart, literals, literalsOffset,
           literalsLimit) -> decoder.decode(stream, 0, stream.length, count, literalsLengthTable, 0,
             offsetTable, 0, matchLengthTable, 0, offsets, output, outputOffset, outputLimit,
+            outputStart, literals, literalsOffset, literalsLimit);
+        Outcome actual = run(kernel, layout, c);
+        if (expected == null) {
+          expected = actual;
+          expectedPrevious = offsets;
+        } else {
+          assertEquals(expected, actual, "case " + c + ", " + layout);
+          if (actual.error == null) {
+            assertArrayEquals(expectedPrevious, offsets, "case " + c + " previous offsets");
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * A random decoding table of 2^log states, each with its own extra bits, as chosen by
+   * {@code extra}, and its own next state bits and base within the table. Half the states read all
+   * {@code log} bits for the next state, the most a state can. Offset codes have the base values of
+   * their extra bits, or zero or one for repeat codes; literal lengths have base values of zero
+   * (the code that changes what a repeat code means) or up to 40, match lengths of 3 to 40.
+   */
+  private static long[] randomTable(SplittableRandom random, int log, int[] extra, char kind) {
+    long[] table = new long[1 << log];
+    for (int i = 0; i < table.length; i++) {
+      int extraBits = extra[i];
+      int base;
+      if (kind == 'o') {
+        base = extraBits <= 1 ? random.nextInt(2) : (1 << extraBits) - 3;
+      } else if (kind == 'l') {
+        base = random.nextInt(4) == 0 ? 0 : random.nextInt(1, 41);
+      } else {
+        base = random.nextInt(MIN_MATCH, 41);
+      }
+      int stateBits = random.nextBoolean() ? log : random.nextInt(log + 1);
+      int stateBase = random.nextInt((1 << log) - (1 << stateBits) + 1);
+      table[i] = (base & 0xFFFF_FFFFL) | ((long) extraBits << 32) | ((long) stateBits << 40)
+        | ((long) stateBase << 48);
+    }
+    return table;
+  }
+
+  /**
+   * Random bit streams decoded with random tables of as many states as the decoders allow (9, 9 and
+   * 8 bits), whose extra bits come to around what the fast sequence loop takes, at most 33 in all:
+   * sequences enter and leave the fast loop at every point, and the loop runs up to its margins of
+   * 64 bits consumed and eight bytes from the start of the stream. The result must be the same as
+   * that of {@link ZstdArraySequenceDecoderReference}, whatever it is.
+   */
+  @Test
+  public void testFastLoopAgainstReference() {
+    SplittableRandom random = new SplittableRandom(0x466173744c6f6f70L);
+    for (int c = 0; c < 20000; c++) {
+      int[] literalsLengthExtra = new int[1 << 9];
+      int[] matchLengthExtra = new int[1 << 9];
+      int[] offsetExtra = new int[1 << 9];
+      for (int i = 0; i < offsetExtra.length; i++) {
+        int total = random.nextInt(26, 34);
+        literalsLengthExtra[i] = random.nextInt(12);
+        matchLengthExtra[i] = random.nextInt(11);
+        offsetExtra[i] =
+          Math.max(0, Math.min(12, total - literalsLengthExtra[i] - matchLengthExtra[i]));
+      }
+      long[] literalsLengthTable = randomTable(random, 9, literalsLengthExtra, 'l');
+      long[] matchLengthTable = randomTable(random, 9, matchLengthExtra, 'm');
+      long[] offsetTable = randomTable(random, 8, offsetExtra, 'o');
+      byte[] stream = new byte[random.nextInt(1, 200)];
+      random.nextBytes(stream);
+      stream[stream.length - 1] |= (byte) (1 << random.nextInt(8));
+      int count = random.nextInt(1, 40);
+      int[] previous = { random.nextInt(1, 300), random.nextInt(1, 300), random.nextInt(1, 300) };
+      Layout layout = new Layout(8300, random.nextInt(0, 40 * 4200), random.nextInt(0, 40 * 2200),
+        random.nextBoolean());
+      Outcome expected = null;
+      int[] expectedPrevious = null;
+      for (ZstdArraySequenceDecoder decoder : new ZstdArraySequenceDecoder[] {
+        new ZstdArraySequenceDecoderReference(), ZstdArraySequenceDecoder.INSTANCE }) {
+        int[] offsets = previous.clone();
+        Kernel kernel = (output, outputOffset, outputLimit, outputStart, literals, literalsOffset,
+          literalsLimit) -> decoder.decode(stream, 0, stream.length, count, literalsLengthTable, 9,
+            offsetTable, 8, matchLengthTable, 9, offsets, output, outputOffset, outputLimit,
             outputStart, literals, literalsOffset, literalsLimit);
         Outcome actual = run(kernel, layout, c);
         if (expected == null) {
