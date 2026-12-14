@@ -32,6 +32,8 @@
   <properties>
     <!-- The tests that the executions for each variant of the LZ4 array decoder run -->
     <lz4.variant.tests>TestLz4DecoderMargins,TestLz4DecoderDifferential,TestLz4Codec,TestHFileCompressionLz4,TestAircompressorKernelBounds,TestAircompressorFormatValidation</lz4.variant.tests>
+    <!-- The tests that the executions for each variant of the compressor kernels run -->
+    <compressor.variant.tests>TestCompressorVariants,TestCompressorRoundTrip,TestAircompressorUpstreamEquivalence,TestAircompressorKernelBounds,TestAircompressorArrayRanges,TestAircompressorCrossTier,TestLz4Codec,TestHFileCompressionLz4</compressor.variant.tests>
   </properties>
   <dependencies>
     <!-- The codec module under test -->
@@ -197,6 +199,10 @@
             The lz4-long-fast-matches executions run the LZ4 tests again with each variant of the
             fast loop of the LZ4 array decoder, at the highest tier and at tier 8, so that both
             variants are tested on every platform whatever the platform's default.
+
+            The compressor-variants executions run the compressor tests again with every variant
+            property of the compressor kernels at tiers 17 and 21 forced on, then off, at the
+            highest tier; profile test-tier-17 adds the same at tier 17. Tier 8 has no variants.
           -->
           <execution>
             <id>tier-8-first-part</id>
@@ -295,6 +301,38 @@
               </systemPropertyVariables>
             </configuration>
           </execution>
+          <execution>
+            <id>compressor-variants-on</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipFirstPart}</skip>
+              <groups>${surefire.firstPartGroups}</groups>
+              <test>${compressor.variant.tests}</test>
+              <reportNameSuffix>cvon</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.lz4.indexTable>true</hbase.io.compress.pure.lz4.indexTable>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>compressor-variants-off</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipFirstPart}</skip>
+              <groups>${surefire.firstPartGroups}</groups>
+              <test>${compressor.variant.tests}</test>
+              <reportNameSuffix>cvoff</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.lz4.indexTable>false</hbase.io.compress.pure.lz4.indexTable>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
       <plugin>
@@ -376,6 +414,40 @@
                   <systemPropertyVariables>
                     <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
                     <hbase.io.compress.pure.lz4.longFastMatches>false</hbase.io.compress.pure.lz4.longFastMatches>
+                  </systemPropertyVariables>
+                </configuration>
+              </execution>
+              <execution>
+                <id>tier-17-compressor-variants-on</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${surefire.skipFirstPart}</skip>
+                  <groups>${surefire.firstPartGroups}</groups>
+                  <test>${compressor.variant.tests}</test>
+                  <reportNameSuffix>tier17-cvon</reportNameSuffix>
+                  <systemPropertyVariables>
+                    <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                    <hbase.io.compress.pure.lz4.indexTable>true</hbase.io.compress.pure.lz4.indexTable>
+                  </systemPropertyVariables>
+                </configuration>
+              </execution>
+              <execution>
+                <id>tier-17-compressor-variants-off</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${surefire.skipFirstPart}</skip>
+                  <groups>${surefire.firstPartGroups}</groups>
+                  <test>${compressor.variant.tests}</test>
+                  <reportNameSuffix>tier17-cvoff</reportNameSuffix>
+                  <systemPropertyVariables>
+                    <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                    <hbase.io.compress.pure.lz4.indexTable>false</hbase.io.compress.pure.lz4.indexTable>
                   </systemPropertyVariables>
                 </configuration>
               </execution>

@@ -52,6 +52,16 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
   private static final int SKIP_TRIGGER = 6;
 
   /**
+   * Whether the hash table holds input indexes, starting at the start of the input, rather than
+   * offsets from the start of the input, so that a lookup gives the candidate position without an
+   * addition. By default on x86-64 only, where it is faster; on aarch64 it is not. The system
+   * property {@value Tier#LZ4_INDEX_TABLE_PROPERTY} sets it either way, for testing and diagnosis.
+   * Both variants find the same candidates and write the same bytes.
+   */
+  private static final boolean INDEX_TABLE =
+    Tier.booleanProperty(Tier.LZ4_INDEX_TABLE_PROPERTY, Tier.isX86_64());
+
+  /**
    * Compresses {@code input[inputOffset, inputOffset + inputLength)} into {@code output} from
    * {@code outputOffset}, and returns the compressed length. The caller has checked that both
    * ranges lie within their arrays.
@@ -66,7 +76,9 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
   private static int compress0(final byte[] input, final int inputOffset, final int inputLength,
     final byte[] output, final int outputOffset, final int maxOutputLength, final int[] table) {
     int tableSize = Lz4RawCompressor.computeTableSize(inputLength);
-    Arrays.fill(table, 0, tableSize, 0);
+    // an entry holds a position less base, every entry starting at the start of the input
+    final int base = INDEX_TABLE ? 0 : inputOffset;
+    Arrays.fill(table, 0, tableSize, inputOffset - base);
     int mask = tableSize - 1;
 
     if (inputLength > MAX_INPUT_SIZE) {
@@ -88,7 +100,7 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
     }
 
     int anchor = ip;
-    table[hash(MEM.getLong(input, ip), mask)] = ip - inputOffset;
+    table[hash(MEM.getLong(input, ip), mask)] = ip - base;
     ip++;
     int nextHash = hash(MEM.getLong(input, ip), mask);
 
@@ -107,9 +119,9 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
         if (next > matchFindLimit) {
           return emitLastLiteral(output, op, input, anchor, inputLimit - anchor) - outputOffset;
         }
-        match = inputOffset + table[hash];
+        match = base + table[hash];
         nextHash = hash(MEM.getLong(input, next), mask);
-        table[hash] = ip - inputOffset;
+        table[hash] = ip - base;
       } while (MEM.getInt(input, match) != MEM.getInt(input, ip) || match + MAX_DISTANCE < ip);
 
       // extend the match backwards
@@ -142,12 +154,12 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
         }
 
         int position = ip - 2;
-        table[hash(MEM.getLong(input, position), mask)] = position - inputOffset;
+        table[hash(MEM.getLong(input, position), mask)] = position - base;
 
         // test the next position for an immediate match
         int hash = hash(MEM.getLong(input, ip), mask);
-        match = inputOffset + table[hash];
-        table[hash] = ip - inputOffset;
+        match = base + table[hash];
+        table[hash] = ip - base;
         if (match + MAX_DISTANCE < ip || MEM.getInt(input, match) != MEM.getInt(input, ip)) {
           ip++;
           nextHash = hash(MEM.getLong(input, ip), mask);

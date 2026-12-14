@@ -59,6 +59,12 @@ import org.slf4j.LoggerFactory;
  * and any other value is ignored with a warning. Like the tier, it is read once, into a static
  * final field.
  * <p>
+ * Some compressor kernels at tiers 17 and 21 also come in variants that write the same bytes and
+ * differ only in speed, which depends on the platform; each is chosen once from a system property
+ * read with {@link #booleanProperty(String, boolean)}, with a default by platform, into a static
+ * final field, so that the JIT compiler compiles only the chosen code. The properties are listed
+ * with their constants below.
+ * <p>
  * A kernel implementation keeps its instance entry points as thin delegates to private static
  * methods holding the actual code. The JIT compiler then compiles the hot loop as a static method
  * with no receiver, as it did before the code was tiered; with the loop in the instance method,
@@ -80,6 +86,13 @@ public final class Tier {
    */
   public static final String LZ4_LONG_FAST_MATCHES_PROPERTY =
     "hbase.io.compress.pure.lz4.longFastMatches";
+
+  /**
+   * System property that selects whether the hash table of the LZ4 byte array compressor at tiers
+   * 17 and 21 holds input indexes, {@code true} or {@code false}, for testing and diagnosis. Unset,
+   * the compressor chooses by platform (on x86-64 only).
+   */
+  public static final String LZ4_INDEX_TABLE_PROPERTY = "hbase.io.compress.pure.lz4.indexTable";
 
   /** The tiers, in descending order. */
   private static final int[] TIERS = { 21, 17, 8 };
@@ -119,6 +132,12 @@ public final class Tier {
   }
 
   private Tier() {
+  }
+
+  /** Returns whether the JVM runs on x86-64, as its {@code os.arch} property says. */
+  public static boolean isX86_64() {
+    String arch = System.getProperty("os.arch");
+    return "amd64".equals(arch) || "x86_64".equals(arch);
   }
 
   /** Returns the selected tier: 8, 17 or 21. */
