@@ -151,7 +151,9 @@ there are no golden vectors in that format.
 `TestGoldenVectors` reads every vector with the Java codec: stream vectors through the stream,
 HFiles through `HFile.createReader` with ByteBuff decompression on and off, and WALs through
 `WALFactory.createStreamReader`. Their plain content is regenerated and compared, by SHA-256, with
-the manifest.
+the manifest. As in the live matrix, each HFile and WAL read and write checks that the algorithm
+uses the intended codec class, and the HFile reads check that ByteBuff decompression is taken
+exactly when it is on and the codec supports it.
 
 `golden/manifest.tsv` records, for each vector: the algorithm, the producing codec and its class,
 the library and version, the framing and the surface it went through, the parameters, the plain

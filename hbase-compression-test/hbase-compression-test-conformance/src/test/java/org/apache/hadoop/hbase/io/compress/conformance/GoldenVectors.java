@@ -20,6 +20,7 @@ package org.apache.hadoop.hbase.io.compress.conformance;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -37,6 +38,7 @@ import org.apache.hadoop.hbase.KeyValueUtil;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.client.RegionInfo;
 import org.apache.hadoop.hbase.client.RegionInfoBuilder;
+import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
 import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.encoding.DataBlockEncoding;
 import org.apache.hadoop.hbase.io.hfile.CacheConfig;
@@ -44,6 +46,8 @@ import org.apache.hadoop.hbase.io.hfile.HFile;
 import org.apache.hadoop.hbase.io.hfile.HFileContext;
 import org.apache.hadoop.hbase.io.hfile.HFileContextBuilder;
 import org.apache.hadoop.hbase.io.hfile.HFileScanner;
+import org.apache.hadoop.hbase.nio.ByteBuff;
+import org.apache.hadoop.hbase.nio.SingleByteBuff;
 import org.apache.hadoop.hbase.regionserver.wal.CompressionContext;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.apache.hadoop.hbase.util.CommonFSUtils;
@@ -56,6 +60,7 @@ import org.apache.hadoop.hbase.wal.WALFactory;
 import org.apache.hadoop.hbase.wal.WALKeyImpl;
 import org.apache.hadoop.hbase.wal.WALProvider;
 import org.apache.hadoop.hbase.wal.WALStreamReader;
+import org.apache.hadoop.io.compress.CompressionCodec;
 
 /**
  * The golden vectors: output of today's codecs, committed under {@code conformance/golden/} in the
@@ -342,10 +347,43 @@ final class GoldenVectors {
     }
   }
 
+  /**
+   * Reloads the algorithm of the codec with the configuration, and checks that the algorithm then
+   * uses the codec's class, so that a mistaken configuration cannot silently test another codec.
+   */
+  static Compression.Algorithm reload(CodecSpec codec, Configuration conf) {
+    Compression.Algorithm algorithm = codec.getAlgo().getAlgorithm();
+    CompressionCodec reloaded = algorithm.reload(conf);
+    if (!reloaded.getClass().getName().equals(codec.getClassName())) {
+      throw new IllegalStateException(
+        "Reloaded " + reloaded.getClass().getName() + " for " + codec.getClassName());
+    }
+    return algorithm;
+  }
+
+  /**
+   * Whether the HFile reader, with this configuration, decompresses blocks through the algorithm's
+   * ByteBuff decompressor: the decision {@code HFileBlockDefaultDecodingContext} makes for an
+   * unencrypted block. The Java codecs' ByteBuff decompressors accept any writable buffers, so the
+   * decision depends on the configuration only.
+   */
+  static boolean byteBuffPathTaken(Compression.Algorithm algorithm, Configuration conf) {
+    if (!algorithm.supportsByteBuffDecompression()) {
+      return false;
+    }
+    ByteBuffDecompressor d = algorithm.getByteBuffDecompressor();
+    try {
+      d.reinit(algorithm.getHFileDecompressionContextForConfiguration(conf));
+      ByteBuff probe = new SingleByteBuff(ByteBuffer.allocate(16));
+      return d.canDecompress(probe, new SingleByteBuff(ByteBuffer.allocate(16)));
+    } finally {
+      algorithm.returnByteBuffDecompressor(d);
+    }
+  }
+
   private static byte[] writeHFile(Plan p, java.nio.file.Path scratch) throws IOException {
     Configuration conf = conf(p.producer, false);
-    Compression.Algorithm algorithm = p.algo.getAlgorithm();
-    algorithm.reload(conf);
+    Compression.Algorithm algorithm = reload(p.producer, conf);
     ManualEnvironmentEdge edge = new ManualEnvironmentEdge();
     edge.setValue(TIME);
     EnvironmentEdgeManager.injectEdge(edge);
@@ -406,7 +444,7 @@ final class GoldenVectors {
 
   private static byte[] writeWal(Plan p, java.nio.file.Path scratch) throws IOException {
     Configuration conf = walConf(p.producer);
-    p.algo.getAlgorithm().reload(conf);
+    reload(p.producer, conf);
     FileSystem fs = localFs(conf);
     Files.createDirectories(scratch);
     Path path = new Path(scratch.resolve("golden-" + System.nanoTime() + ".wal").toUri());
@@ -423,12 +461,20 @@ final class GoldenVectors {
 
   /**
    * Reads an HFile vector through the HFile reader, with the algorithm's codec set to the given
-   * codec, and returns its cells.
+   * codec, and returns its cells. With {@code allowByteBuff}, a codec that has a ByteBuff
+   * decompressor must decompress the blocks through it; otherwise blocks are decompressed through
+   * the codec's stream.
    */
   static List<ExtendedCell> readHFile(byte[] file, CodecSpec reader, boolean allowByteBuff,
     java.nio.file.Path scratch) throws IOException {
     Configuration conf = conf(reader, allowByteBuff);
-    reader.getAlgo().getAlgorithm().reload(conf);
+    Compression.Algorithm algorithm = reload(reader, conf);
+    boolean expected = allowByteBuff && algorithm.supportsByteBuffDecompression();
+    if (byteBuffPathTaken(algorithm, conf) != expected) {
+      throw new IllegalStateException(
+        "ByteBuff decompression would " + (expected ? "not " : "") + "be taken with "
+          + reader.getClassName() + " although it is " + (allowByteBuff ? "" : "not ") + "allowed");
+    }
     FileSystem fs = localFs(conf);
     Files.createDirectories(scratch);
     java.nio.file.Path local = scratch.resolve("read-" + System.nanoTime() + ".hfile");
@@ -455,7 +501,7 @@ final class GoldenVectors {
   static List<WAL.Entry> readWal(byte[] file, CodecSpec reader, java.nio.file.Path scratch)
     throws IOException {
     Configuration conf = walConf(reader);
-    reader.getAlgo().getAlgorithm().reload(conf);
+    reload(reader, conf);
     FileSystem fs = localFs(conf);
     Files.createDirectories(scratch);
     java.nio.file.Path local = scratch.resolve("read-" + System.nanoTime() + ".wal");
