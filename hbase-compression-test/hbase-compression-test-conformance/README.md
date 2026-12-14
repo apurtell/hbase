@@ -184,8 +184,11 @@ mvn test -pl $M -Dtest=GoldenVectorGenerator -Dconformance.golden.generate=true 
 ```
 
 Run this with libhadoop on `LD_LIBRARY_PATH`, as described below. Vectors whose producer cannot
-load are not written, and the run logs which. Production is deterministic: the HFile creation time
-and the WAL write times are fixed. `TestGoldenVectorsReproducible` produces every vector again
+load are not written, and the run logs which. To write the vectors of some algorithms only, add
+`-Dconformance.golden.generate.algorithms=` with a comma separated list of algorithms: the committed
+rows of the other algorithms are kept in the manifest unchanged, and the environment of the new
+vectors is added to its header. Production is deterministic: the HFile creation time and the WAL
+write times are fixed. `TestGoldenVectorsReproducible` produces every vector again
 with whatever producers are available. Vectors of pure Java producers (`airlift` and Hadoop's pure
 Java bzip2) must be byte-identical on any platform. The output of producers backed by native code
 (snappy-java, lz4-java, zstd-jni and Hadoop's native bzip2) can differ between platforms and

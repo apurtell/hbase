@@ -25,8 +25,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -48,7 +52,8 @@ import org.slf4j.LoggerFactory;
  * written, and the run logs which. The committed vectors were generated with the Hadoop native
  * library loaded, so they include those. The same content is also written, base64 encoded one file
  * per line, to {@code golden-vectors.b64.txt} in the export directory, for builds that keep only
- * text reports.
+ * text reports. With {@code conformance.golden.generate.algorithms} set, only the vectors of the
+ * algorithms it names are written, and the committed rows of the others are kept.
  */
 @Tag(SmallTests.TAG)
 public class GoldenVectorGenerator {
@@ -56,12 +61,22 @@ public class GoldenVectorGenerator {
   private static final Logger LOG = LoggerFactory.getLogger(GoldenVectorGenerator.class);
 
   static final String PROPERTY = "conformance.golden.generate";
+  /**
+   * Restricts {@link #generate()} to the vectors of the algorithms named, separated by commas, and
+   * keeps the committed rows of the others in the manifest.
+   */
+  static final String ONLY_PROPERTY = "conformance.golden.generate.algorithms";
   static final String HADOOP_LZO_PROPERTY = "conformance.golden.generate.hadoop-lzo";
   static final String HADOOP_LZO_BUILD_PROPERTY = "conformance.golden.hadoop-lzo.build";
 
   @Test
   public void generate() throws IOException {
     assumeTrue(Boolean.getBoolean(PROPERTY), "Set -D" + PROPERTY + "=true to generate");
+    Set<Algo> only = onlyAlgorithms();
+    if (!only.isEmpty()) {
+      generateOnly(only);
+      return;
+    }
     Path export = Fixtures.exportDir();
     Path golden = export.resolve("golden");
     Path scratch = Fixtures.reportDir().resolve("scratch");
@@ -100,6 +115,98 @@ public class GoldenVectorGenerator {
     Files.write(export.resolve("golden-vectors.b64.txt"),
       b64.toString().getBytes(StandardCharsets.US_ASCII));
     LOG.info("Wrote {} bytes of golden vectors to {}", total, golden);
+    for (String s : missing) {
+      LOG.warn("Not written, producer unavailable: {}", s);
+    }
+  }
+
+  /** The algorithms given with {@link #ONLY_PROPERTY}, or none. */
+  static Set<Algo> onlyAlgorithms() {
+    Set<Algo> only = EnumSet.noneOf(Algo.class);
+    String value = System.getProperty(ONLY_PROPERTY, "").trim();
+    if (!value.isEmpty()) {
+      for (String name : value.split(",")) {
+        only.add(Algo.valueOf(name.trim().toUpperCase(Locale.ROOT)));
+      }
+    }
+    return only;
+  }
+
+  /**
+   * Writes the vectors of the given algorithms only, and a manifest that keeps the committed rows
+   * of every other algorithm unchanged, so that the vectors of an algorithm added to the suite can
+   * be written without writing again those of the others, whose producers may be backed by native
+   * code and write other bytes on another platform. The environment the new vectors were written in
+   * is recorded in the manifest header, after that of the committed vectors. The base64 file holds
+   * the new vectors and the manifest.
+   */
+  private void generateOnly(Set<Algo> only) throws IOException {
+    Path export = Fixtures.exportDir();
+    Path golden = export.resolve("golden");
+    Path scratch = Fixtures.reportDir().resolve("scratch");
+    byte[] committed = Fixtures.resource(GoldenVectors.MANIFEST);
+    if (committed == null) {
+      throw new IllegalStateException("No committed manifest to add to");
+    }
+    StringBuilder header = new StringBuilder();
+    Map<String, String> rows = new LinkedHashMap<>();
+    String columns = "# " + GoldenVectors.COLUMNS;
+    for (String line : new String(committed, StandardCharsets.UTF_8).split("\n")) {
+      if (line.isEmpty() || line.equals(columns)) {
+        continue;
+      }
+      if (line.startsWith("#")) {
+        header.append(line).append('\n');
+      } else {
+        String[] f = line.split("\t", -1);
+        if (!only.contains(Algo.valueOf(f[0]))) {
+          rows.put(f[12], line);
+        }
+      }
+    }
+    header.append("# The vectors of ").append(only).append(" were generated with:\n");
+    for (Map.Entry<String, String> e : Environment.describe().entrySet()) {
+      if (!e.getKey().startsWith("Run") && !e.getKey().startsWith("Tier")) {
+        header.append("#   ").append(e.getKey()).append(": ").append(e.getValue()).append('\n');
+      }
+    }
+    StringBuilder b64 = new StringBuilder();
+    List<String> missing = new ArrayList<>();
+    long total = 0;
+    StringBuilder body = new StringBuilder();
+    for (GoldenVectors.Plan p : GoldenVectors.plans()) {
+      if (!only.contains(p.algo)) {
+        String row = rows.remove(p.path());
+        if (row != null) {
+          body.append(row).append('\n');
+        }
+        continue;
+      }
+      String unavailable = p.producer.unavailableReason();
+      if (unavailable != null) {
+        missing.add(p.path() + " (" + unavailable + ")");
+        continue;
+      }
+      byte[] plain = GoldenVectors.plain(p);
+      byte[] vector = GoldenVectors.produce(p, scratch);
+      Path file = golden.resolve(p.path());
+      Files.createDirectories(file.getParent());
+      Files.write(file, vector);
+      body.append(GoldenVectors.row(p, plain, vector)).append('\n');
+      b64.append(p.path()).append('\t').append(Base64.getEncoder().encodeToString(vector))
+        .append('\n');
+      total += vector.length;
+    }
+    if (!rows.isEmpty()) {
+      throw new IllegalStateException("Committed rows without a plan: " + rows.keySet());
+    }
+    byte[] m = (header + columns + "\n" + body).getBytes(StandardCharsets.UTF_8);
+    Files.createDirectories(golden);
+    Files.write(golden.resolve("manifest.tsv"), m);
+    b64.append("manifest.tsv\t").append(Base64.getEncoder().encodeToString(m)).append('\n');
+    Files.write(export.resolve("golden-vectors.b64.txt"),
+      b64.toString().getBytes(StandardCharsets.US_ASCII));
+    LOG.info("Wrote {} bytes of golden vectors of {} to {}", total, only, golden);
     for (String s : missing) {
       LOG.warn("Not written, producer unavailable: {}", s);
     }
