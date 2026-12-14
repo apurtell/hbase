@@ -48,11 +48,11 @@ Hadoop's codec cover its output on hosts without it. Which codec is the ZSTD def
 decision, and this suite does not change it.
 
 For LZO the evidence is narrower. HBase's default LZO codec class as of commit 84030cd235a was
-`hadoop-lzo`'s `LzoCodec`, which the suite cannot use (see below). The only existing LZO codec
-tested is the earlier aircompressor codec, which shares its lineage with the Java codec. So
-compatibility with `hadoop-lzo` rests on the earlier aircompressor codec's compatibility with it,
-and is not tested here, and a defect shared by the two aircompressor-derived codecs would not be
-detected.
+`hadoop-lzo`'s `LzoCodec`, which cannot take part in the live matrix (see below). The only existing
+LZO codec in the live matrix is the earlier aircompressor codec, which shares its lineage with the
+Java codec. Reading `hadoop-lzo`'s output is shown instead by golden vectors that `hadoop-lzo`
+wrote, which the Java codec must read (see the golden vectors). The other direction, `hadoop-lzo`
+reading the Java codec's output, is not checked by the suite's runs.
 
 ## The codecs
 
@@ -63,7 +63,7 @@ offers for each `Compression.Algorithm`:
 |---|---|---|
 | SNAPPY | `pure.SnappyCodec` | HBase's earlier aircompressor codec on upstream aircompressor 2.0.3 (`airlift`); `xerial.SnappyCodec` (snappy-java); Hadoop `SnappyCodec` |
 | LZ4 | `pure.Lz4Codec` | `airlift`; `lz4.Lz4Codec` (lz4-java); Hadoop `Lz4Codec`, plain and with LZ4 HC |
-| LZO | `pure.LzoCodec` | `airlift` only (see below) |
+| LZO | `pure.LzoCodec` | `airlift`; `hadoop-lzo` through golden vectors only (see below) |
 | ZSTD | `pure.ZstdCodec`, writing the block stream framing (its default) and configured to write frames, each at level 3 and as writer at levels -5 to 22 | `airlift`; `zstd.ZstdCodec` (zstd-jni) at level 3 and at levels -5 to 22; Hadoop `ZStandardCodec` (native) at level 3 and as writer at levels -5 to 22 |
 | BZIP2 | `pure.BZip2Codec`, at block size 9 and as writer at block size 1 | Hadoop `BZip2Codec` in pure Java mode, and in native mode at block sizes 9 and 1 |
 
@@ -94,9 +94,9 @@ documentation:
 - Block stream readers need a buffer at least as large as the writer's chunks. With a 64 KiB
   reader buffer and a 256 KiB writer buffer, every existing reader fails on chunks larger than its
   buffer, including chunks written by its own codec. The Java readers read those chunks too.
-- `hadoop-lzo` is not included. It is licensed under the GPL, so it cannot be a dependency of an
-  Apache project, even at test scope. The Java LZO codec is tested against the earlier HBase
-  aircompressor LZO codec only; see the claim for what that does not show.
+- `hadoop-lzo` is not in the live matrix. It is licensed under the GPL, so it cannot be a
+  dependency of an Apache project, even at test scope. Its output is covered by golden vectors
+  instead; see the claim for what that does not show.
 
 ## The surfaces
 
@@ -151,7 +151,9 @@ rest. They are output written by today's codecs, committed under
 - one small complete HFile per algorithm with tags and no encoding, and one without tags with
   FAST_DIFF, written by the HFile writer;
 - one small WAL per algorithm, with WAL compression and value compression, written by the WAL
-  writer.
+  writer;
+- for LZO, the same stream, HFile and WAL vectors written by `hadoop-lzo`, under
+  `golden/lzo/hadoop-lzo/`.
 
 The HFiles and WALs are written by the codec that HBase used by default for the algorithm as of
 commit 84030cd235a, where that codec can be used here. Otherwise they are written by the existing
@@ -192,6 +194,26 @@ macOS aarch64 than on Linux aarch64. For those, today's output must decode with 
 the vector's plain content, and a difference in bytes is listed in the report, not failed. The
 vectors of Hadoop's native `ZStandardCodec` are produced again under the same rule, by
 `TestHadoopZstdGolden`.
+
+The `hadoop-lzo` vectors have their own manifest, `golden/lzo/hadoop-lzo/manifest.tsv`, which
+records the `hadoop-lzo` build that wrote them, the liblzo2 version it loaded, and the platform.
+`TestHadoopLzoGoldenVectors` reads them with the Java codec, as `TestGoldenVectors` reads the
+others, and does not need `hadoop-lzo`. `TestGoldenVectorsReproducible` does not produce them
+again. To regenerate them, supply a `hadoop-lzo` build to that run only: its jar on the test class
+path, its native libraries (libgplcompression and liblzo2) on the library path, and its version and
+commit, which `hadoop-lzo` does not report at run time, in a system property:
+
+```
+M=hbase-compression-test/hbase-compression-test-conformance
+LD_LIBRARY_PATH=/path/to/hadoop-lzo/native \
+  mvn test -pl $M -Dtest=GoldenVectorGenerator#generateHadoopLzo \
+  -Dconformance.golden.generate.hadoop-lzo=true \
+  -Dconformance.golden.hadoop-lzo.build='<version> at commit <commit>, built with <JDK> against liblzo2 <version>, <platform>' \
+  -Dmaven.test.additionalClasspath=/path/to/hadoop-lzo.jar \
+  -Dconformance.export.dir=$PWD/$M/src/test/resources/conformance
+```
+
+Never add `hadoop-lzo` to a pom, at any scope.
 
 ## Negative controls
 
@@ -344,7 +366,9 @@ Neither the Java codec nor Hadoop's uses Zstandard dictionaries. Data written by
 
 ## Not covered
 
-- `hadoop-lzo`, which is GPL licensed (see above).
+- `hadoop-lzo` in the live matrix, because it is GPL licensed (see above). The Java codec's reading
+  of its output is covered by golden vectors; `hadoop-lzo`'s reading of the Java codec's output is
+  not covered.
 - Brotli: there is no new Java Brotli codec, so there is nothing to compare.
 - Zstandard dictionaries: zstd-jni's codec supports a dictionary
   (`hbase.io.compress.zstd.dictionary`), and the Java codec does not. Data written with a
