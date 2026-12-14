@@ -105,8 +105,8 @@ public class TestAircompressorTier {
   }
 
   /**
-   * A boolean property of the codec library is true or false in any case and with blanks around
-   * it; unset, blank or anything else gives the default.
+   * A boolean property of the codec library is true or false in any case and with blanks around it;
+   * unset, blank or anything else gives the default.
    */
   @Test
   public void testBooleanProperty() {
