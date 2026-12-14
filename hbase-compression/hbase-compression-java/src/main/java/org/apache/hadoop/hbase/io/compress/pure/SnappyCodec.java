@@ -27,10 +27,8 @@ import org.apache.hadoop.fs.CommonConfigurationKeys;
 import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressionCodec;
 import org.apache.hadoop.hbase.io.compress.ByteBuffDecompressor;
 import org.apache.hadoop.hbase.io.compress.Compression;
-import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyDecompressor;
-import org.apache.hadoop.io.compress.BlockCompressorStream;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.CompressionInputStream;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
@@ -98,8 +96,7 @@ public class SnappyCodec implements Configurable, CompressionCodec, ByteBuffDeco
   @Override
   public CompressionOutputStream createOutputStream(OutputStream out, Compressor c)
     throws IOException {
-    return new BlockCompressorStream(out, c, bufferSize,
-      CompressionUtil.compressionOverhead(bufferSize));
+    return BlockCompressorStreams.create(out, c, bufferSize);
   }
 
   @Override

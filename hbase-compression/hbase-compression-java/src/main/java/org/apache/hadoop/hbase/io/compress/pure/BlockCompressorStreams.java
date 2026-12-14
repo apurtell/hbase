@@ -1,0 +1,180 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.apache.hadoop.hbase.io.compress.pure;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import org.apache.hadoop.hbase.io.compress.CompressionUtil;
+import org.apache.hadoop.io.compress.BlockCompressorStream;
+import org.apache.hadoop.io.compress.CompressionOutputStream;
+import org.apache.hadoop.io.compress.Compressor;
+import org.apache.hadoop.io.compress.CompressorStream;
+import org.apache.yetus.audience.InterfaceAudience;
+
+/**
+ * Creates the compressor streams of the Java codecs.
+ * <p>
+ * The streams write Hadoop's block format, as {@link BlockCompressorStream} does: each block is the
+ * uncompressed length followed by length-prefixed compressed chunks, and a block holds at most the
+ * buffer size less {@link CompressionUtil#compressionOverhead(int)} bytes of input. For the
+ * compressors of these codecs the stream sizes its output buffer to what the pending input can
+ * compress to, rather than allocating and zeroing a buffer of the full size when the stream is
+ * created. That matters where a stream is created for a few KB of data, such as an RPC cell block,
+ * with a codec buffer of 256 KB. The bytes written are the same as {@link BlockCompressorStream}
+ * writes for the same calls.
+ */
+@InterfaceAudience.Private
+final class BlockCompressorStreams {
+
+  private BlockCompressorStreams() {
+  }
+
+  /**
+   * Returns a block compressor stream over the given output. For a compressor of these codecs the
+   * stream allocates its output buffer as it needs it, any other compressor gets a
+   * {@link BlockCompressorStream}.
+   */
+  static CompressionOutputStream create(OutputStream out, Compressor compressor, int bufferSize) {
+    int compressionOverhead = CompressionUtil.compressionOverhead(bufferSize);
+    if (compressor instanceof HadoopCompressor) {
+      return new SizedBlockCompressorStream(out, (HadoopCompressor<?>) compressor, bufferSize,
+        compressionOverhead);
+    }
+    return new BlockCompressorStream(out, compressor, bufferSize, compressionOverhead);
+  }
+
+  /**
+   * A block compressor stream whose output buffer is sized to the compressed length of the pending
+   * input, up to the buffer size.
+   * <p>
+   * {@link BlockCompressorStream} hands the compressor a buffer of the full buffer size on every
+   * call. {@link HadoopCompressor} writes a whole compressed chunk into the buffer it is handed
+   * when the buffer can hold {@link HadoopCompressor#maxCompressedLengthOfPendingInput()} bytes,
+   * and otherwise holds the chunk itself and returns it in pieces of the buffer's length. So this
+   * stream hands it a buffer of that length, or of the full buffer size when that is smaller: in
+   * the first case both streams receive the whole chunk from one call, in the second the buffers
+   * have the same length. Either way the same bytes reach the output.
+   */
+  static final class SizedBlockCompressorStream extends CompressorStream {
+
+    private static final byte[] EMPTY = new byte[0];
+
+    private final HadoopCompressor<?> hadoopCompressor;
+    private final int bufferSize;
+    /** The most input a block holds, as {@link BlockCompressorStream} computes it. */
+    private final int maxInputSize;
+
+    SizedBlockCompressorStream(OutputStream out, HadoopCompressor<?> compressor, int bufferSize,
+      int compressionOverhead) {
+      super(out);
+      if (out == null || compressor == null) {
+        throw new NullPointerException();
+      } else if (bufferSize <= 0) {
+        throw new IllegalArgumentException("Illegal bufferSize");
+      }
+      this.compressor = compressor;
+      this.hadoopCompressor = compressor;
+      this.bufferSize = bufferSize;
+      this.maxInputSize = bufferSize - compressionOverhead;
+      this.buffer = EMPTY;
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
+      if (compressor.finished()) {
+        throw new IOException("write beyond end of stream");
+      }
+      if (b == null) {
+        throw new NullPointerException();
+      } else if ((off < 0) || (off > b.length) || (len < 0) || ((off + len) > b.length)) {
+        throw new IndexOutOfBoundsException();
+      } else if (len == 0) {
+        return;
+      }
+
+      long pending = compressor.getBytesRead();
+      if (len + pending > maxInputSize && pending > 0) {
+        // This write would make the block too large: end the block first
+        finish();
+        compressor.reset();
+      }
+
+      if (len > maxInputSize) {
+        // Too large for one block: the earlier input has been written, so write this input as a
+        // block of chunks of at most maxInputSize bytes
+        rawWriteInt(len);
+        do {
+          int chunk = Math.min(len, maxInputSize);
+          compressor.setInput(b, off, chunk);
+          compressor.finish();
+          while (!compressor.finished()) {
+            compress();
+          }
+          compressor.reset();
+          off += chunk;
+          len -= chunk;
+        } while (len > 0);
+        return;
+      }
+
+      compressor.setInput(b, off, len);
+      if (!compressor.needsInput()) {
+        rawWriteInt((int) compressor.getBytesRead());
+        do {
+          compress();
+        } while (!compressor.needsInput());
+      }
+    }
+
+    @Override
+    public void finish() throws IOException {
+      if (!compressor.finished()) {
+        rawWriteInt((int) compressor.getBytesRead());
+        compressor.finish();
+        while (!compressor.finished()) {
+          compress();
+        }
+      }
+    }
+
+    @Override
+    protected void compress() throws IOException {
+      int needed = Math.min(bufferSize, hadoopCompressor.maxCompressedLengthOfPendingInput());
+      if (buffer.length < needed) {
+        buffer = new byte[needed];
+      }
+      int len = compressor.compress(buffer, 0, buffer.length);
+      if (len > 0) {
+        rawWriteInt(len);
+        out.write(buffer, 0, len);
+      }
+    }
+
+    /** The length of the output buffer, for tests. */
+    int bufferLength() {
+      return buffer.length;
+    }
+
+    private void rawWriteInt(int v) throws IOException {
+      out.write((v >>> 24) & 0xFF);
+      out.write((v >>> 16) & 0xFF);
+      out.write((v >>> 8) & 0xFF);
+      out.write(v & 0xFF);
+    }
+  }
+}

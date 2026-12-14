@@ -182,6 +182,15 @@ public abstract class HadoopCompressor<T extends Compressor>
     return compressor.maxCompressedLength(len);
   }
 
+  /**
+   * The most bytes the input given since the last compression or reset can compress to: a call to
+   * {@link #compress(byte[], int, int)} with at least this much room writes the whole compressed
+   * chunk into the caller's array.
+   */
+  int maxCompressedLengthOfPendingInput() {
+    return maxCompressedLength(inBuf.position());
+  }
+
   abstract int getLevel(Configuration conf);
 
   abstract int getBufferSize(Configuration conf);
