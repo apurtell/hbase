@@ -298,6 +298,7 @@ public final class BenchmarkRunner {
     for (PlannedRun run : runs) {
       n++;
       System.out.println("### Run " + n + " of " + runs.size() + ": " + run);
+      System.out.println("### Load average before run " + n + ": " + loadAverage());
       ChainedOptionsBuilder builder = new OptionsBuilder()
         .include("^"
           + Pattern.quote(run.suite.benchmarkClass.getName() + "." + run.direction.method()) + "$")
@@ -313,8 +314,23 @@ public final class BenchmarkRunner {
         builder.addProfiler(options.get("prof"));
       }
       results.addAll(new Runner(builder.build()).run());
+      System.out.println("### Load average after run " + n + ": " + loadAverage());
     }
     return results;
+  }
+
+  /**
+   * The host's load averages, from /proc/loadavg where there is one (Linux, including containers,
+   * which share the host's kernel), so that results from a shared host can be read with the load
+   * they were measured under.
+   */
+  private static String loadAverage() {
+    try {
+      return new String(Files.readAllBytes(new File("/proc/loadavg").toPath()),
+        StandardCharsets.US_ASCII).trim();
+    } catch (IOException | RuntimeException e) {
+      return "unavailable (" + e.getClass().getSimpleName() + ")";
+    }
   }
 
   /** One measured row, in MB/s of uncompressed data. */
