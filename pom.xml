@@ -2181,6 +2181,11 @@
                 described by the manifest beside them, which carries the license header.
               -->
               <exclude>**/src/test/resources/conformance/golden/**/*.bin</exclude>
+              <!--
+                MIT: test vectors of the Brotli project, binary compressed data, as described by
+                the manifest beside them, which carries the license header
+              -->
+              <exclude>**/src/test/resources/brotli/upstream/*.compressed*</exclude>
               <!-- gzipped list of S3N URIs for hbase-it -->
               <exclude>**/CC-MAIN-2021-10-warc.paths.gz</exclude>
               <!-- Cannot add ASF licence to JSON files as JSON files cannot have comments in them. -->

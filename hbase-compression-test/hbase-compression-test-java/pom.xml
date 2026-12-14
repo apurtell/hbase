@@ -98,6 +98,16 @@
       <artifactId>zstd-jni</artifactId>
       <scope>test</scope>
     </dependency>
+    <!--
+      Brotli4j, for the Brotli decoder tests: it writes streams at every quality and window, and
+      its native decoder is the reference where its native library loads
+    -->
+    <dependency>
+      <groupId>com.aayushatharva.brotli4j</groupId>
+      <artifactId>brotli4j</artifactId>
+      <version>${brotli4j.version}</version>
+      <scope>test</scope>
+    </dependency>
     <!-- The libraries Hadoop's Snappy and LZ4 codecs use, for the compatibility tests -->
     <dependency>
       <groupId>org.xerial.snappy</groupId>

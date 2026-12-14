@@ -1,0 +1,61 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Test vectors of the Brotli project (https://github.com/google/brotli, tests/testdata, commit
+# 717514a67b3f8abf53365d4471a102a60fff8ef5), copied unchanged; they are available under the MIT
+# license (see LICENSE.txt). Only the compressed files are copied. Each row gives a compressed
+# file and the length and SHA-256 of the file it decompresses to.
+# compressed file	plain length	plain sha256
+10x10y.compressed	20	41bd4c895e9fb36d74bc97db5092872a24267e3b0455ff6152b0d262faa00d49
+64x.compressed	64	be4d3ed1fc5f5cfa00735b28605a975f3293fa235d23abb1d9dea380fba0fb87
+backward65536.compressed	65792	a6dbac2165542001c574fe1d5ed6ca646203660c228cac57b47a9fec68c20217
+compressed_file.compressed	50096	69e902ef5cd9247302e4f66c313271bcff32eeb38e5eec7ca7744cf98106d5c2
+compressed_repeated.compressed	144224	9538e078cb2d9493befede2c004dafcfcbf5a3caf0329285e7d4d49b48da0734
+cp1251-utf16le.compressed	1554	0817dfe4fe7b6e29e63bbb048a785f7cbe67dc3188f96df5b5bc69826ca2a6e6
+cp852-utf8.compressed	706	37465d3004d504c3d4320de2f821fa42f79a10917421cf1872ace46cfb152c42
+empty.compressed	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.00	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.01	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.02	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.03	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.04	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.05	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.06	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.07	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.08	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.09	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.10	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.11	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.12	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.13	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.14	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.15	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.16	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.17	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+empty.compressed.18	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+monkey.compressed	843	937ad127fe0e373e0e267d11905f2bca154f40fe6fd438b6ddcce40de2ddcd99
+quickfox.compressed	43	d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592
+quickfox_repeated.compressed	176128	254fdc641d1a65d0b1e427e4b0a1e16a96a5242adb98af71833782ba99c3dd82
+random_org_10k.bin.compressed	10000	3035553aebbac63be49232495f41022bd9de43c6818917f3865e12ce8808b39e
+ukkonooa.compressed	119	1fb2529b0c6fbf80a60d2bb4c20efba2fff6cecb0c52d42693d404501064f407
+x.compressed	1	4b68ab3847feda7d6c62c1fbcbeebfa35eab7351ed5e78f4ddadea5df64b8015
+x.compressed.00	1	4b68ab3847feda7d6c62c1fbcbeebfa35eab7351ed5e78f4ddadea5df64b8015
+x.compressed.01	1	4b68ab3847feda7d6c62c1fbcbeebfa35eab7351ed5e78f4ddadea5df64b8015
+x.compressed.02	1	4b68ab3847feda7d6c62c1fbcbeebfa35eab7351ed5e78f4ddadea5df64b8015
+x.compressed.03	1	4b68ab3847feda7d6c62c1fbcbeebfa35eab7351ed5e78f4ddadea5df64b8015
+xyzzy.compressed	5	7609128715518308672067aab169e24944ead24e3d732aab8a8f0b7013a65564
+zeros.compressed	262144	8a39d2abd3999ab73c34db2476849cddf303ce389b35826850f9a700589b4a90
+zerosukkanooa.compressed	262263	3f54e9caa8aa46d5eafde978d92ab5ebff42bac1396327320430c3b02fdcb77a

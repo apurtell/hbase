@@ -327,6 +327,8 @@ available under a '3-clause BSD' license.
 This project incorporates the Java decoder of the 'Brotli' project
 (https://github.com/google/brotli), adapted in
 'hbase-compression/hbase-compression-java/src/main/java/org/apache/hadoop/hbase/io/compress/pure/lib/brotli/',
+and test vectors of that project, copied unchanged into
+'hbase-compression-test/hbase-compression-test-java/src/test/resources/brotli/upstream/',
 available under the 'MIT' license.
 
   Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
