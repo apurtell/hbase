@@ -43,6 +43,12 @@ public class TestCompressorVariants {
       Tier.isX86_64());
   }
 
+  @Test
+  public void testLzoShortPaths() throws Exception {
+    check("lzo.LzoRawArrayCompressor", "SHORT_PATHS", Tier.LZO_SHORT_PATHS_PROPERTY,
+      Tier.isX86_64());
+  }
+
   private static void check(String type, String field, String property, boolean platformDefault)
     throws Exception {
     Class<?> kernel = instance(LIB + type).getClass();

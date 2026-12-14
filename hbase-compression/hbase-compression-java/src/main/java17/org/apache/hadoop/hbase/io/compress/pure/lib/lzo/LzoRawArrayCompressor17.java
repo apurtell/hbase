@@ -53,6 +53,18 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
   private static final int SKIP_TRIGGER = 6;
 
   /**
+   * Whether literals of up to 16 bytes, the length of most matches and short matches at short
+   * distances are handled without loops or calls: a literal moved with one or two eight byte moves,
+   * the first eight bytes of a match compared in the main loop, and a match of up to 8 bytes at a
+   * distance of up to 2048 written as one two byte store. By default on x86-64 only, where it is
+   * faster; on aarch64 the loops are faster. The system property
+   * {@value Tier#LZO_SHORT_PATHS_PROPERTY} sets it either way, for testing and diagnosis. Both
+   * variants write the same bytes, to the same places.
+   */
+  private static final boolean SHORT_PATHS =
+    Tier.booleanProperty(Tier.LZO_SHORT_PATHS_PROPERTY, Tier.isX86_64());
+
+  /**
    * Compresses {@code input[inputOffset, inputOffset + inputLength)} into {@code output} from
    * {@code outputOffset}, and returns the compressed length. The caller has checked that both
    * ranges lie within their arrays.
@@ -137,23 +149,48 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
       int literalLength = ip - anchor;
       op = encodeLiteralLength(firstLiteral, output, op, literalLength);
       firstLiteral = false;
-      int literalEnd = op + literalLength;
-      int from = anchor;
-      do {
-        MEM.putLong(output, op, MEM.getLong(input, from));
-        from += SIZE_OF_LONG;
-        op += SIZE_OF_LONG;
-      } while (op < literalEnd);
-      op = literalEnd;
+      if (SHORT_PATHS && literalLength <= 2 * SIZE_OF_LONG) {
+        // the same moves as copyLiteral makes for these lengths
+        MEM.putLong(output, op, MEM.getLong(input, anchor));
+        if (literalLength > SIZE_OF_LONG) {
+          MEM.putLong(output, op + SIZE_OF_LONG, MEM.getLong(input, anchor + SIZE_OF_LONG));
+        }
+        op += literalLength;
+      } else {
+        op = copyLiteral(output, op, input, anchor, literalLength);
+      }
 
       while (true) {
         int offset = ip - match;
 
         // match
         ip += MIN_MATCH;
-        int matchLength = count(input, ip, match + MIN_MATCH, matchLimit);
+        int matchLength;
+        if (SHORT_PATHS) {
+          // the first comparison decides most lengths; it reads ip to ip + 7, within the input
+          // since ip <= matchFindLimit + MIN_MATCH = inputLimit - 8, and the same span at the
+          // candidate, which is before ip
+          long diff = MEM.getLong(input, match + MIN_MATCH) ^ MEM.getLong(input, ip);
+          if (diff != 0) {
+            matchLength = Math.min(Long.numberOfTrailingZeros(diff) >> 3, matchLimit - ip);
+          } else {
+            matchLength = count(input, ip, match + MIN_MATCH, matchLimit);
+          }
+        } else {
+          matchLength = count(input, ip, match + MIN_MATCH, matchLimit);
+        }
         ip += matchLength;
-        op = emitCopy(output, op, offset, matchLength + MIN_MATCH);
+        matchLength += MIN_MATCH;
+        if (SHORT_PATHS && matchLength <= 8 && offset <= 2048 && offset >= 1) {
+          // 0bMMMP_PPLL 0bPPPP_PPPP, with the match length and offset minus one, as emitCopy
+          // writes it
+          int m = offset - 1;
+          MEM.putShort(output, op,
+            (short) (((matchLength - 1) << 5) | ((m & 0b111) << 2) | ((m >>> 3) << 8)));
+          op += SIZE_OF_SHORT;
+        } else {
+          op = emitCopy(output, op, offset, matchLength);
+        }
         anchor = ip;
         if (ip > matchFindLimit) {
           return emitLastLiteral(false, output, op, input, anchor, inputLimit - anchor)
@@ -177,6 +214,20 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
         // another match with no literals before it
       }
     }
+  }
+
+  /**
+   * Copies a literal in whole eight byte moves, which may write up to seven bytes past it; the
+   * output has room for them, see the caller.
+   */
+  private static int copyLiteral(byte[] output, int op, byte[] input, int from, int literalLength) {
+    int literalEnd = op + literalLength;
+    do {
+      MEM.putLong(output, op, MEM.getLong(input, from));
+      from += SIZE_OF_LONG;
+      op += SIZE_OF_LONG;
+    } while (op < literalEnd);
+    return literalEnd;
   }
 
   private static int hash(long value, int mask) {

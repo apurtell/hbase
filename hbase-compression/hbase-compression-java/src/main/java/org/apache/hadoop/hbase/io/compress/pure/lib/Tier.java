@@ -94,6 +94,13 @@ public final class Tier {
    */
   public static final String LZ4_INDEX_TABLE_PROPERTY = "hbase.io.compress.pure.lz4.indexTable";
 
+  /**
+   * System property that selects whether the LZO byte array compressor at tiers 17 and 21 handles
+   * short literals and matches without loops, {@code true} or {@code false}, for testing and
+   * diagnosis. Unset, the compressor chooses by platform (on x86-64 only).
+   */
+  public static final String LZO_SHORT_PATHS_PROPERTY = "hbase.io.compress.pure.lzo.shortPaths";
+
   /** The tiers, in descending order. */
   private static final int[] TIERS = { 21, 17, 8 };
 
