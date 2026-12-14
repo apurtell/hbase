@@ -31,6 +31,15 @@ import org.apache.yetus.audience.InterfaceAudience;
 /**
  * Hadoop compressor glue for zstd-jni.
  */
+/**
+ * Hadoop compressor glue for zstd-java.
+ * <p>
+ * {@link #end()} frees every native resource the compressor holds: its context and the dictionary,
+ * which the compressor creates itself. It may be called more than once. An ended compressor is not
+ * used again: compression fails with an IOException, and {@link #reset()} and
+ * {@link #reinit(Configuration)} do nothing, so a codec pool that is given it back cannot give it
+ * native resources again.
+ */
 @InterfaceAudience.Private
 public class ZstdCompressor implements CanReinit, Compressor {
 
@@ -41,6 +50,8 @@ public class ZstdCompressor implements CanReinit, Compressor {
   protected int dictId;
   protected ZstdDictCompress dict;
   protected ZstdCompressCtx ctx;
+  /** Whether {@link #end()} freed the native resources. */
+  private boolean ended;
 
   ZstdCompressor(final int level, final int bufferSize, final byte[] dictionary) {
     this.level = level;
@@ -73,6 +84,9 @@ public class ZstdCompressor implements CanReinit, Compressor {
     // We don't actually begin compression until our caller calls finish().
     if (finish) {
       if (inBuf.position() > 0) {
+        if (ended) {
+          throw new IOException("The Zstandard compressor was ended");
+        }
         inBuf.flip();
         int uncompressed = inBuf.remaining();
         // If we don't have enough capacity in our currently allocated output buffer,
@@ -99,8 +113,19 @@ public class ZstdCompressor implements CanReinit, Compressor {
     return 0;
   }
 
+  /** Frees the context and the dictionary. May be called more than once. */
   @Override
   public void end() {
+    if (ended) {
+      return;
+    }
+    ended = true;
+    // The context refers to the dictionary, so it is closed first
+    ctx.close();
+    if (dict != null) {
+      dict.close();
+      dict = null;
+    }
   }
 
   @Override
@@ -130,6 +155,10 @@ public class ZstdCompressor implements CanReinit, Compressor {
 
   @Override
   public void reinit(final Configuration conf) {
+    if (ended) {
+      return;
+    }
+    ZstdDictCompress previous = dict;
     if (conf != null) {
       // Level might have changed
       boolean levelChanged = false;
@@ -159,10 +188,18 @@ public class ZstdCompressor implements CanReinit, Compressor {
       }
     }
     reset();
+    // The context now refers to the current dictionary, if there is one, so one it replaced can be
+    // closed
+    if (previous != null && previous != dict) {
+      previous.close();
+    }
   }
 
   @Override
   public void reset() {
+    if (ended) {
+      return;
+    }
     inBuf.clear();
     outBuf.clear();
     outBuf.position(outBuf.capacity());

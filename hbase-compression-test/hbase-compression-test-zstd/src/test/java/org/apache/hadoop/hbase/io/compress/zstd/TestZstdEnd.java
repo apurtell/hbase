@@ -24,7 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.github.luben.zstd.Zstd;
+import com.github.luben.zstd.ZstdCompressCtx;
 import com.github.luben.zstd.ZstdDecompressCtx;
+import com.github.luben.zstd.ZstdDictCompress;
 import com.github.luben.zstd.ZstdDictDecompress;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -41,8 +43,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * The zstd-jni codec's decompressor frees every native resource it holds when it is ended, may be
- * ended more than once, and is not used again once ended.
+ * The zstd-jni codec's decompressor and compressor free every native resource they hold when they
+ * are ended, may be ended more than once, and are not used again once ended.
  */
 @Tag(SmallTests.TAG)
 public class TestZstdEnd {
@@ -100,6 +102,65 @@ public class TestZstdEnd {
     // lock taken after the refused load, and closing it would fail.
     ZstdDecompressCtx probe = new ZstdDecompressCtx();
     assertThrows(IllegalStateException.class, () -> probe.loadDict(dict));
+  }
+
+  private static void assertClosed(ZstdCompressCtx ctx) {
+    assertThrows(IllegalStateException.class, ctx::reset);
+  }
+
+  private static void assertClosed(ZstdDictCompress dict) {
+    // As for the decompression dictionary, the probe context is not closed
+    ZstdCompressCtx probe = new ZstdCompressCtx();
+    assertThrows(IllegalStateException.class, () -> probe.loadDict(dict));
+  }
+
+  @Test
+  public void testCompressorEnd() throws IOException {
+    byte[] v = data(300_000, 4);
+    for (boolean dictionary : new boolean[] { false, true }) {
+      ZstdCodec codec = codec(dictionary);
+      ZstdCompressor c = (ZstdCompressor) codec.createCompressor();
+      ByteArrayOutputStream baos = new ByteArrayOutputStream();
+      try (CompressionOutputStream out = codec.createOutputStream(baos, c)) {
+        out.write(v);
+      }
+      assertArrayEquals(v,
+        read(codec, (ZstdDecompressor) codec.createDecompressor(), baos.toByteArray()));
+      ZstdCompressCtx ctx = c.ctx;
+      ZstdDictCompress dict = c.dict;
+      assertEquals(dictionary, dict != null);
+      c.end();
+      assertClosed(ctx);
+      if (dictionary) {
+        assertClosed(dict);
+      }
+      // Ending twice, and the reset and reinit that follow an end, do nothing
+      c.end();
+      c.reset();
+      c.reinit(codec.getConf());
+      assertNull(c.dict);
+      // An ended compressor does not compress
+      assertThrows(IOException.class, () -> {
+        try (
+          CompressionOutputStream out = codec.createOutputStream(new ByteArrayOutputStream(), c)) {
+          out.write(v);
+        }
+      });
+    }
+  }
+
+  @Test
+  public void testReinitClosesReplacedCompressionDictionary() throws IOException {
+    // A dictionary the compressor replaces on reinit is closed once the context no longer uses it
+    ZstdCodec withDictionary = codec(true);
+    ZstdCodec plain = codec(false);
+    ZstdCompressor c = (ZstdCompressor) withDictionary.createCompressor();
+    ZstdDictCompress dict = c.dict;
+    assertNotNull(dict);
+    c.reinit(plain.getConf());
+    assertNull(c.dict);
+    assertClosed(dict);
+    c.end();
   }
 
   @Test
