@@ -148,8 +148,10 @@ public abstract class HBasePath {
   static HBasePath open(Algo algo, Impl impl, InputClass inputClass) throws Exception {
     Inputs.Input input = Inputs.get(inputClass);
     Compression.Algorithm algorithm = algo.getAlgorithm();
-    // Compress with the reference codec first
-    Configuration refConf = configure(algo, algo.getReferenceImpl());
+    // Compress with the reference codec first, or with Hadoop's for an implementation reading its
+    // output
+    Configuration refConf =
+      configure(algo, impl.readsHadoopOutput() ? Impl.HADOOP : algo.getReferenceImpl());
     HBasePath ref = create(algorithm, refConf, algorithm.reload(refConf), input);
     byte[][] refCompressed;
     try {

@@ -63,7 +63,7 @@ Options are passed as `--name=value`, lists separated by commas:
 |---|---|---|
 | `--suites` | `KERNEL,HBASE` | which benchmark classes to run |
 | `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_NEG5,ZSTD_1,ZSTD_3,ZSTD_9,BZIP2` |
-| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM,JAVA_FRAMES,JAVA_FRAMES_STREAM` |
+| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM,JAVA_FRAMES,JAVA_FRAMES_STREAM,JAVA_FROM_HADOOP,JAVA_FROM_HADOOP_STREAM` |
 | `--inputs` | all | input classes, see below |
 | `--directions` | both | `COMPRESS,DECOMPRESS` |
 | `--tiers` | the JVM's highest | tiers of the Java codecs to measure, `8,17,21`, each in its own forks |
@@ -95,6 +95,8 @@ Implementations:
 | JAVA_STREAM | the Java codec with its ByteBuff decompression turned off, so HFile blocks go through the stream path (HBase path only) |
 | JAVA_FRAMES | the Java Zstandard codec decompressing its own output, plain Zstandard frames, instead of the reference output (HBase path, ZSTD only); it compresses as JAVA does |
 | JAVA_FRAMES_STREAM | JAVA_FRAMES with ByteBuff decompression turned off (HBase path, ZSTD only) |
+| JAVA_FROM_HADOOP | the Java Zstandard codec decompressing the output of Hadoop's ZStandardCodec, which needs Hadoop's native library, instead of the reference output (HBase path, ZSTD only, decompression only) |
+| JAVA_FROM_HADOOP_STREAM | JAVA_FROM_HADOOP with ByteBuff decompression turned off |
 | JAVA_DIRECT | JAVA through its ByteBuffer API, with direct buffers on both sides (kernel only) |
 | JAVA_MIXED | JAVA through its byte array API, after setup has run it through both its byte array API and its direct buffer API for three seconds, so the measured code is compiled for both kinds of memory, as in a server that uses both (kernel only) |
 

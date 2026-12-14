@@ -56,17 +56,32 @@ public enum Impl {
    */
   JAVA_FRAMES,
   /** As {@link #JAVA_FRAMES}, with ByteBuff decompression turned off. HBase path, ZSTD only. */
-  JAVA_FRAMES_STREAM;
+  JAVA_FRAMES_STREAM,
+  /**
+   * HBase's Java Zstandard codec decompressing the output of Hadoop's ZStandardCodec, which needs
+   * Hadoop's native library, rather than the reference output. HBase path, ZSTD only; decompression
+   * only.
+   */
+  JAVA_FROM_HADOOP,
+  /** As {@link #JAVA_FROM_HADOOP}, with ByteBuff decompression turned off. */
+  JAVA_FROM_HADOOP_STREAM;
 
   /** Whether this is one of the ways of calling HBase's Java code. */
   public boolean isJava() {
     return this == JAVA || this == JAVA_DIRECT || this == JAVA_MIXED || this == JAVA_STREAM
-      || this == JAVA_FRAMES || this == JAVA_FRAMES_STREAM;
+      || this == JAVA_FRAMES || this == JAVA_FRAMES_STREAM || this == JAVA_FROM_HADOOP
+      || this == JAVA_FROM_HADOOP_STREAM;
+  }
+
+  /** Whether this decompresses the output of Hadoop's codec instead of the reference output. */
+  public boolean readsHadoopOutput() {
+    return this == JAVA_FROM_HADOOP || this == JAVA_FROM_HADOOP_STREAM;
   }
 
   /** Whether this is a codec with its ByteBuff decompression turned off. */
   public boolean isStream() {
-    return this == JNI_STREAM || this == JAVA_STREAM || this == JAVA_FRAMES_STREAM;
+    return this == JNI_STREAM || this == JAVA_STREAM || this == JAVA_FRAMES_STREAM
+      || this == JAVA_FROM_HADOOP_STREAM;
   }
 
   /** The codec class configured for an algorithm when measuring through Compression.Algorithm. */
@@ -76,6 +91,8 @@ public enum Impl {
       case JAVA_STREAM:
       case JAVA_FRAMES:
       case JAVA_FRAMES_STREAM:
+      case JAVA_FROM_HADOOP:
+      case JAVA_FROM_HADOOP_STREAM:
         switch (algo.getAlgorithm()) {
           case SNAPPY:
             return "org.apache.hadoop.hbase.io.compress.pure.SnappyCodec";
