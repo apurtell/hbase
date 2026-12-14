@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.SplittableRandom;
 import org.apache.hadoop.hbase.HBaseConfiguration;
@@ -91,42 +92,101 @@ public final class Inputs {
     }
   }
 
-  private static final Map<InputClass, Input> CACHE = new EnumMap<>(InputClass.class);
+  /** The variants generated so far of each input class, variant 0 first. */
+  private static final Map<InputClass, List<Input>> CACHE = new EnumMap<>(InputClass.class);
 
   private Inputs() {
   }
 
-  public static synchronized Input get(InputClass inputClass) {
-    return CACHE.computeIfAbsent(inputClass, Inputs::generate);
+  /** The input of a class: its variant 0. */
+  public static Input get(InputClass inputClass) {
+    return variants(inputClass, 1).get(0);
   }
 
-  private static Input generate(InputClass inputClass) {
+  /**
+   * The first {@code count} variants of an input class, variant 0 being {@link #get(InputClass)}.
+   * The variants of a class are distinct inputs of the same kind, generated in sequence from the
+   * same seeded source: successive HFile blocks of one file, the next values of the same WAL, the
+   * next cell blocks of the same rows, more random bytes, or another record repeated. Benchmarks
+   * that rotate through them keep the branch predictor from learning one input.
+   */
+  public static synchronized List<Input> variants(InputClass inputClass, int count) {
+    if (count < 1) {
+      throw new IllegalArgumentException("variants must be at least 1: " + count);
+    }
+    List<Input> list = CACHE.get(inputClass);
+    if (list == null || list.size() < count) {
+      list = generate(inputClass, count);
+      CACHE.put(inputClass, list);
+    }
+    return list.subList(0, count);
+  }
+
+  /** The total uncompressed size of the first {@code count} variants of an input class. */
+  public static long totalSize(InputClass inputClass, int count) {
+    long total = 0;
+    for (Input input : variants(inputClass, count)) {
+      total += input.getData().length;
+    }
+    return total;
+  }
+
+  private static List<Input> generate(InputClass inputClass, int count) {
+    List<Input> list = new ArrayList<>(count);
     switch (inputClass) {
       case BLOCK_KV:
-        return whole(inputClass, dataBlock());
-      case BLOCK_FAST_DIFF:
-        return whole(inputClass, encode(dataBlock(), DataBlockEncoding.FAST_DIFF));
-      case WAL_VALUES:
-        return walValues();
-      case RPC_CELL_BLOCK:
-        return cellBlock();
+      case BLOCK_FAST_DIFF: {
+        CellSource source = new CellSource(new SplittableRandom(SEED + 1), false);
+        for (int i = 0; i < count; i++) {
+          byte[] block = dataBlock(source);
+          list.add(whole(inputClass,
+            inputClass == InputClass.BLOCK_KV
+              ? block
+              : encode(block, DataBlockEncoding.FAST_DIFF)));
+        }
+        break;
+      }
+      case WAL_VALUES: {
+        CellSource source = new CellSource(new SplittableRandom(SEED + 2), true);
+        for (int i = 0; i < count; i++) {
+          list.add(walValues(source));
+        }
+        break;
+      }
+      case RPC_CELL_BLOCK: {
+        CellSource source = new CellSource(new SplittableRandom(SEED + 3), true);
+        for (int i = 0; i < count; i++) {
+          list.add(cellBlock(source));
+        }
+        break;
+      }
       case INCOMPRESSIBLE: {
-        byte[] b = new byte[BLOCK_SIZE];
-        fill(new SplittableRandom(SEED + 4), b);
-        return whole(inputClass, b);
+        SplittableRandom rnd = new SplittableRandom(SEED + 4);
+        for (int i = 0; i < count; i++) {
+          byte[] b = new byte[BLOCK_SIZE];
+          fill(rnd, b);
+          list.add(whole(inputClass, b));
+        }
+        break;
       }
       case REPETITIVE: {
-        byte[] record =
-          "t042/u0000001234,d:status,ACTIVE,1765500000000\n".getBytes(StandardCharsets.US_ASCII);
-        byte[] b = new byte[BLOCK_SIZE];
-        for (int i = 0; i < b.length; i++) {
-          b[i] = record[i % record.length];
+        for (int i = 0; i < count; i++) {
+          // Variant 0 repeats user 1234; each further variant another user, same record length
+          byte[] record =
+            String.format(Locale.ROOT, "t042/u%010d,d:status,ACTIVE,1765500000000\n", 1234 + i)
+              .getBytes(StandardCharsets.US_ASCII);
+          byte[] b = new byte[BLOCK_SIZE];
+          for (int j = 0; j < b.length; j++) {
+            b[j] = record[j % record.length];
+          }
+          list.add(whole(inputClass, b));
         }
-        return whole(inputClass, b);
+        break;
       }
       default:
         throw new IllegalArgumentException(inputClass.toString());
     }
+    return list;
   }
 
   private static Input whole(InputClass inputClass, byte[] data) {
@@ -146,13 +206,12 @@ public final class Inputs {
   }
 
   /**
-   * Cells appended in the unencoded HFile v3 layout until the block reaches the block size, as the
-   * writer finishes a block once its size reaches the configured block size. Every cell is in the
-   * same family, as in a store file. The memstore timestamp is written as zero, as it is in files
-   * written by a compaction.
+   * The next cells of the source, appended in the unencoded HFile v3 layout until the block reaches
+   * the block size, as the writer finishes a block once its size reaches the configured block size.
+   * Every cell is in the same family, as in a store file. The memstore timestamp is written as
+   * zero, as it is in files written by a compaction.
    */
-  static byte[] dataBlock() {
-    CellSource source = new CellSource(new SplittableRandom(SEED + 1), false);
+  static byte[] dataBlock(CellSource source) {
     ByteArrayOutputStream baos = new ByteArrayOutputStream(BLOCK_SIZE + 4096);
     DataOutputStream out = new DataOutputStream(baos);
     try {
@@ -177,8 +236,7 @@ public final class Inputs {
     return Arrays.copyOfRange(withHeader, HConstants.HFILEBLOCK_HEADER_SIZE, withHeader.length);
   }
 
-  private static Input walValues() {
-    CellSource source = new CellSource(new SplittableRandom(SEED + 2), true);
+  private static Input walValues(CellSource source) {
     ByteArrayOutputStream baos = new ByteArrayOutputStream(WAL_VALUES_SIZE + 4096);
     List<Integer> bounds = new ArrayList<>();
     bounds.add(0);
@@ -190,8 +248,7 @@ public final class Inputs {
     return new Input(InputClass.WAL_VALUES, baos.toByteArray(), toArray(bounds));
   }
 
-  private static Input cellBlock() {
-    CellSource source = new CellSource(new SplittableRandom(SEED + 3), true);
+  private static Input cellBlock(CellSource source) {
     ByteArrayOutputStream baos = new ByteArrayOutputStream(CELL_BLOCK_SIZE + 4096);
     DataOutputStream out = new DataOutputStream(baos);
     List<Integer> bounds = new ArrayList<>();

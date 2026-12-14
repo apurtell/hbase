@@ -56,6 +56,13 @@ public class HBasePathBenchmark {
   @Param({ Tiers.DEFAULT })
   public String tier;
 
+  /**
+   * How many distinct inputs of the class an operation goes through, see {@link Inputs#variants}.
+   * With one, the default, an operation handles the one input.
+   */
+  @Param({ "1" })
+  public int variants;
+
   private HBasePath path;
   private boolean canCompress;
 
@@ -64,7 +71,7 @@ public class HBasePathBenchmark {
     Tiers.force(tier);
     Algo algo = Algo.valueOf(algorithm);
     Impl i = Impl.valueOf(impl);
-    path = HBasePath.open(algo, i, InputClass.valueOf(input));
+    path = HBasePath.open(algo, i, InputClass.valueOf(input), variants);
     canCompress = HBasePath.canCompress(algo, i);
   }
 

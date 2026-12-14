@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.List;
 import org.apache.commons.io.IOUtils;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
@@ -60,6 +61,9 @@ import org.apache.yetus.audience.InterfaceAudience;
  * <li>RPC cell blocks go through a codec stream created for each block, with pooled compressors and
  * decompressors, as the RPC cell block builder does.</li>
  * </ul>
+ * A path may hold several variants of its input class (see {@link Inputs#variants}): each operation
+ * then compresses, or decompresses, every variant in turn, through the same contexts, streams and
+ * output buffers, as successive blocks, values or cell blocks would go.
  */
 @InterfaceAudience.Private
 public abstract class HBasePath {
@@ -70,16 +74,28 @@ public abstract class HBasePath {
   protected final Compression.Algorithm algorithm;
   protected final Configuration conf;
   protected final CompressionCodec codec;
-  protected final Inputs.Input input;
-  protected final byte[] data;
+  protected final List<Inputs.Input> inputs;
+  protected final int variants;
+  /** The largest uncompressed size of the variants. */
+  protected final int maxLength;
 
   protected HBasePath(Compression.Algorithm algorithm, Configuration conf, CompressionCodec codec,
-    Inputs.Input input) {
+    List<Inputs.Input> inputs) {
     this.algorithm = algorithm;
     this.conf = conf;
     this.codec = codec;
-    this.input = input;
-    this.data = input.getData();
+    this.inputs = inputs;
+    this.variants = inputs.size();
+    int max = 0;
+    for (Inputs.Input in : inputs) {
+      max = Math.max(max, in.getData().length);
+    }
+    this.maxLength = max;
+  }
+
+  /** The uncompressed data of a variant. */
+  protected byte[] data(int variant) {
+    return inputs.get(variant).getData();
   }
 
   /**
@@ -150,14 +166,20 @@ public abstract class HBasePath {
    * reproduce the input.
    */
   static HBasePath open(Algo algo, Impl impl, InputClass inputClass) throws Exception {
-    Inputs.Input input = Inputs.get(inputClass);
+    return open(algo, impl, inputClass, 1);
+  }
+
+  /** As {@link #open(Algo, Impl, InputClass)}, with the first {@code variants} of the class. */
+  static HBasePath open(Algo algo, Impl impl, InputClass inputClass, int variants)
+    throws Exception {
+    List<Inputs.Input> input = Inputs.variants(inputClass, variants);
     Compression.Algorithm algorithm = algo.getAlgorithm();
     // Compress with the reference codec first, or with Hadoop's for an implementation reading its
     // output
     Configuration refConf =
       configure(algo, impl.readsHadoopOutput() ? Impl.HADOOP : algo.getReferenceImpl());
     HBasePath ref = create(algorithm, refConf, algorithm.reload(refConf), input);
-    byte[][] refCompressed;
+    byte[][][] refCompressed;
     try {
       refCompressed = ref.compressForDecompression();
     } finally {
@@ -168,12 +190,10 @@ public abstract class HBasePath {
     boolean ownFormat = writesOwnFormat(algo, impl);
     if (!ownFormat) {
       path.setCompressed(refCompressed);
-      path.decompress();
       path.checkOutput("decompression of the reference output");
     }
     if (canCompress(algo, impl)) {
       path.setCompressed(path.compressForDecompression());
-      path.decompress();
       path.checkOutput("decompression of this codec's output");
       if (!ownFormat) {
         path.setCompressed(refCompressed);
@@ -183,8 +203,8 @@ public abstract class HBasePath {
   }
 
   private static HBasePath create(Compression.Algorithm algorithm, Configuration conf,
-    CompressionCodec codec, Inputs.Input input) {
-    switch (input.getInputClass().getPath()) {
+    CompressionCodec codec, List<Inputs.Input> input) {
+    switch (input.get(0).getInputClass().getPath()) {
       case HFILE_BLOCK:
         return new HFileBlockPath(algorithm, conf, codec, input);
       case WAL_VALUES:
@@ -192,54 +212,102 @@ public abstract class HBasePath {
       case CELL_BLOCK:
         return new CellBlockPath(algorithm, conf, codec, input);
       default:
-        throw new IllegalArgumentException(input.getInputClass().toString());
+        throw new IllegalArgumentException(input.get(0).getInputClass().toString());
     }
   }
 
-  /** Compresses the input once and returns the total compressed size. The benchmarked operation. */
-  public abstract int compress() throws IOException;
+  /**
+   * Compresses each variant once and returns the total compressed size. The benchmarked operation.
+   */
+  public int compress() throws IOException {
+    if (variants == 1) {
+      return compress(0);
+    }
+    int total = 0;
+    for (int v = 0; v < variants; v++) {
+      total += compress(v);
+    }
+    return total;
+  }
 
   /**
-   * Decompresses the data given to {@link #setCompressed(byte[][])} and returns the decompressed
-   * size. The benchmarked operation.
+   * Decompresses each variant's data given to {@link #setCompressed(byte[][][])} and returns the
+   * total decompressed size. The benchmarked operation.
    */
-  public abstract int decompress() throws IOException;
+  public int decompress() throws IOException {
+    if (variants == 1) {
+      return decompress(0);
+    }
+    int total = 0;
+    for (int v = 0; v < variants; v++) {
+      total += decompress(v);
+    }
+    return total;
+  }
 
-  /** Compresses the input once and returns it in the form {@link #setCompressed} takes. */
-  abstract byte[][] compressForDecompression() throws IOException;
+  /** Compresses a variant once and returns its compressed size. */
+  abstract int compress(int variant) throws IOException;
 
-  /** Sets the compressed data {@link #decompress()} reads. */
-  abstract void setCompressed(byte[][] compressed);
+  /** Decompresses a variant's compressed data and returns its decompressed size. */
+  abstract int decompress(int variant) throws IOException;
 
-  /** The output of the last {@link #decompress()}. */
+  /**
+   * Compresses each variant once and returns, for each, its compressed data in the form
+   * {@link #setCompressed} takes.
+   */
+  byte[][][] compressForDecompression() throws IOException {
+    byte[][][] result = new byte[variants][][];
+    for (int v = 0; v < variants; v++) {
+      result[v] = compressForDecompression(v);
+    }
+    return result;
+  }
+
+  /** Compresses a variant once and returns its compressed data, in one or more segments. */
+  abstract byte[][] compressForDecompression(int variant) throws IOException;
+
+  /** Sets the compressed data of every variant, which {@link #decompress()} reads. */
+  abstract void setCompressed(byte[][][] compressed);
+
+  /** The output of the last {@link #decompress(int)}. */
   abstract byte[] lastOutput();
 
   /** Returns pooled resources. */
   abstract void close();
 
-  private void checkOutput(String what) {
-    if (!Arrays.equals(data, lastOutput())) {
-      throw new IllegalStateException("Check failed for " + algorithm + " "
-        + codec.getClass().getName() + " " + input.getInputClass() + ": " + what);
+  /** Decompresses each variant in turn and checks its output. */
+  private void checkOutput(String what) throws IOException {
+    for (int v = 0; v < variants; v++) {
+      decompress(v);
+      if (!Arrays.equals(data(v), lastOutput())) {
+        throw new IllegalStateException(
+          "Check failed for " + algorithm + " " + codec.getClass().getName() + " "
+            + inputs.get(0).getInputClass() + " variant " + v + ": " + what);
+      }
     }
   }
 
   /** HFile data block compression and decompression. */
   static final class HFileBlockPath extends HBasePath {
     private static final int HEADER_SIZE = HConstants.HFILEBLOCK_HEADER_SIZE;
-    private final byte[] withHeader;
+    private final byte[][] withHeader;
     private final HFileBlockDefaultEncodingContext encodingContext;
     private final HFileBlockDefaultDecodingContext decodingContext;
     private final ByteBuff outBuff;
-    private ByteBuff inBuff;
-    private int compressedSize;
+    private ByteBuff[] inBuff;
+    private int[] compressedSize;
+    private int lastVariant;
 
     HFileBlockPath(Compression.Algorithm algorithm, Configuration conf, CompressionCodec codec,
-      Inputs.Input input) {
+      List<Inputs.Input> input) {
       super(algorithm, conf, codec, input);
       // The block writer passes the block with room for the header in front of it
-      withHeader = new byte[HEADER_SIZE + data.length];
-      System.arraycopy(data, 0, withHeader, HEADER_SIZE, data.length);
+      withHeader = new byte[variants][];
+      for (int v = 0; v < variants; v++) {
+        byte[] data = data(v);
+        withHeader[v] = new byte[HEADER_SIZE + data.length];
+        System.arraycopy(data, 0, withHeader[v], HEADER_SIZE, data.length);
+      }
       HFileContext context =
         new HFileContextBuilder(Inputs.blockLayoutContext()).withCompression(algorithm)
           .withDecompressionContext(algorithm.getHFileDecompressionContextForConfiguration(conf))
@@ -247,45 +315,54 @@ public abstract class HBasePath {
       encodingContext = new HFileBlockDefaultEncodingContext(conf, DataBlockEncoding.NONE,
         HConstants.HFILEBLOCK_DUMMY_HEADER, context);
       decodingContext = new HFileBlockDefaultDecodingContext(conf, context);
-      outBuff = new SingleByteBuff(ByteBuffer.allocateDirect(data.length));
+      outBuff = new SingleByteBuff(ByteBuffer.allocateDirect(maxLength));
     }
 
     @Override
-    public int compress() throws IOException {
-      return encodingContext.compressAndEncrypt(withHeader, 0, withHeader.length).getLength()
-        - HEADER_SIZE;
+    int compress(int variant) throws IOException {
+      byte[] w = withHeader[variant];
+      return encodingContext.compressAndEncrypt(w, 0, w.length).getLength() - HEADER_SIZE;
     }
 
     @Override
-    byte[][] compressForDecompression() throws IOException {
-      Bytes b = encodingContext.compressAndEncrypt(withHeader, 0, withHeader.length);
+    byte[][] compressForDecompression(int variant) throws IOException {
+      byte[] w = withHeader[variant];
+      Bytes b = encodingContext.compressAndEncrypt(w, 0, w.length);
       return new byte[][] {
         Arrays.copyOfRange(b.get(), b.getOffset() + HEADER_SIZE, b.getOffset() + b.getLength()) };
     }
 
     @Override
-    void setCompressed(byte[][] compressed) {
-      byte[] c = compressed[0];
-      ByteBuffer bb = ByteBuffer.allocateDirect(c.length);
-      bb.put(c);
-      bb.flip();
-      inBuff = new SingleByteBuff(bb);
-      compressedSize = c.length;
+    void setCompressed(byte[][][] compressed) {
+      inBuff = new ByteBuff[variants];
+      compressedSize = new int[variants];
+      for (int v = 0; v < variants; v++) {
+        byte[] c = compressed[v][0];
+        ByteBuffer bb = ByteBuffer.allocateDirect(c.length);
+        bb.put(c);
+        bb.flip();
+        inBuff[v] = new SingleByteBuff(bb);
+        compressedSize[v] = c.length;
+      }
     }
 
     @Override
-    public int decompress() throws IOException {
-      inBuff.position(0).limit(compressedSize);
-      outBuff.position(0).limit(data.length);
-      decodingContext.prepareDecoding(compressedSize, data.length, outBuff, inBuff);
-      return data.length;
+    int decompress(int variant) throws IOException {
+      int length = withHeader[variant].length - HEADER_SIZE;
+      ByteBuff in = inBuff[variant];
+      in.position(0).limit(compressedSize[variant]);
+      outBuff.position(0).limit(length);
+      decodingContext.prepareDecoding(compressedSize[variant], length, outBuff, in);
+      lastVariant = variant;
+      return length;
     }
 
     @Override
     byte[] lastOutput() {
-      byte[] out = new byte[data.length];
+      int length = withHeader[lastVariant].length - HEADER_SIZE;
+      byte[] out = new byte[length];
       ByteBuffer bb = outBuff.nioByteBuffers()[0].duplicate();
-      bb.position(0).limit(data.length);
+      bb.position(0).limit(length);
       bb.get(out);
       return out;
     }
@@ -298,7 +375,7 @@ public abstract class HBasePath {
 
   /** WAL value compression: one stream for many values, flushed after each value. */
   static final class WalValuePath extends HBasePath {
-    private final int[] bounds;
+    private final int[][] bounds;
     private final Compressor compressor;
     private final ByteArrayOutputStream lowerOut = new ByteArrayOutputStream();
     private final OutputStream compressedOut;
@@ -306,13 +383,17 @@ public abstract class HBasePath {
     private final SegmentInputStream lowerIn = new SegmentInputStream();
     private InputStream compressedIn;
     private final byte[] output;
-    private byte[][] segments;
+    private byte[][][] segments;
+    private int lastVariant;
 
     WalValuePath(Compression.Algorithm algorithm, Configuration conf, CompressionCodec codec,
-      Inputs.Input input) {
+      List<Inputs.Input> input) {
       super(algorithm, conf, codec, input);
-      bounds = input.getBoundaries();
-      output = new byte[data.length];
+      bounds = new int[variants][];
+      for (int v = 0; v < variants; v++) {
+        bounds[v] = input.get(v).getBoundaries();
+      }
+      output = new byte[maxLength];
       try {
         compressor = algorithm.getCompressor();
         compressedOut = algorithm.createCompressionStream(lowerOut, compressor, WAL_IO_BUFFER_SIZE);
@@ -325,7 +406,9 @@ public abstract class HBasePath {
     }
 
     @Override
-    public int compress() throws IOException {
+    int compress(int variant) throws IOException {
+      byte[] data = data(variant);
+      int[] bounds = this.bounds[variant];
       int total = 0;
       for (int i = 0; i < bounds.length - 1; i++) {
         compressedOut.write(data, bounds[i], bounds[i + 1] - bounds[i]);
@@ -339,7 +422,10 @@ public abstract class HBasePath {
     }
 
     @Override
-    byte[][] compressForDecompression() throws IOException {
+    byte[][] compressForDecompression(int variant) throws IOException {
+      // The variants continue the same stream, as further values of the same WAL
+      byte[] data = data(variant);
+      int[] bounds = this.bounds[variant];
       byte[][] result = new byte[bounds.length - 1][];
       for (int i = 0; i < result.length; i++) {
         compressedOut.write(data, bounds[i], bounds[i + 1] - bounds[i]);
@@ -351,7 +437,7 @@ public abstract class HBasePath {
     }
 
     @Override
-    void setCompressed(byte[][] compressed) {
+    void setCompressed(byte[][][] compressed) {
       if (segments != null && segments != compressed) {
         // Values from another writer are another WAL file, which the WAL reads with a new stream.
         // A codec may detect the format of the data once per stream, so the stream is not reused.
@@ -366,7 +452,9 @@ public abstract class HBasePath {
     }
 
     @Override
-    public int decompress() throws IOException {
+    int decompress(int variant) throws IOException {
+      byte[][] segments = this.segments[variant];
+      int[] bounds = this.bounds[variant];
       for (int i = 0; i < segments.length; i++) {
         lowerIn.reset(segments[i]);
         IOUtils.readFully(compressedIn, output, bounds[i], bounds[i + 1] - bounds[i]);
@@ -375,12 +463,13 @@ public abstract class HBasePath {
           IOUtils.skipFully(lowerIn, 4);
         }
       }
-      return data.length;
+      lastVariant = variant;
+      return bounds[bounds.length - 1];
     }
 
     @Override
     byte[] lastOutput() {
-      return output;
+      return Arrays.copyOf(output, data(lastVariant).length);
     }
 
     @Override
@@ -434,20 +523,25 @@ public abstract class HBasePath {
 
   /** RPC cell block compression: a codec stream per block, pooled compressors. */
   static final class CellBlockPath extends HBasePath {
-    private final int[] bounds;
+    private final int[][] bounds;
     private final ByteArrayOutputStream blockOut;
-    private byte[] compressed;
+    private byte[][] compressed;
     private byte[] output;
 
     CellBlockPath(Compression.Algorithm algorithm, Configuration conf, CompressionCodec codec,
-      Inputs.Input input) {
+      List<Inputs.Input> input) {
       super(algorithm, conf, codec, input);
-      bounds = input.getBoundaries();
-      blockOut = new ByteArrayOutputStream(data.length * 2);
+      bounds = new int[variants][];
+      for (int v = 0; v < variants; v++) {
+        bounds[v] = input.get(v).getBoundaries();
+      }
+      blockOut = new ByteArrayOutputStream(maxLength * 2);
     }
 
     @Override
-    public int compress() throws IOException {
+    int compress(int variant) throws IOException {
+      byte[] data = data(variant);
+      int[] bounds = this.bounds[variant];
       if (codec instanceof Configurable) {
         ((Configurable) codec).setConf(conf);
       }
@@ -473,18 +567,22 @@ public abstract class HBasePath {
     }
 
     @Override
-    byte[][] compressForDecompression() throws IOException {
-      compress();
+    byte[][] compressForDecompression(int variant) throws IOException {
+      compress(variant);
       return new byte[][] { blockOut.toByteArray() };
     }
 
     @Override
-    void setCompressed(byte[][] c) {
-      compressed = c[0];
+    void setCompressed(byte[][][] c) {
+      compressed = new byte[variants][];
+      for (int v = 0; v < variants; v++) {
+        compressed[v] = c[v][0];
+      }
     }
 
     @Override
-    public int decompress() throws IOException {
+    int decompress(int variant) throws IOException {
+      byte[] compressed = this.compressed[variant];
       if (codec instanceof Configurable) {
         ((Configurable) codec).setConf(conf);
       }

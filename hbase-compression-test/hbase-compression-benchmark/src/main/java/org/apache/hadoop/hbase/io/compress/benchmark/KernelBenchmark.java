@@ -20,6 +20,7 @@ package org.apache.hadoop.hbase.io.compress.benchmark;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.apache.yetus.audience.InterfaceAudience;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -45,6 +46,11 @@ import org.openjdk.jmh.annotations.State;
  * {@link Impl#JAVA_MIXED}, setup first runs the Java code alternately through its byte array API
  * and through its ByteBuffer API with direct buffers, so that the code measured afterwards on byte
  * arrays has been compiled for both kinds of memory.
+ * <p>
+ * With {@link #variants} above one, an operation compresses, or decompresses, each of that many
+ * distinct inputs of the class in turn (see {@link Inputs#variants}), so that the branch predictor
+ * cannot learn one input; throughput is then computed from their total size. With one, the default,
+ * an operation handles the one input, as before the parameter existed.
  */
 @InterfaceAudience.Private
 @State(Scope.Thread)
@@ -66,11 +72,23 @@ public class KernelBenchmark {
   @Param({ Tiers.DEFAULT })
   public String tier;
 
+  /**
+   * How many distinct inputs of the class an operation goes through, see {@link Inputs#variants}.
+   */
+  @Param({ "1" })
+  public int variants;
+
   private KernelCodec codec;
   private byte[] data;
   private byte[] compressBuffer;
   private byte[] referenceCompressed;
   private byte[] decompressBuffer;
+
+  // Variants 1 and up, when there is more than one; variant 0 is in the fields above
+  private byte[][] variantData;
+  private byte[][] variantReferenceCompressed;
+  private ByteBuffer[] variantDirectData;
+  private ByteBuffer[] variantDirectReferenceCompressed;
 
   private KernelCodec.DirectJavaKernel direct;
   private ByteBuffer directData;
@@ -87,21 +105,37 @@ public class KernelBenchmark {
     Algo algo = Algo.valueOf(algorithm);
     Impl theImpl = Impl.valueOf(impl);
     codec = KernelCodec.create(algo, theImpl);
-    data = Inputs.get(InputClass.valueOf(input)).getData();
+    List<Inputs.Input> inputs = Inputs.variants(InputClass.valueOf(input), variants);
+    data = inputs.get(0).getData();
     referenceCompressed = referenceCompress(algo, data);
-    decompressBuffer = new byte[data.length];
-    int n = codec.decompress(referenceCompressed, referenceCompressed.length, decompressBuffer,
-      decompressBuffer.length);
-    check(n == data.length && Arrays.equals(data, decompressBuffer),
-      "decompression of the reference output");
+    variantData = new byte[variants][];
+    variantReferenceCompressed = new byte[variants][];
+    int maxLength = 0;
+    for (int v = 0; v < variants; v++) {
+      variantData[v] = v == 0 ? data : inputs.get(v).getData();
+      variantReferenceCompressed[v] =
+        v == 0 ? referenceCompressed : referenceCompress(algo, variantData[v]);
+      maxLength = Math.max(maxLength, variantData[v].length);
+    }
+    decompressBuffer = new byte[maxLength];
+    for (int v = 0; v < variants; v++) {
+      byte[] d = variantData[v];
+      byte[] rc = variantReferenceCompressed[v];
+      int n = codec.decompress(rc, rc.length, decompressBuffer, d.length);
+      check(n == d.length && Arrays.equals(d, 0, d.length, decompressBuffer, 0, n),
+        "decompression of the reference output of variant " + v);
+    }
     if (codec.canCompress()) {
-      compressBuffer = new byte[codec.maxCompressedLength(data.length)];
-      int c = codec.compress(data, data.length, compressBuffer);
+      compressBuffer = new byte[codec.maxCompressedLength(maxLength)];
       KernelCodec reference = KernelCodec.create(algo, algo.getReferenceImpl());
-      byte[] check = new byte[data.length];
-      int m = reference.decompress(compressBuffer, c, check, check.length);
-      check(m == data.length && Arrays.equals(data, check),
-        "reference decompression of this output");
+      for (int v = 0; v < variants; v++) {
+        byte[] d = variantData[v];
+        int c = codec.compress(d, d.length, compressBuffer);
+        byte[] check = new byte[d.length];
+        int m = reference.decompress(compressBuffer, c, check, check.length);
+        check(m == d.length && Arrays.equals(d, check),
+          "reference decompression of this output of variant " + v);
+      }
     }
     if (theImpl == Impl.JAVA_DIRECT) {
       direct = (KernelCodec.DirectJavaKernel) codec;
@@ -124,26 +158,36 @@ public class KernelBenchmark {
 
   /** Direct buffers with the same contents as the arrays, checked through the kernel. */
   private void setupDirect(KernelCodec.DirectJavaKernel kernel) throws IOException {
-    directData = KernelCodec.DirectJavaKernel.direct(data, data.length);
-    directReferenceCompressed =
-      KernelCodec.DirectJavaKernel.direct(referenceCompressed, referenceCompressed.length);
-    directDecompressBuffer = ByteBuffer.allocateDirect(data.length);
-    int n = kernel.decompress(directReferenceCompressed, directDecompressBuffer);
-    byte[] out = new byte[n];
-    directDecompressBuffer.flip();
-    directDecompressBuffer.get(out);
-    check(Arrays.equals(data, out), "direct buffer decompression of the reference output");
+    variantDirectData = new ByteBuffer[variants];
+    variantDirectReferenceCompressed = new ByteBuffer[variants];
+    directDecompressBuffer = ByteBuffer.allocateDirect(decompressBuffer.length);
     if (compressBuffer != null) {
       directCompressBuffer = ByteBuffer.allocateDirect(compressBuffer.length);
-      int c = kernel.compress(directData, directCompressBuffer);
-      byte[] compressed = new byte[c];
-      directCompressBuffer.flip();
-      directCompressBuffer.get(compressed);
-      byte[] arrayCompressed =
-        Arrays.copyOf(compressBuffer, codec.compress(data, data.length, compressBuffer));
-      check(Arrays.equals(arrayCompressed, compressed),
-        "direct buffer compression matches byte array compression");
     }
+    for (int v = 0; v < variants; v++) {
+      byte[] d = variantData[v];
+      byte[] rc = variantReferenceCompressed[v];
+      variantDirectData[v] = KernelCodec.DirectJavaKernel.direct(d, d.length);
+      variantDirectReferenceCompressed[v] = KernelCodec.DirectJavaKernel.direct(rc, rc.length);
+      int n = kernel.decompress(variantDirectReferenceCompressed[v], directDecompressBuffer);
+      byte[] out = new byte[n];
+      directDecompressBuffer.flip();
+      directDecompressBuffer.get(out);
+      check(Arrays.equals(d, out),
+        "direct buffer decompression of the reference output of variant " + v);
+      if (compressBuffer != null) {
+        int c = kernel.compress(variantDirectData[v], directCompressBuffer);
+        byte[] compressed = new byte[c];
+        directCompressBuffer.flip();
+        directCompressBuffer.get(compressed);
+        byte[] arrayCompressed =
+          Arrays.copyOf(compressBuffer, codec.compress(d, d.length, compressBuffer));
+        check(Arrays.equals(arrayCompressed, compressed),
+          "direct buffer compression matches byte array compression for variant " + v);
+      }
+    }
+    directData = variantDirectData[0];
+    directReferenceCompressed = variantDirectReferenceCompressed[0];
   }
 
   /** Compresses an input with the algorithm's reference implementation. */
@@ -166,18 +210,50 @@ public class KernelBenchmark {
     if (compressBuffer == null) {
       throw new UnsupportedOperationException(codec.describe());
     }
+    if (variants > 1) {
+      return compressVariants();
+    }
     if (direct != null) {
       return direct.compress(directData, directCompressBuffer);
     }
     return codec.compress(data, data.length, compressBuffer);
   }
 
+  private int compressVariants() throws IOException {
+    int total = 0;
+    for (int v = 0; v < variants; v++) {
+      if (direct != null) {
+        total += direct.compress(variantDirectData[v], directCompressBuffer);
+      } else {
+        byte[] d = variantData[v];
+        total += codec.compress(d, d.length, compressBuffer);
+      }
+    }
+    return total;
+  }
+
   @Benchmark
   public int decompress() throws IOException {
+    if (variants > 1) {
+      return decompressVariants();
+    }
     if (direct != null) {
       return direct.decompress(directReferenceCompressed, directDecompressBuffer);
     }
     return codec.decompress(referenceCompressed, referenceCompressed.length, decompressBuffer,
       decompressBuffer.length);
+  }
+
+  private int decompressVariants() throws IOException {
+    int total = 0;
+    for (int v = 0; v < variants; v++) {
+      if (direct != null) {
+        total += direct.decompress(variantDirectReferenceCompressed[v], directDecompressBuffer);
+      } else {
+        byte[] rc = variantReferenceCompressed[v];
+        total += codec.decompress(rc, rc.length, decompressBuffer, variantData[v].length);
+      }
+    }
+    return total;
   }
 }

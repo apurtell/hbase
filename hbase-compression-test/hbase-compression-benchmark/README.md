@@ -71,6 +71,7 @@ Options are passed as `--name=value`, lists separated by commas:
 | `--warmup-iterations`, `--warmup-time` | 4, 1000 ms | JMH warmup |
 | `--iterations`, `--time` | 5, 1000 ms | JMH measurement |
 | `--jvm-args` | `-Xms1g,-Xmx1g` | options for the forked JVMs |
+| `--variants` | 1 | how many distinct inputs of each class one operation goes through, one or more counts, see below |
 | `--prof` | none | JMH profilers separated by `+`, each a name with its options after a colon as on JMH's command line, for example `gc`, `stack`, `perfnorm+perfasm:top=5` or `async:libPath=/path/to/libasyncProfiler.so;event=cycles` |
 | `--output` | `target/benchmark-results` | where to write results |
 | `--echo` | off | also print the CSV and JSON to standard output |
@@ -148,6 +149,27 @@ every run. Nothing is downloaded. See `Inputs.java`.
 | RPC_CELL_BLOCK | ~4 KiB | Cells of a few rows over three families, in KeyValueCodec framing. |
 | INCOMPRESSIBLE | 64 KiB | Uniformly random bytes. |
 | REPETITIVE | 64 KiB | One 47-byte text record repeated. |
+
+### Variants
+
+By default an operation compresses or decompresses one input, the same one
+every time. A decoder's branches then follow the same pattern on every
+operation, and the branch predictor can learn the whole input, which flatters
+decoders whose branches depend on the data. With `--variants=N` each operation
+goes through N distinct inputs of the class in turn, through the same codec
+objects, contexts, streams and output buffers, and throughput is computed from
+their total size. The variants of a class are generated in sequence from the
+same seeded source: successive HFile blocks of one file (and their FAST_DIFF
+encodings), further values of the same WAL, further cell blocks of the same
+rows, more random bytes, or another record repeated. Variant 0 is the input of
+the default mode. On the HBase path the WAL variants are written through the
+same compression stream and read through the same decompression stream, as one
+longer WAL would be.
+
+Choose N so that the compressed inputs plus one output buffer stay within the
+L2 cache (for example 16 for the 64 KiB inputs, about 400 KB of ZSTD_1 data
+plus a 64 KiB output), so that the mode measures branch prediction rather than
+cache misses.
 
 The cells have row keys with a long shared prefix (`t042/u0001234567`),
 timestamps that mostly agree within a row, and values of mixed types and sizes:

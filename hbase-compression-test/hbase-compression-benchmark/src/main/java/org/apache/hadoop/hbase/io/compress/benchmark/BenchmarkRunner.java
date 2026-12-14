@@ -61,6 +61,9 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * <li>--forks, --warmup-iterations, --iterations: counts (defaults 2, 4, 5)</li>
  * <li>--warmup-time, --time: milliseconds per iteration (defaults 1000, 1000)</li>
  * <li>--jvm-args: arguments for the forked JVMs (default -Xms1g,-Xmx1g)</li>
+ * <li>--variants: how many distinct inputs of each class an operation goes through, see
+ * {@link Inputs#variants}, one or more counts (default 1); throughput is computed from their total
+ * size</li>
  * <li>--prof: JMH profilers separated by '+', each a name with optional options after a colon, for
  * example gc, stack, perfnorm or perfasm:top=5</li>
  * <li>--output: directory for the results (default target/benchmark-results)</li>
@@ -101,6 +104,7 @@ public final class BenchmarkRunner {
   private final List<InputClass> inputs;
   private final List<Direction> directions;
   private final String[] tiers;
+  private final String[] variants;
   private final File outputDir;
 
   /** What loaded, keyed by suite and algorithm and implementation; value is a description. */
@@ -128,6 +132,7 @@ public final class BenchmarkRunner {
     inputs = list("inputs", InputClass.class);
     directions = list("directions", Direction.class);
     tiers = options.getOrDefault("tiers", Tiers.DEFAULT).split(",");
+    variants = options.getOrDefault("variants", "1").split(",");
     outputDir = new File(options.getOrDefault("output", "target/benchmark-results"));
   }
 
@@ -310,7 +315,7 @@ public final class BenchmarkRunner {
           + Pattern.quote(run.suite.benchmarkClass.getName() + "." + run.direction.method()) + "$")
         .param("algorithm", run.algo.name()).param("impl", run.impl.name())
         .param("input", run.inputs.stream().map(Enum::name).toArray(String[]::new))
-        .param("tier", tiers).forks(intOption("forks", 2))
+        .param("tier", tiers).param("variants", variants).forks(intOption("forks", 2))
         .warmupIterations(intOption("warmup-iterations", 4))
         .warmupTime(TimeValue.milliseconds(intOption("warmup-time", 1000)))
         .measurementIterations(intOption("iterations", 5))
@@ -351,6 +356,7 @@ public final class BenchmarkRunner {
   /** One measured row, in MB/s of uncompressed data. */
   private static final class Row {
     final String tier;
+    final int variants;
     final Suite suite;
     final Algo algo;
     final Impl impl;
@@ -359,9 +365,10 @@ public final class BenchmarkRunner {
     final double mbps;
     final double errorMbps;
 
-    Row(String tier, Suite suite, Algo algo, Impl impl, InputClass input, Direction direction,
-      double mbps, double errorMbps) {
+    Row(String tier, int variants, Suite suite, Algo algo, Impl impl, InputClass input,
+      Direction direction, double mbps, double errorMbps) {
       this.tier = tier;
+      this.variants = variants;
       this.suite = suite;
       this.algo = algo;
       this.impl = impl;
@@ -383,13 +390,14 @@ public final class BenchmarkRunner {
       Algo algo = Algo.valueOf(r.getParams().getParam("algorithm"));
       Impl impl = Impl.valueOf(r.getParams().getParam("impl"));
       InputClass input = InputClass.valueOf(r.getParams().getParam("input"));
-      double bytes = Inputs.get(input).getData().length;
+      int v = Integer.parseInt(r.getParams().getParam("variants"));
+      double bytes = Inputs.totalSize(input, v);
       double score = r.getPrimaryResult().getScore();
       double error = r.getPrimaryResult().getScoreError();
       if (Double.isNaN(error)) {
         error = 0;
       }
-      rows.add(new Row(r.getParams().getParam("tier"), suite, algo, impl, input, direction,
+      rows.add(new Row(r.getParams().getParam("tier"), v, suite, algo, impl, input, direction,
         score * bytes / 1e6, error * bytes / 1e6));
     }
     return rows;
@@ -405,11 +413,12 @@ public final class BenchmarkRunner {
 
   private String csv(List<Row> rows) {
     StringBuilder sb = new StringBuilder("tier,suite,algorithm,impl,input,direction,mb_per_s,"
-      + "error_mb_per_s,uncompressed_bytes,ratio\n");
+      + "error_mb_per_s,uncompressed_bytes,ratio,variants\n");
     for (Row r : rows) {
-      sb.append(String.format(Locale.ROOT, "%s,%s,%s,%s,%s,%s,%.1f,%.1f,%d,%s%n", r.tier, r.suite,
-        r.algo, r.impl, r.input, r.direction, r.mbps, r.errorMbps,
-        Inputs.get(r.input).getData().length, ratio(r.suite, r.algo, r.impl, r.input)));
+      sb.append(String.format(Locale.ROOT, "%s,%s,%s,%s,%s,%s,%.1f,%.1f,%d,%s,%d%n", r.tier,
+        r.suite, r.algo, r.impl, r.input, r.direction, r.mbps, r.errorMbps,
+        Inputs.totalSize(r.input, r.variants), ratio(r.suite, r.algo, r.impl, r.input),
+        r.variants));
     }
     return sb.toString();
   }
@@ -436,6 +445,10 @@ public final class BenchmarkRunner {
         + "implementation's own output.%n%n",
       intOption("forks", 2), intOption("warmup-iterations", 4), intOption("warmup-time", 1000),
       intOption("iterations", 5), intOption("time", 1000)));
+    if (variants.length > 1 || !"1".equals(variants[0])) {
+      sb.append("With N variants, each operation goes through N distinct inputs of its class, and "
+        + "throughput is computed from their total size.\n\n");
+    }
     sb.append("## Implementations\n\n");
     available.forEach((k, v) -> sb.append("- ").append(k).append(": ").append(v).append('\n'));
     if (!unavailable.isEmpty()) {
@@ -448,9 +461,19 @@ public final class BenchmarkRunner {
         .append(" bytes, ").append(Inputs.get(input).getRecordCount()).append(" record(s)\n");
     }
     for (String tier : tiers) {
-      List<Row> tierRows =
-        rows.stream().filter(r -> tier.equals(r.tier)).collect(Collectors.toList());
-      suiteTables(sb, tierRows, Tiers.DEFAULT.equals(tier) ? "" : " (tier " + tier + ")");
+      for (String v : variants) {
+        int count = Integer.parseInt(v);
+        List<Row> tierRows = rows.stream().filter(r -> tier.equals(r.tier) && r.variants == count)
+          .collect(Collectors.toList());
+        List<String> notes = new ArrayList<>();
+        if (!Tiers.DEFAULT.equals(tier)) {
+          notes.add("tier " + tier);
+        }
+        if (variants.length > 1 || count > 1) {
+          notes.add(count + (count == 1 ? " variant" : " variants"));
+        }
+        suiteTables(sb, tierRows, notes.isEmpty() ? "" : " (" + String.join(", ", notes) + ")");
+      }
     }
     return sb.toString();
   }
