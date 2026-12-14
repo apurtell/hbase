@@ -49,16 +49,24 @@ public enum Impl {
    * HBase's Java codec with its ByteBuff decompression turned off, so that HFile blocks are
    * decompressed through the stream path. HBase path only.
    */
-  JAVA_STREAM;
+  JAVA_STREAM,
+  /**
+   * HBase's Java Zstandard codec decompressing its own output, plain Zstandard frames, rather than
+   * the reference output, which uses the block framing. HBase path, ZSTD only.
+   */
+  JAVA_FRAMES,
+  /** As {@link #JAVA_FRAMES}, with ByteBuff decompression turned off. HBase path, ZSTD only. */
+  JAVA_FRAMES_STREAM;
 
   /** Whether this is one of the ways of calling HBase's Java code. */
   public boolean isJava() {
-    return this == JAVA || this == JAVA_DIRECT || this == JAVA_MIXED || this == JAVA_STREAM;
+    return this == JAVA || this == JAVA_DIRECT || this == JAVA_MIXED || this == JAVA_STREAM
+      || this == JAVA_FRAMES || this == JAVA_FRAMES_STREAM;
   }
 
   /** Whether this is a codec with its ByteBuff decompression turned off. */
   public boolean isStream() {
-    return this == JNI_STREAM || this == JAVA_STREAM;
+    return this == JNI_STREAM || this == JAVA_STREAM || this == JAVA_FRAMES_STREAM;
   }
 
   /** The codec class configured for an algorithm when measuring through Compression.Algorithm. */
@@ -66,6 +74,8 @@ public enum Impl {
     switch (this) {
       case JAVA:
       case JAVA_STREAM:
+      case JAVA_FRAMES:
+      case JAVA_FRAMES_STREAM:
         switch (algo.getAlgorithm()) {
           case SNAPPY:
             return "org.apache.hadoop.hbase.io.compress.pure.SnappyCodec";

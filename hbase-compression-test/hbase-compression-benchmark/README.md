@@ -63,7 +63,7 @@ Options are passed as `--name=value`, lists separated by commas:
 |---|---|---|
 | `--suites` | `KERNEL,HBASE` | which benchmark classes to run |
 | `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_NEG5,ZSTD_1,ZSTD_3,ZSTD_9,BZIP2` |
-| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM` |
+| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM,JAVA_FRAMES,JAVA_FRAMES_STREAM` |
 | `--inputs` | all | input classes, see below |
 | `--directions` | both | `COMPRESS,DECOMPRESS` |
 | `--tiers` | the JVM's highest | tiers of the Java codecs to measure, `8,17,21`, each in its own forks |
@@ -93,6 +93,8 @@ Implementations:
 | HADOOP | Apache Hadoop's codec for the algorithm, where it loads |
 | JNI_STREAM | the zstd-jni codec with its ByteBuff decompression turned off (HBase path only) |
 | JAVA_STREAM | the Java codec with its ByteBuff decompression turned off, so HFile blocks go through the stream path (HBase path only) |
+| JAVA_FRAMES | the Java Zstandard codec decompressing its own output, plain Zstandard frames, instead of the reference output (HBase path, ZSTD only); it compresses as JAVA does |
+| JAVA_FRAMES_STREAM | JAVA_FRAMES with ByteBuff decompression turned off (HBase path, ZSTD only) |
 | JAVA_DIRECT | JAVA through its ByteBuffer API, with direct buffers on both sides (kernel only) |
 | JAVA_MIXED | JAVA through its byte array API, after setup has run it through both its byte array API and its direct buffer API for three seconds, so the measured code is compiled for both kinds of memory, as in a server that uses both (kernel only) |
 
@@ -123,9 +125,11 @@ that data and that the reference implementation reproduces the input from its
 own compressed output. The compression ratio is reported for each
 implementation's own output.
 
-One exception in the HBase path suite: Hadoop's ZStandardCodec writes a plain
-Zstandard stream, which HBase's block-framed Zstandard codecs do not read and
-which does not read theirs. It decompresses its own output at the same level.
+Exceptions in the HBase path suite: Hadoop's ZStandardCodec writes a plain
+Zstandard stream, which the zstd-jni codec does not read and which does not
+read the block framing. It decompresses its own output at the same level, as
+do JAVA_FRAMES and JAVA_FRAMES_STREAM, which measure the Java codec reading
+plain Zstandard frames, the format it writes by default.
 
 Throughput is reported in MB/s (10^6 bytes) of uncompressed data.
 

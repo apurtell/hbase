@@ -136,7 +136,8 @@ public abstract class HBasePath {
    * instead of the reference output.
    */
   static boolean writesOwnFormat(Algo algo, Impl impl) {
-    return impl == Impl.HADOOP && algo.isZstd();
+    return (impl == Impl.HADOOP || impl == Impl.JAVA_FRAMES || impl == Impl.JAVA_FRAMES_STREAM)
+      && algo.isZstd();
   }
 
   /**

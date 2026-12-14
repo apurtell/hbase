@@ -52,8 +52,8 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * <ul>
  * <li>--suites: KERNEL, HBASE (default both)</li>
  * <li>--algorithms: SNAPPY, LZ4, LZO, ZSTD_NEG5, ZSTD_1, ZSTD_3, ZSTD_9, BZIP2 (default all)</li>
- * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM, JAVA_DIRECT, JAVA_MIXED, JAVA_STREAM (default
- * all)</li>
+ * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM, JAVA_DIRECT, JAVA_MIXED, JAVA_STREAM, JAVA_FRAMES,
+ * JAVA_FRAMES_STREAM (default all)</li>
  * <li>--inputs: the {@link InputClass} names (default all)</li>
  * <li>--directions: COMPRESS, DECOMPRESS (default both)</li>
  * <li>--tiers: tiers of the Java codecs, 8, 17 or 21, each measured in its own forks (default the
@@ -161,6 +161,10 @@ public final class BenchmarkRunner {
       // Every Java codec has a ByteBuff decompressor
       return suite == Suite.HBASE;
     }
+    if (impl == Impl.JAVA_FRAMES || impl == Impl.JAVA_FRAMES_STREAM) {
+      // Only the Java Zstandard codec writes a second format
+      return suite == Suite.HBASE && algo.isZstd();
+    }
     if (impl == Impl.JNI) {
       return algo.hasJniImpl();
     }
@@ -171,7 +175,8 @@ public final class BenchmarkRunner {
   }
 
   private static boolean canCompress(Suite suite, Algo algo, Impl impl, Object handle) {
-    if (impl.isStream()) {
+    if (impl.isStream() || impl == Impl.JAVA_FRAMES) {
+      // JAVA_FRAMES compresses as JAVA does
       return false;
     }
     if (suite == Suite.KERNEL) {
