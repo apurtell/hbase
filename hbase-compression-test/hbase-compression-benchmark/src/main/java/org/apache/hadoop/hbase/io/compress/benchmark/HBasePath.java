@@ -298,7 +298,7 @@ public abstract class HBasePath {
     private final OutputStream compressedOut;
     private final Decompressor decompressor;
     private final SegmentInputStream lowerIn = new SegmentInputStream();
-    private final InputStream compressedIn;
+    private InputStream compressedIn;
     private final byte[] output;
     private byte[][] segments;
 
@@ -346,6 +346,16 @@ public abstract class HBasePath {
 
     @Override
     void setCompressed(byte[][] compressed) {
+      if (segments != null && segments != compressed) {
+        // Values from another writer are another WAL file, which the WAL reads with a new stream.
+        // A codec may detect the format of the data once per stream, so the stream is not reused.
+        try {
+          compressedIn =
+            algorithm.createDecompressionStream(lowerIn, decompressor, WAL_IO_BUFFER_SIZE);
+        } catch (IOException e) {
+          throw new IllegalStateException(e);
+        }
+      }
       segments = compressed;
     }
 
