@@ -105,6 +105,35 @@ public class TestAircompressorTier {
   }
 
   /**
+   * A boolean property of the codec library is true or false in any case and with blanks around
+   * it; unset, blank or anything else gives the default.
+   */
+  @Test
+  public void testBooleanProperty() {
+    String name = "hbase.io.compress.pure.test.booleanProperty";
+    try {
+      for (boolean defaultValue : new boolean[] { false, true }) {
+        System.clearProperty(name);
+        assertEquals(defaultValue, Tier.booleanProperty(name, defaultValue));
+        for (String value : new String[] { "", "  ", "yes", "1", "truely" }) {
+          System.setProperty(name, value);
+          assertEquals(defaultValue, Tier.booleanProperty(name, defaultValue), "'" + value + "'");
+        }
+        for (String value : new String[] { "true", "TRUE", " True " }) {
+          System.setProperty(name, value);
+          assertTrue(Tier.booleanProperty(name, defaultValue), "'" + value + "'");
+        }
+        for (String value : new String[] { "false", "FALSE", " False " }) {
+          System.setProperty(name, value);
+          assertFalse(Tier.booleanProperty(name, defaultValue), "'" + value + "'");
+        }
+      }
+    } finally {
+      System.clearProperty(name);
+    }
+  }
+
+  /**
    * A fallback to tier 8 that was not forced, as when the jar was repackaged without its
    * multi-release attribute, is warned about, with the remedy. Other fallbacks are not.
    */

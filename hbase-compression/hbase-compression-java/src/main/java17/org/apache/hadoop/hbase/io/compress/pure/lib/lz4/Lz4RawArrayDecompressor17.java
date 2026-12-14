@@ -38,9 +38,9 @@ import org.apache.yetus.audience.InterfaceAudience;
  * lengths both fit in the token and whose match is at a distance of eight bytes or more, with two
  * to five eight byte moves chosen by the lengths and no inner loop, as long as the sequence starts
  * far enough from the end of both buffers that none of the checks of the general decoder can fail;
- * see {@link #FAST_INPUT_MARGIN} and {@link #FAST_OUTPUT_MARGIN}. On aarch64 it also decodes a
- * match of 19 to 40 bytes, whose length takes one byte after the offset, with up to two more moves;
- * see {@link #LONG_FAST_MATCHES}. Any other sequence goes, with nothing consumed, to
+ * see {@link #FAST_INPUT_MARGIN} and {@link #FAST_OUTPUT_MARGIN}. By default on aarch64 it also
+ * decodes a match of 19 to 40 bytes, whose length takes one byte after the offset, with up to two
+ * more moves; see {@link #LONG_FAST_MATCHES}. Any other sequence goes, with nothing consumed, to
  * {@link #decodeSequence}, which decodes exactly one sequence of any kind with every check, and is
  * kept out of the fast loop's compiled code.
  * <p>
@@ -76,11 +76,14 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
   private static final int MAX_FAST_MATCH = 40;
 
   /**
-   * Whether the fast loop decodes matches of 19 to 40 bytes, on aarch64. On x86-64, with half as
-   * many general registers, the code for them takes registers the rest of the fast loop needs, and
-   * those matches go to {@link #decodeSequence}.
+   * Whether the fast loop decodes matches of 19 to 40 bytes. By default it does on aarch64 only. On
+   * x86-64, with half as many general registers, the code for them takes registers the rest of the
+   * fast loop needs, and those matches go to {@link #decodeSequence}. The system property
+   * {@value Tier#LZ4_LONG_FAST_MATCHES_PROPERTY} sets it either way, for testing and diagnosis;
+   * both settings decode exactly the same way. Being static final, it is a constant to the JIT.
    */
-  private static final boolean LONG_FAST_MATCHES = "aarch64".equals(System.getProperty("os.arch"));
+  private static final boolean LONG_FAST_MATCHES = Tier.booleanProperty(
+    Tier.LZ4_LONG_FAST_MATCHES_PROPERTY, "aarch64".equals(System.getProperty("os.arch")));
 
   /**
    * The input margin of the fast loop: it decodes a sequence only when the token's index ip is at

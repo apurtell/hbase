@@ -30,6 +30,8 @@ import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
+import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
+import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4ArrayDecoderVariant;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Decompressor;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
@@ -43,13 +45,14 @@ import org.junit.jupiter.api.Test;
  * <p>
  * The array decoder decodes most sequences in a fast loop that runs only while a sequence starts at
  * least 23 bytes before the end of the input and at least 66 bytes before the end of the output,
- * and every other sequence with every check. Matches of 19 to 40 bytes take the fast loop on some
- * platforms and not on others; the lengths below cover both sides of each limit of that range. The
- * general rules of the format put further margins near the end of a block: the last five bytes are
- * literals, and every sequence but the last leaves 12 bytes of output and 8 bytes of input after
- * its literals. Blocks are built sequence by sequence so that a sequence of every kind falls one
- * byte inside, exactly at, and one byte past each of these margins, in the input and, through the
- * output capacity, in the output.
+ * and every other sequence with every check. Matches of 19 to 40 bytes take the fast loop in one
+ * variant of the decoder and not in the other, selected by platform or by the system property
+ * {@value Tier#LZ4_LONG_FAST_MATCHES_PROPERTY}; the test checks which variant it runs with, and the
+ * lengths below cover both sides of each limit of that range. The general rules of the format put
+ * further margins near the end of a block: the last five bytes are literals, and every sequence but
+ * the last leaves 12 bytes of output and 8 bytes of input after its literals. Blocks are built
+ * sequence by sequence so that a sequence of every kind falls one byte inside, exactly at, and one
+ * byte past each of these margins, in the input and, through the output capacity, in the output.
  * <p>
  * For every input both decoders must have the same outcome: the same output and return value, or
  * both rejecting it with the same exception type. The input ends its array, so a read past it fails
@@ -64,9 +67,10 @@ public class TestLz4DecoderMargins {
   private static final int GUARD = 24;
   private static final byte GUARD_BYTE = (byte) 0x5A;
 
-  /** The fast loop's margins, as documented by the array decoder. */
-  private static final int FAST_INPUT_MARGIN = 23;
-  private static final int FAST_OUTPUT_MARGIN = 66;
+  /** The variant of the array decoder these tests run with, and its margins. */
+  private static final boolean LONG_FAST_MATCHES = Lz4ArrayDecoderVariant.expectedLongFastMatches();
+  private static final int FAST_INPUT_MARGIN = Lz4ArrayDecoderVariant.FAST_INPUT_MARGIN;
+  private static final int FAST_OUTPUT_MARGIN = Lz4ArrayDecoderVariant.expectedFastOutputMargin();
 
   private final Lz4Decompressor decompressor = new Lz4Decompressor();
   private ByteBuffer directIn = ByteBuffer.allocateDirect(1 << 17);
@@ -238,6 +242,18 @@ public class TestLz4DecoderMargins {
   }
 
   /**
+   * The selected array decoder is the variant the system property and the platform select, with the
+   * margins of that variant.
+   */
+  @Test
+  public void testDecoderVariant() {
+    String what = Lz4ArrayDecoderVariant.describe();
+    assertEquals(LONG_FAST_MATCHES, Lz4ArrayDecoderVariant.longFastMatches(), what);
+    assertEquals(FAST_INPUT_MARGIN, Lz4ArrayDecoderVariant.fastInputMargin(), what);
+    assertEquals(FAST_OUTPUT_MARGIN, Lz4ArrayDecoderVariant.fastOutputMargin(), what);
+  }
+
+  /**
    * One sequence of every kind (short and long literals, short and long matches, distances below,
    * at and above eight) is placed near the end of a block, with the last literals and the output
    * capacity swept so that it starts at every distance around each margin of both buffers.
@@ -248,8 +264,12 @@ public class TestLz4DecoderMargins {
     int[] literalLengths = { 0, 1, 8, 9, 14, 15, 16 };
     int[] matchLengths = { 4, 8, 9, 16, 17, 18, 19, 24, 25, 32, 33, 40, 41, 273, 274 };
     int[] offsets = { 1, 4, 7, 8, 9, 15, 16, 64 };
-    Set<Integer> fastInputDistances = new HashSet<>();
-    Set<Integer> fastOutputDistances = new HashSet<>();
+    // Distances from the end of each buffer at which the fast loop's two kinds of sequence were
+    // placed: short matches, and matches of 19 to 40 bytes when this variant takes those
+    Set<Integer> shortInputDistances = new HashSet<>();
+    Set<Integer> shortOutputDistances = new HashSet<>();
+    Set<Integer> longInputDistances = new HashSet<>();
+    Set<Integer> longOutputDistances = new HashSet<>();
     int accepted = 0;
     int rejected = 0;
     for (int l : literalLengths) {
@@ -267,7 +287,8 @@ public class TestLz4DecoderMargins {
             int probeOutput = b.lastOutputIndex;
             byte[] block = b.last(bytes(rand, tail));
             byte[] data = b.data.toByteArray();
-            boolean fastKind = l <= 14 && m <= 18 && offset >= 8;
+            boolean shortKind = l <= 14 && m <= 18 && offset >= 8;
+            boolean longKind = LONG_FAST_MATCHES && l <= 14 && m > 18 && m <= 40 && offset >= 8;
             for (int extra = -1; extra <= 50; extra++) {
               int capacity = data.length + extra;
               String what = "literals " + l + " match " + m + " offset " + offset + " tail " + tail
@@ -280,19 +301,28 @@ public class TestLz4DecoderMargins {
               } else {
                 rejected++;
               }
-              if (fastKind) {
-                fastInputDistances.add(block.length - probeToken);
-                fastOutputDistances.add(capacity - probeOutput);
+              if (shortKind) {
+                shortInputDistances.add(block.length - probeToken);
+                shortOutputDistances.add(capacity - probeOutput);
+              } else if (longKind) {
+                longInputDistances.add(block.length - probeToken);
+                longOutputDistances.add(capacity - probeOutput);
               }
             }
           }
         }
       }
     }
-    // One byte inside, at, and one byte past each margin of the fast loop was reached
+    // One byte inside, at, and one byte past each margin of the fast loop was reached, by each kind
+    // of sequence the fast loop takes in this variant
     for (int d = -1; d <= 1; d++) {
-      assertTrue(fastInputDistances.contains(FAST_INPUT_MARGIN + d), "input margin " + d);
-      assertTrue(fastOutputDistances.contains(FAST_OUTPUT_MARGIN + d), "output margin " + d);
+      assertTrue(shortInputDistances.contains(FAST_INPUT_MARGIN + d), "input margin " + d);
+      assertTrue(shortOutputDistances.contains(FAST_OUTPUT_MARGIN + d), "output margin " + d);
+      if (LONG_FAST_MATCHES) {
+        assertTrue(longInputDistances.contains(FAST_INPUT_MARGIN + d), "long, input margin " + d);
+        assertTrue(longOutputDistances.contains(FAST_OUTPUT_MARGIN + d),
+          "long, output margin " + d);
+      }
     }
     assertTrue(accepted > 0 && rejected > 0, accepted + " accepted, " + rejected + " rejected");
   }

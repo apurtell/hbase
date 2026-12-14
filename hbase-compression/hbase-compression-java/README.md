@@ -61,6 +61,14 @@ The system property `hbase.io.compress.pure.tier` (`8`, `17` or `21`) forces a l
 tier, for testing, benchmarking and diagnosis. A value higher than the runtime supports, or not a
 tier, is ignored with a warning. A blank value counts as unset.
 
+The system property `hbase.io.compress.pure.lz4.longFastMatches` (`true` or `false`)
+selects one of two variants of the fast loop of the LZ4 byte array decoders, at every tier, for
+testing and diagnosis: whether the fast loop also decodes matches of 19 to 40 bytes. Unset, the
+decoders choose by platform: on aarch64 they do, elsewhere they do not, because on x86-64 the extra
+code costs the rest of the loop registers. Both variants decode exactly the same way; the test
+module runs the LZ4 tests with each, at each tier, on every platform. A blank value counts as
+unset, and any other value is ignored with a warning.
+
 If the classes of the chosen tier cannot be loaded, because the codec classes were not loaded from
 the multi-release jar (for example from a build output directory, or from a jar repackaged
 without its `META-INF/versions` entries), the codecs use the highest tier below it that loads.

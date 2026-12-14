@@ -51,6 +51,14 @@ import org.slf4j.LoggerFactory;
  * selected instead. Falling back to tier 8 on Java 17 or later without having been asked to is
  * logged as a warning, since tier 8 is slower; other fallbacks are logged at INFO.
  * <p>
+ * The system property {@value #LZ4_LONG_FAST_MATCHES_PROPERTY}, {@code true} or {@code false},
+ * selects one of two variants of the fast loop of the LZ4 byte array decoders, at every tier, for
+ * testing and diagnosis: whether the fast loop also decodes matches of 19 to 40 bytes. Unset, the
+ * decoders choose by platform (on aarch64 only). Both variants decode exactly the same way, so the
+ * tests run with each on every platform; only their speed differs. A blank value counts as unset,
+ * and any other value is ignored with a warning. Like the tier, it is read once, into a static
+ * final field.
+ * <p>
  * A kernel implementation keeps its instance entry points as thin delegates to private static
  * methods holding the actual code. The JIT compiler then compiles the hot loop as a static method
  * with no receiver, as it did before the code was tiered; with the loop in the instance method,
@@ -64,6 +72,14 @@ public final class Tier {
 
   /** System property that forces a lower tier than the runtime supports, for testing. */
   public static final String PROPERTY = "hbase.io.compress.pure.tier";
+
+  /**
+   * System property that selects whether the fast loop of the LZ4 byte array decoders also decodes
+   * matches of 19 to 40 bytes, {@code true} or {@code false}, for testing and diagnosis. Unset, the
+   * decoders choose by platform.
+   */
+  public static final String LZ4_LONG_FAST_MATCHES_PROPERTY =
+    "hbase.io.compress.pure.lz4.longFastMatches";
 
   /** The tiers, in descending order. */
   private static final int[] TIERS = { 21, 17, 8 };
@@ -108,6 +124,35 @@ public final class Tier {
   /** Returns the selected tier: 8, 17 or 21. */
   public static int selected() {
     return SELECTED;
+  }
+
+  /**
+   * Returns the value of a boolean system property of the codec library: {@code true} or
+   * {@code false}, ignoring case and surrounding blanks, or {@code defaultValue} when the property
+   * is unset or blank. Any other value is ignored with a warning, and a value that differs from the
+   * default is logged at DEBUG. Call once, from a static initializer, and keep the result in a
+   * static final field.
+   * @param name         the name of the system property
+   * @param defaultValue the value when the property is unset, blank or not a boolean
+   */
+  public static boolean booleanProperty(String name, boolean defaultValue) {
+    String value = System.getProperty(name);
+    if (value == null || value.trim().isEmpty()) {
+      return defaultValue;
+    }
+    boolean result;
+    if ("true".equalsIgnoreCase(value.trim())) {
+      result = true;
+    } else if ("false".equalsIgnoreCase(value.trim())) {
+      result = false;
+    } else {
+      LOG.warn("Ignoring {}={}: the value must be true or false", name, value);
+      return defaultValue;
+    }
+    if (result != defaultValue) {
+      LOG.debug("{}={} overrides the default, {}", name, result, defaultValue);
+    }
+    return result;
   }
 
   /** Returns the feature release number of the running Java runtime, for example 8 or 17. */

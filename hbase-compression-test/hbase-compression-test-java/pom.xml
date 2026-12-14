@@ -29,6 +29,10 @@
   <artifactId>hbase-compression-test-java</artifactId>
   <name>Apache HBase - Compression - Tests - Java</name>
   <description>Tests for hbase-compression-java</description>
+  <properties>
+    <!-- The tests that the executions for each variant of the LZ4 array decoder run -->
+    <lz4.variant.tests>TestLz4DecoderMargins,TestLz4Codec,TestHFileCompressionLz4,TestAircompressorKernelBounds,TestAircompressorFormatValidation</lz4.variant.tests>
+  </properties>
   <dependencies>
     <!-- The codec module under test -->
     <dependency>
@@ -179,6 +183,10 @@
             The default executions test the codec library at the highest tier the JVM supports. These
             run the same tests again with tier 8 forced; profile test-tier-17 adds tier 17 on JDK 21
             or later. See the Tier class in hbase-compression-java.
+
+            The lz4-long-fast-matches executions run the LZ4 tests again with each variant of the
+            fast loop of the LZ4 array decoder, at the highest tier and at tier 8, so that both
+            variants are tested on every platform whatever the platform's default.
           -->
           <execution>
             <id>tier-8-first-part</id>
@@ -208,6 +216,72 @@
               <reportNameSuffix>tier8</reportNameSuffix>
               <systemPropertyVariables>
                 <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>lz4-long-fast-matches-on</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipFirstPart}</skip>
+              <groups>${surefire.firstPartGroups}</groups>
+              <test>${lz4.variant.tests}</test>
+              <reportNameSuffix>lz4long</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.lz4.longFastMatches>true</hbase.io.compress.pure.lz4.longFastMatches>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>lz4-long-fast-matches-off</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipFirstPart}</skip>
+              <groups>${surefire.firstPartGroups}</groups>
+              <test>${lz4.variant.tests}</test>
+              <reportNameSuffix>lz4short</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.lz4.longFastMatches>false</hbase.io.compress.pure.lz4.longFastMatches>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>tier-8-lz4-long-fast-matches-on</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipFirstPart}</skip>
+              <groups>${surefire.firstPartGroups}</groups>
+              <test>${lz4.variant.tests}</test>
+              <reportNameSuffix>tier8-lz4long</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
+                <hbase.io.compress.pure.lz4.longFastMatches>true</hbase.io.compress.pure.lz4.longFastMatches>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>tier-8-lz4-long-fast-matches-off</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <phase>test</phase>
+            <configuration>
+              <skip>${surefire.skipFirstPart}</skip>
+              <groups>${surefire.firstPartGroups}</groups>
+              <test>${lz4.variant.tests}</test>
+              <reportNameSuffix>tier8-lz4short</reportNameSuffix>
+              <systemPropertyVariables>
+                <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
+                <hbase.io.compress.pure.lz4.longFastMatches>false</hbase.io.compress.pure.lz4.longFastMatches>
               </systemPropertyVariables>
             </configuration>
           </execution>
@@ -258,6 +332,40 @@
                   <reportNameSuffix>tier17</reportNameSuffix>
                   <systemPropertyVariables>
                     <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                  </systemPropertyVariables>
+                </configuration>
+              </execution>
+              <execution>
+                <id>tier-17-lz4-long-fast-matches-on</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${surefire.skipFirstPart}</skip>
+                  <groups>${surefire.firstPartGroups}</groups>
+                  <test>${lz4.variant.tests}</test>
+                  <reportNameSuffix>tier17-lz4long</reportNameSuffix>
+                  <systemPropertyVariables>
+                    <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                    <hbase.io.compress.pure.lz4.longFastMatches>true</hbase.io.compress.pure.lz4.longFastMatches>
+                  </systemPropertyVariables>
+                </configuration>
+              </execution>
+              <execution>
+                <id>tier-17-lz4-long-fast-matches-off</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${surefire.skipFirstPart}</skip>
+                  <groups>${surefire.firstPartGroups}</groups>
+                  <test>${lz4.variant.tests}</test>
+                  <reportNameSuffix>tier17-lz4short</reportNameSuffix>
+                  <systemPropertyVariables>
+                    <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
+                    <hbase.io.compress.pure.lz4.longFastMatches>false</hbase.io.compress.pure.lz4.longFastMatches>
                   </systemPropertyVariables>
                 </configuration>
               </execution>
