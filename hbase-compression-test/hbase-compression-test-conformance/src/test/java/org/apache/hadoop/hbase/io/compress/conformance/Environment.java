@@ -18,8 +18,10 @@
 package org.apache.hadoop.hbase.io.compress.conformance;
 
 import java.io.File;
+import java.lang.reflect.Field;
 import java.net.URISyntaxException;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
@@ -205,6 +207,43 @@ public final class Environment {
       return v + " (Zstandard " + com.github.luben.zstd.util.ZstdVersion.VERSION + ")";
     } catch (Throwable t) {
       return v + " (native library not loaded: " + t + ")";
+    }
+  }
+
+  /**
+   * Why hadoop-lzo cannot be used in this JVM, or null if it can. hadoop-lzo is never a dependency;
+   * it is used only when it is supplied on the class path and its native libraries on the library
+   * path. It is reached by reflection, so this module does not need it to compile or to run.
+   */
+  static String hadoopLzoUnavailable() {
+    try {
+      Class<?> c = Class.forName(Codecs.HADOOP_LZO);
+      Object loaded =
+        c.getMethod("isNativeLzoLoaded", Configuration.class).invoke(null, new Configuration());
+      return Boolean.TRUE.equals(loaded) ? null : "hadoop-lzo's native library is not loaded";
+    } catch (ClassNotFoundException e) {
+      return "hadoop-lzo is not on the class path";
+    } catch (ReflectiveOperationException | LinkageError e) {
+      return "hadoop-lzo cannot be used: " + e;
+    }
+  }
+
+  /** hadoop-lzo, with the version of the liblzo2 it loaded when it is available. */
+  static String hadoopLzo() {
+    String unavailable = hadoopLzoUnavailable();
+    if (unavailable != null) {
+      return "hadoop-lzo LzoCodec (" + unavailable + ")";
+    }
+    try {
+      // LzoDecompressor is not public
+      Field f = Class.forName("com.hadoop.compression.lzo.LzoDecompressor")
+        .getDeclaredField("LZO_LIBRARY_VERSION");
+      f.setAccessible(true);
+      int v = f.getInt(null);
+      return String.format(Locale.ROOT, "hadoop-lzo LzoCodec (liblzo2 %d.%02d)", (v >> 12) & 0xf,
+        (v >> 4) & 0xff);
+    } catch (ReflectiveOperationException | LinkageError e) {
+      return "hadoop-lzo LzoCodec (liblzo2 version unknown: " + e + ")";
     }
   }
 

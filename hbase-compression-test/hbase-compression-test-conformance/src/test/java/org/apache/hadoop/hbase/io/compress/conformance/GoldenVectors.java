@@ -85,6 +85,8 @@ final class GoldenVectors {
 
   static final String DIR = "/conformance/golden/";
   static final String MANIFEST = DIR + "manifest.tsv";
+  /** The manifest of the vectors written by hadoop-lzo. See {@link #hadoopLzoPlans()}. */
+  static final String HADOOP_LZO_MANIFEST = DIR + "lzo/hadoop-lzo/manifest.tsv";
 
   /** The fixed time used for HFile creation and WAL write times. */
   static final long TIME = 1_765_500_000_000L;
@@ -249,26 +251,54 @@ final class GoldenVectors {
     return list;
   }
 
-  /** Every vector, whether or not its producer is available here. */
+  /** Every vector of the main manifest, whether or not its producer is available here. */
   static List<Plan> plans() {
     List<Plan> plans = new ArrayList<>();
     for (Algo algo : Algo.values()) {
       for (CodecSpec p : streamProducers(algo)) {
-        for (String item : algo == Algo.BZIP2 ? BZIP2_ITEMS : STREAM_ITEMS) {
-          plans.add(new Plan(algo, Kind.STREAM, p, Surface.STREAM, item, null, false));
-        }
-        if (algo.isBlockFramed()) {
-          for (String item : SMALL_BUFFER_ITEMS) {
-            plans.add(new Plan(algo, Kind.STREAM, p, Surface.STREAM_BUFFER_64K, item, null, false));
-          }
-        }
+        plans.addAll(streamPlans(p));
       }
-      CodecSpec fp = Codecs.get(algo, fileProducer(algo));
-      plans.add(new Plan(algo, Kind.HFILE, fp, null, "none-tags", DataBlockEncoding.NONE, true));
-      plans
-        .add(new Plan(algo, Kind.HFILE, fp, null, "fast-diff", DataBlockEncoding.FAST_DIFF, false));
-      plans.add(new Plan(algo, Kind.WAL, fp, null, "values", null, true));
+      plans.addAll(filePlans(Codecs.get(algo, fileProducer(algo))));
     }
+    return plans;
+  }
+
+  /** The stream vectors of one producer. */
+  static List<Plan> streamPlans(CodecSpec p) {
+    Algo algo = p.getAlgo();
+    List<Plan> plans = new ArrayList<>();
+    for (String item : algo == Algo.BZIP2 ? BZIP2_ITEMS : STREAM_ITEMS) {
+      plans.add(new Plan(algo, Kind.STREAM, p, Surface.STREAM, item, null, false));
+    }
+    if (algo.isBlockFramed()) {
+      for (String item : SMALL_BUFFER_ITEMS) {
+        plans.add(new Plan(algo, Kind.STREAM, p, Surface.STREAM_BUFFER_64K, item, null, false));
+      }
+    }
+    return plans;
+  }
+
+  /** The HFile and WAL vectors of one producer. */
+  static List<Plan> filePlans(CodecSpec fp) {
+    Algo algo = fp.getAlgo();
+    List<Plan> plans = new ArrayList<>();
+    plans.add(new Plan(algo, Kind.HFILE, fp, null, "none-tags", DataBlockEncoding.NONE, true));
+    plans
+      .add(new Plan(algo, Kind.HFILE, fp, null, "fast-diff", DataBlockEncoding.FAST_DIFF, false));
+    plans.add(new Plan(algo, Kind.WAL, fp, null, "values", null, true));
+    return plans;
+  }
+
+  /**
+   * The vectors written by hadoop-lzo, HBase's default LZO codec as of commit 84030cd235a: the same
+   * stream, HFile and WAL vectors as the other LZO producers write. hadoop-lzo is never a
+   * dependency, so these have their own manifest, {@link #HADOOP_LZO_MANIFEST}, which records the
+   * hadoop-lzo build that wrote them.
+   */
+  static List<Plan> hadoopLzoPlans() {
+    CodecSpec p = Codecs.hadoopLzo();
+    List<Plan> plans = streamPlans(p);
+    plans.addAll(filePlans(p));
     return plans;
   }
 
@@ -604,9 +634,14 @@ final class GoldenVectors {
       Corpus.sha256(vector), p.path());
   }
 
-  /** The committed vectors, or an empty list if there is no manifest. */
+  /** The committed vectors of the main manifest, or an empty list if there is no manifest. */
   static List<Vector> committed() {
-    List<String[]> rows = Fixtures.manifest(MANIFEST);
+    return committed(MANIFEST);
+  }
+
+  /** The committed vectors of the given manifest, or an empty list if there is no manifest. */
+  static List<Vector> committed(String manifest) {
+    List<String[]> rows = Fixtures.manifest(manifest);
     List<Vector> list = new ArrayList<>();
     if (rows != null) {
       for (String[] r : rows) {
@@ -616,9 +651,14 @@ final class GoldenVectors {
     return list;
   }
 
-  /** The plan a committed vector was produced from. */
+  /** The plan a committed vector of the main manifest was produced from. */
   static Plan plan(Vector v) {
-    for (Plan p : plans()) {
+    return plan(v, plans());
+  }
+
+  /** The plan among the given ones that a committed vector was produced from. */
+  static Plan plan(Vector v, List<Plan> plans) {
+    for (Plan p : plans) {
       if (p.path().equals(v.path)) {
         return p;
       }

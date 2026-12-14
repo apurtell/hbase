@@ -94,18 +94,27 @@ public class TestGoldenVectors {
    * null if the vector matches its manifest row and reads back to its plain content, else why not.
    */
   static String verify(Vector v, byte[] bytes, CodecSpec reader) {
+    return verify(GoldenVectors.plan(v), v, bytes, reader);
+  }
+
+  /** As {@link #verify(Vector, byte[], CodecSpec)}, for a vector produced from the given plan. */
+  static String verify(Plan p, Vector v, byte[] bytes, CodecSpec reader) {
     if (bytes == null) {
       return "missing file";
     }
     if (bytes.length != v.length || !Corpus.sha256(bytes).equals(v.sha256)) {
       return "file differs from its manifest row";
     }
-    return read(v, bytes, reader);
+    return read(p, v, bytes, reader);
   }
 
   /** Reads a vector with the given reader, returning null if it reads back to its content. */
   static String read(Vector v, byte[] bytes, CodecSpec reader) {
-    Plan p = GoldenVectors.plan(v);
+    return read(GoldenVectors.plan(v), v, bytes, reader);
+  }
+
+  /** As {@link #read(Vector, byte[], CodecSpec)}, for a vector produced from the given plan. */
+  static String read(Plan p, Vector v, byte[] bytes, CodecSpec reader) {
     byte[] plain = GoldenVectors.plain(p);
     if (plain.length != v.plainLength || !Corpus.sha256(plain).equals(v.plainSha256)) {
       return "regenerated plain content differs from the manifest";

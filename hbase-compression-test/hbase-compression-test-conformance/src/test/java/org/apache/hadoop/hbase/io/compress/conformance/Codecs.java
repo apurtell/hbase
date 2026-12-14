@@ -159,6 +159,21 @@ public final class Codecs {
     return list;
   }
 
+  /** The class of hadoop-lzo's LZO codec. */
+  static final String HADOOP_LZO = "com.hadoop.compression.lzo.LzoCodec";
+
+  /**
+   * hadoop-lzo's LzoCodec, HBase's default LZO codec as of commit 84030cd235a. hadoop-lzo is
+   * licensed under the GPL, so it is never a dependency of this module and does not take part in
+   * the live matrix. This describes the producer of the committed hadoop-lzo golden vectors, which
+   * {@link GoldenVectorGenerator} writes when hadoop-lzo and its native libraries are supplied at
+   * run time.
+   */
+  static CodecSpec hadoopLzo() {
+    return CodecSpec.builder(Algo.LZO, "hadoop-lzo", EXISTING, HADOOP_LZO).format(BLOCK + "/lzo")
+      .library(Environment.hadoopLzo()).unavailableWhen(Environment::hadoopLzoUnavailable).build();
+  }
+
   /** The codec of the algorithm with the given id. */
   static CodecSpec get(Algo algo, String id) {
     for (CodecSpec c : of(algo)) {
