@@ -94,7 +94,12 @@ public final class Lz4ArrayDecoderVariant {
 
   /** Reads a private static field of the selected decoder's class or its superclasses. */
   private static Object staticField(String name) {
-    for (Class<?> c = decoderClass(); c != null; c = c.getSuperclass()) {
+    return staticField(decoderClass(), name);
+  }
+
+  /** Reads a private static field of a decoder class or its superclasses. */
+  static Object staticField(Class<?> decoder, String name) {
+    for (Class<?> c = decoder; c != null; c = c.getSuperclass()) {
       try {
         Field f = c.getDeclaredField(name);
         f.setAccessible(true);
@@ -105,6 +110,6 @@ public final class Lz4ArrayDecoderVariant {
         throw new AssertionError("Cannot read " + name + " of " + c.getName(), e);
       }
     }
-    throw new AssertionError(decoderClass().getName() + " has no field " + name);
+    throw new AssertionError(decoder.getName() + " has no field " + name);
   }
 }

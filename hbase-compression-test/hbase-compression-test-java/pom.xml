@@ -31,7 +31,7 @@
   <description>Tests for hbase-compression-java</description>
   <properties>
     <!-- The tests that the executions for each variant of the LZ4 array decoder run -->
-    <lz4.variant.tests>TestLz4DecoderMargins,TestLz4Codec,TestHFileCompressionLz4,TestAircompressorKernelBounds,TestAircompressorFormatValidation</lz4.variant.tests>
+    <lz4.variant.tests>TestLz4DecoderMargins,TestLz4DecoderDifferential,TestLz4Codec,TestHFileCompressionLz4,TestAircompressorKernelBounds,TestAircompressorFormatValidation</lz4.variant.tests>
   </properties>
   <dependencies>
     <!-- The codec module under test -->
