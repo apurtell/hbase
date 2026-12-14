@@ -34,18 +34,20 @@ import org.slf4j.LoggerFactory;
  * Runs the matrix for one algorithm and one surface: every writer compresses its items once, and
  * every reader decompresses every writer's output.
  * <p>
- * The claim under test is that the Java codec interoperates with every existing codec of its format
- * wherever the existing codecs interoperate with each other. So, for each existing reader, the
- * items it fails to read when they were written by an existing codec of the same format are
- * established first. Those items are facts about the existing codecs, not about the Java codec: in
- * a cell they are reported apart, as expected-incompatible with the reason, and every other item
- * must decompress to its original bytes or the cell fails. The Java readers get no such allowance:
- * they must read every item of every writer of their format.
+ * The claim under test is that the Java codec interoperates with every existing codec of a format
+ * it reads wherever the existing codecs interoperate with each other. A reader is expected to read
+ * a writer's output when it reads the writer's format: its own, or one it also reads, as the Java
+ * Zstandard codec reads both Zstandard formats. So, for each existing reader, the items it fails to
+ * read when they were written by an existing codec of the same format are established first. Those
+ * items are facts about the existing codecs, not about the Java codec: in a cell they are reported
+ * apart, as expected-incompatible with the reason, and every other item must decompress to its
+ * original bytes or the cell fails. The Java readers get no such allowance: they must read every
+ * item of every writer of a format they read.
  * <p>
- * A pair of codecs whose formats differ is expected not to interoperate at all: on the plain codec
- * stream surface it is tried on a few small items, and the cell is expected-incompatible only if
- * every one fails; a pair that decodes them is reported as a failure, so the declared formats stay
- * honest. On the other surfaces such pairs are not run.
+ * A pair whose reader does not read the writer's format is expected not to interoperate at all: on
+ * the plain codec stream surface it is tried on a few small items, and the cell is
+ * expected-incompatible only if every one fails; a pair that decodes them is reported as a failure,
+ * so the declared formats stay honest. On the other surfaces such pairs are not run.
  */
 public final class Matrix {
 

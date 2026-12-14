@@ -101,8 +101,8 @@ public final class CodecSpec {
   }
 
   /**
-   * The format the codec writes. Codecs that write the same format are expected to read each
-   * other's output; codecs that write different formats are expected not to.
+   * The format the codec writes. A codec is expected to read the output of codecs that write its
+   * format or one it also reads, see {@link #reads(String)}, and expected not to read any other.
    */
   public String getFormat() {
     return format;

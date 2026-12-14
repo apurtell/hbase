@@ -261,11 +261,11 @@ public final class Report {
       + " and one surface over a set of corpus items: pass means every item decompressed to its"
       + " original bytes; FAIL means at least one did not; skipped means the writer or reader"
       + " could not be loaded here, with the reason; expected-incompatible means either that the"
-      + " two codecs write different formats and every item tried failed, or that the existing"
-      + " reader also fails on the items listed when existing writers of its format wrote them,"
-      + " with the reason; n/a means the surface does not apply to the codec, with the reason."
-      + " The claim is that the Java codec interoperates with each existing codec of its format"
-      + " wherever the existing codecs interoperate with each other.\n\n");
+      + " reader does not read the writer's format and every item tried failed, or that the"
+      + " existing reader also fails on the items listed when existing writers of its format wrote"
+      + " them, with the reason; n/a means the surface does not apply to the codec, with the"
+      + " reason. The claim is that the Java codec interoperates with each existing codec of a"
+      + " format it reads wherever the existing codecs interoperate with each other.\n\n");
     for (Map.Entry<String, String> e : Environment.describe().entrySet()) {
       sb.append("- ").append(e.getKey()).append(": ").append(e.getValue()).append('\n');
     }
