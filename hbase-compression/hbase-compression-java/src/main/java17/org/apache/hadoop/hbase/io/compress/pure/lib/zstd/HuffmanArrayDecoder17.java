@@ -252,6 +252,9 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
         && start3 - start2 >= SIZE_OF_LONG && start4 - start3 >= SIZE_OF_LONG
         && inputLimit - start4 >= SIZE_OF_LONG
     ) {
+      // the tables Huffman builds have 2^MAX_TABLE_LOG entries, so masking an index of
+      // FAST_TABLE_LOG bits with it changes nothing, and lets the compiler drop the range checks
+      final int tableMask = table.length - 1;
       long marked1 = (bits1 | 1) << consumed1;
       long marked2 = (bits2 | 1) << consumed2;
       long marked3 = (bits3 | 1) << consumed3;
@@ -266,10 +269,10 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
           break;
         }
         for (int round = 0; round < rounds; round++) {
-          int entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
-          int entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
-          int entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
-          int entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
+          int entry1 = table[(int) (marked1 >>> FAST_SHIFT) & tableMask];
+          int entry2 = table[(int) (marked2 >>> FAST_SHIFT) & tableMask];
+          int entry3 = table[(int) (marked3 >>> FAST_SHIFT) & tableMask];
+          int entry4 = table[(int) (marked4 >>> FAST_SHIFT) & tableMask];
           marked1 <<= entry1;
           marked2 <<= entry2;
           marked3 <<= entry3;
@@ -279,10 +282,10 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
           int value3 = (entry3 >>> 8) & 0xFF;
           int value4 = (entry4 >>> 8) & 0xFF;
 
-          entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
-          entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
-          entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
-          entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
+          entry1 = table[(int) (marked1 >>> FAST_SHIFT) & tableMask];
+          entry2 = table[(int) (marked2 >>> FAST_SHIFT) & tableMask];
+          entry3 = table[(int) (marked3 >>> FAST_SHIFT) & tableMask];
+          entry4 = table[(int) (marked4 >>> FAST_SHIFT) & tableMask];
           marked1 <<= entry1;
           marked2 <<= entry2;
           marked3 <<= entry3;
@@ -292,10 +295,10 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
           value3 |= entry3 & 0xFF00;
           value4 |= entry4 & 0xFF00;
 
-          entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
-          entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
-          entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
-          entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
+          entry1 = table[(int) (marked1 >>> FAST_SHIFT) & tableMask];
+          entry2 = table[(int) (marked2 >>> FAST_SHIFT) & tableMask];
+          entry3 = table[(int) (marked3 >>> FAST_SHIFT) & tableMask];
+          entry4 = table[(int) (marked4 >>> FAST_SHIFT) & tableMask];
           marked1 <<= entry1;
           marked2 <<= entry2;
           marked3 <<= entry3;
@@ -305,10 +308,10 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
           value3 |= (entry3 & 0xFF00) << 8;
           value4 |= (entry4 & 0xFF00) << 8;
 
-          entry1 = table[(int) (marked1 >>> FAST_SHIFT)];
-          entry2 = table[(int) (marked2 >>> FAST_SHIFT)];
-          entry3 = table[(int) (marked3 >>> FAST_SHIFT)];
-          entry4 = table[(int) (marked4 >>> FAST_SHIFT)];
+          entry1 = table[(int) (marked1 >>> FAST_SHIFT) & tableMask];
+          entry2 = table[(int) (marked2 >>> FAST_SHIFT) & tableMask];
+          entry3 = table[(int) (marked3 >>> FAST_SHIFT) & tableMask];
+          entry4 = table[(int) (marked4 >>> FAST_SHIFT) & tableMask];
           marked1 <<= entry1;
           marked2 <<= entry2;
           marked3 <<= entry3;
