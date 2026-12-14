@@ -1268,7 +1268,8 @@ final class Decode {
               final int index =
                 (s.distRbIdx + DISTANCE_SHORT_CODE_INDEX_OFFSET[distanceCode]) & 0x3;
               s.distance = s.rings[index] + DISTANCE_SHORT_CODE_VALUE_OFFSET[distanceCode];
-              if (s.distance < 0) {
+              // A distance must be positive: one computed from the last distances can be zero
+              if (s.distance <= 0) {
                 return Utils.makeError(s, BROTLI_ERROR_NEGATIVE_DISTANCE);
               }
             } else {

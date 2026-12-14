@@ -43,7 +43,7 @@ final class BrotliError {
   public static final int BROTLI_ERROR_INVALID_METABLOCK_LENGTH = BROTLI_ERROR - 9;
   /** Stream error: invalid window bits. */
   public static final int BROTLI_ERROR_INVALID_WINDOW_BITS = BROTLI_ERROR - 10;
-  /** Stream error: negative distance. */
+  /** Stream error: a distance that is not positive. */
   public static final int BROTLI_ERROR_NEGATIVE_DISTANCE = BROTLI_ERROR - 11;
   /** Stream error: read after end of input buffer. */
   public static final int BROTLI_ERROR_READ_AFTER_END = BROTLI_ERROR - 12;
@@ -105,7 +105,7 @@ final class BrotliError {
       case BROTLI_ERROR_INVALID_WINDOW_BITS:
         return "invalid or unsupported window bits";
       case BROTLI_ERROR_NEGATIVE_DISTANCE:
-        return "negative distance";
+        return "distance that is not positive";
       case BROTLI_ERROR_READ_AFTER_END:
         return "read after the end of the input";
       case BROTLI_ERROR_READ_FAILED:
