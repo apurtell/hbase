@@ -124,7 +124,8 @@ public class TestZstdSequenceDecoderMargins {
    * The bit stream of the sequences: for each, its offset, match length and literal length, in the
    * order the decoder reads them, starting from the end of the stream, each field of the given
    * width (literal length, match length, offset), each followed by random state bits of the given
-   * widths (literal length, match length, offset states), after random initial states.
+   * widths (literal length, match length, offset states), after random initial states, and then, if
+   * a seventh width is given, that many filler bits.
    */
   private static byte[] bitStream(Sequence[] sequences, int[] widths) {
     SplittableRandom random = new SplittableRandom(sequences.length);
@@ -140,6 +141,10 @@ public class TestZstdSequenceDecoderMargins {
       bits = bits.shiftLeft(widths[3]).or(BigInteger.valueOf(random.nextInt(1 << widths[3])));
       bits = bits.shiftLeft(widths[4]).or(BigInteger.valueOf(random.nextInt(1 << widths[4])));
       bits = bits.shiftLeft(widths[5]).or(BigInteger.valueOf(random.nextInt(1 << widths[5])));
+    }
+    if (widths.length > 6) {
+      // filler bits at the start of the stream, which the decoders do not read
+      bits = bits.shiftLeft(widths[6]);
     }
     byte[] bigEndian = bits.toByteArray();
     int length = (bits.bitLength() + 7) / 8;
@@ -331,47 +336,52 @@ public class TestZstdSequenceDecoderMargins {
   /**
    * The field widths of the fast-loop tests: literal and match lengths of 8 bits each and offsets
    * of 15, 31 extra bits in all, the most a sequence of the decoders' fast loops may carry, and the
-   * largest state tables (9, 9 and 8 bits), so that a sequence consumes 57 bits.
+   * largest state tables (9, 9 and 8 bits), so that a sequence consumes 57 bits, and 72 filler
+   * bits, so that the last sequence is decoded more than eight bytes from the start of the stream.
    */
-  private static final int[] FAST = { 8, 8, 15, 9, 9, 8 };
+  private static final int[] FAST = { 8, 8, 15, 9, 9, 8, 72 };
 
   /**
-   * As {@link #testSequenceAtEveryMargin}, with extra bits the fast sequence loop takes, and enough
-   * lead sequences before the one under test that it is decoded by the fast loop (with six leads,
-   * the stream has more than eight bytes left when the decoder reaches it) or near the start of the
-   * stream, by the general loop (with one lead).
+   * As {@link #testSequenceAtEveryMargin}, with extra bits the fast sequence loop takes, after one
+   * lead sequence or six: with the filler bits of {@link #FAST} the sequence under test is decoded
+   * by the fast loop, and without them, near the start of the stream, by the general loop.
    */
   @Test
   public void testSequenceAtEveryMarginInFastLoop() {
     long seed = 1;
     Sequence lead = new Sequence(5, 6, 3);
-    for (int leads : new int[] { 1, 6 }) {
-      for (int literalsLength : LITERAL_LENGTHS) {
-        for (int matchLength : MATCH_LENGTHS) {
-          for (int offset : OFFSETS) {
-            Sequence s = new Sequence(literalsLength, matchLength, offset);
-            Sequence[] sequences = new Sequence[leads + 1];
-            Arrays.fill(sequences, lead);
-            sequences[leads] = s;
-            int leadOutput = leads * (lead.literalsLength + lead.matchLength);
-            int history = Math.max(0, offset - literalsLength - leadOutput);
-            for (int left : LITERALS_LEFT) {
-              int literalsCount = leads * lead.literalsLength + literalsLength + left;
-              int needed = literalsLength + matchLength + Math.max(0, left);
-              TreeSet<Integer> rooms = new TreeSet<>();
-              for (int d = -1; d <= 1; d++) {
-                rooms.add(needed + d);
-                rooms.add(needed + 8 + d);
-                rooms.add(48 + d);
-              }
-              for (int room : rooms) {
-                for (int h = history - 1; h <= history + 1; h++) {
-                  if (h < 0 || room < 0) {
-                    continue;
-                  }
-                  for (boolean atEnd : new boolean[] { false, true }) {
-                    check(sequences, new Layout(h, leadOutput + room, literalsCount, atEnd), seed++,
-                      FAST);
+    int[] nearStart = Arrays.copyOf(FAST, 6);
+    for (int[] widths : new int[][] { FAST, nearStart }) {
+      for (int leads : new int[] { 1, 6 }) {
+        for (int literalsLength : LITERAL_LENGTHS) {
+          for (int matchLength : MATCH_LENGTHS) {
+            for (int offset : OFFSETS) {
+              Sequence s = new Sequence(literalsLength, matchLength, offset);
+              Sequence[] sequences = new Sequence[leads + 1];
+              Arrays.fill(sequences, lead);
+              sequences[leads] = s;
+              int leadOutput = leads * (lead.literalsLength + lead.matchLength);
+              int history = Math.max(0, offset - literalsLength - leadOutput);
+              for (int left : LITERALS_LEFT) {
+                int literalsCount = leads * lead.literalsLength + literalsLength + left;
+                int needed = literalsLength + matchLength + Math.max(0, left);
+                TreeSet<Integer> rooms = new TreeSet<>();
+                // every room from one byte short to one past what the copies of eight bytes need
+                for (int d = -1; d <= 9; d++) {
+                  rooms.add(needed + d);
+                }
+                for (int d = -1; d <= 1; d++) {
+                  rooms.add(48 + d);
+                }
+                for (int room : rooms) {
+                  for (int h = history - 1; h <= history + 1; h++) {
+                    if (h < 0 || room < 0) {
+                      continue;
+                    }
+                    for (boolean atEnd : new boolean[] { false, true }) {
+                      check(sequences, new Layout(h, leadOutput + room, literalsCount, atEnd),
+                        seed++, widths);
+                    }
                   }
                 }
               }
