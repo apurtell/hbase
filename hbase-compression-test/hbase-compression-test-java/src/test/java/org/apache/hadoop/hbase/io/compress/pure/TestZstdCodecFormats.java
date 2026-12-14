@@ -44,6 +44,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -454,6 +455,117 @@ public class TestZstdCodecFormats extends CompressionTestBase {
       }
       in.close();
     }
+  }
+
+  @Test
+  public void testBlockFormatReadAsHadoopReadsIt() throws Exception {
+    // Block format data, read by this codec and by Hadoop's block decompressor stream with the
+    // same decompressor class, gives the same results read for read, including at the end of the
+    // data, after a block of length zero, and when the data is truncated
+    ZstdCodec small = codec(ZstdFormat.BLOCK, 4096, 3);
+    byte[] a = data(1000, 1);
+    byte[] fa = Zstd.compress(a, 3);
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    DataOutputStream dout = new DataOutputStream(baos);
+    dout.writeInt(a.length);
+    dout.writeInt(0);
+    dout.writeInt(fa.length);
+    dout.write(fa);
+    dout.flush();
+    byte[] zeroChunk = baos.toByteArray();
+    byte[] multi = compress(small, data(100_000, 2));
+    byte[] large = compress(blockCodec(), data(1_000_000, 3));
+    List<byte[]> inputs = new ArrayList<>();
+    for (int n : new int[] { 0, 1, 1000, 65536, 65537, 300_000 }) {
+      inputs.add(compress(blockCodec(), data(n, n)));
+    }
+    inputs.add(multi);
+    inputs.add(large);
+    inputs.add(zeroChunk);
+    inputs.add(concat(multi, new byte[4], zeroChunk));
+    inputs.add(concat(zeroChunk, new byte[4]));
+    inputs.add(compress(small, data(5000, 5), data(70_000, 6)));
+    for (byte[] c : new byte[][] { multi, large }) {
+      inputs.add(Arrays.copyOf(c, c.length - 1));
+      inputs.add(Arrays.copyOf(c, c.length - 5));
+      inputs.add(Arrays.copyOf(c, 6));
+      inputs.add(Arrays.copyOf(c, 10));
+    }
+    int[] pieces = { 1, 7, 4093, 65536, 3, 300_000 };
+    for (int i = 0; i < inputs.size(); i++) {
+      byte[] c = inputs.get(i);
+      List<String> expected;
+      try (CompressionInputStream hadoop = new BlockDecompressorStream(new ByteArrayInputStream(c),
+        small.createDecompressor(), BlockDecompressorStreams.INITIAL_BUFFER_SIZE)) {
+        expected = readTrace(hadoop, pieces);
+      }
+      ZstdCodec reader = frameCodec();
+      try (CompressionInputStream ours =
+        reader.createInputStream(new ByteArrayInputStream(c), reader.createDecompressor())) {
+        assertEquals(expected, readTrace(ours, pieces), "input " + i);
+      }
+    }
+  }
+
+  /**
+   * Reads to the end and twice more, and returns each read's result, the data read and what
+   * available() reported after it.
+   */
+  private static List<String> readTrace(InputStream in, int[] pieces) throws IOException {
+    List<String> trace = new ArrayList<>();
+    byte[] buf = new byte[300_000];
+    int ends = 0;
+    for (int i = 0; ends < 3; i++) {
+      int want = pieces[i % pieces.length];
+      int r;
+      String data;
+      if (want == 1) {
+        r = in.read();
+        data = r < 0 ? "" : Integer.toString(r);
+        r = r < 0 ? -1 : 1;
+      } else {
+        r = in.read(buf, 0, want);
+        data = r <= 0 ? "" : Integer.toHexString(Arrays.hashCode(Arrays.copyOf(buf, r)));
+      }
+      if (r < 0) {
+        ends++;
+      }
+      trace.add(r + ":" + data + ":" + in.available());
+    }
+    return trace;
+  }
+
+  @Test
+  public void testLaterBlockAndChunkLengthsChecked() throws Exception {
+    ZstdCodec codec = frameCodec();
+    byte[] a = data(1000, 1);
+    byte[] block = compress(blockCodec(), a);
+    // Frame format data after block format data in one stream: its magic is read as a block
+    // length, which is refused rather than read as a block
+    IOException e =
+      assertThrows(IOException.class, () -> decompress(codec, concat(block, compress(codec, a))));
+    assertTrue(e.getMessage().contains("block length"), e.getMessage());
+    // A later block length of the limit or more
+    byte[] tooLong = new byte[4];
+    tooLong[0] = (byte) (ZstdFormat.MAX_BLOCK_LENGTH >>> 24);
+    e = assertThrows(IOException.class, () -> decompress(codec, concat(block, tooLong)));
+    assertTrue(e.getMessage().contains("block length"), e.getMessage());
+    // Chunk lengths below zero or above the largest a valid chunk can have
+    for (int chunkLength : new int[] { -1, Integer.MIN_VALUE,
+      ZstdDecompressorStream.MAX_CHUNK_LENGTH + 1, Integer.MAX_VALUE }) {
+      ByteArrayOutputStream baos = new ByteArrayOutputStream();
+      DataOutputStream out = new DataOutputStream(baos);
+      out.writeInt(a.length);
+      out.writeInt(chunkLength);
+      out.write(new byte[16]);
+      out.flush();
+      e = assertThrows(IOException.class, () -> decompress(codec, baos.toByteArray()));
+      assertTrue(e.getMessage().contains("chunk length"), e.getMessage());
+    }
+    // Every chunk a valid block can have is within the limit: the most a Zstandard frame of one
+    // block of the largest length can take, by the reference library's bound
+    long bound = ZstdFormat.MAX_BLOCK_LENGTH + (ZstdFormat.MAX_BLOCK_LENGTH >>> 8) + (128 << 10);
+    assertTrue(bound <= ZstdDecompressorStream.MAX_CHUNK_LENGTH);
   }
 
   /** A stream over one segment at a time, which reports its end at the end of each. */

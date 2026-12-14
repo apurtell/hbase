@@ -228,9 +228,10 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   }
 
   /**
-   * Decompresses one chunk of the block format at a time, as Hadoop's block decompressor stream
-   * gives it, and keeps the decoder this codec's input streams use for the frame format, so that
-   * its working memory is reused from stream to stream along with the decompressor.
+   * Decompresses one chunk of the block format at a time, as this codec's input streams and
+   * Hadoop's block decompressor stream give it, and keeps the decoder this codec's input streams
+   * use for the frame format, so that its working memory is reused from stream to stream along with
+   * the decompressor.
    */
   @InterfaceAudience.Private
   public class HadoopZstdDecompressor extends HadoopDecompressor<ZstdDecompressor> {

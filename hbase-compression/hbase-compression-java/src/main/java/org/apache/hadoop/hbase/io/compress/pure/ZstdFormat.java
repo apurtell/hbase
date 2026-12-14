@@ -58,9 +58,8 @@ import org.apache.yetus.audience.InterfaceAudience;
  * {@code hbase.server.keyvalue.maxsize}, 10 MiB by default, and must arrive in an RPC no larger
  * than {@code hbase.ipc.max.request.size}, 256 MiB by default. The block format writer of this
  * codec never writes a block of the limit or more: it splits larger writes into several blocks. The
- * limit applies to every block length the ByteBuff decompression of HFile blocks reads, and to the
- * first block length of a stream, the one detection reads; later blocks of a stream are read by
- * Hadoop's block decompressor stream, as before.
+ * limit applies to every block length this codec reads, in streams and in the ByteBuff
+ * decompression of HFile blocks.
  * <p>
  * Data of fewer than four bytes is in neither format, except empty data, which decompresses to
  * nothing in both. Detection costs one comparison of a four byte integer the block format reader
