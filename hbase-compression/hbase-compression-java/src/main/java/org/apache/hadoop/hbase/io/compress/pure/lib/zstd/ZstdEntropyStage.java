@@ -71,9 +71,9 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInte
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE16;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE24;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE32;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE64;
 
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFseHuf.BitWriter;
-import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFseHuf.FseCState;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFseHuf.FseCTable;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFseHuf.HufCTable;
 import org.apache.yetus.audience.InterfaceAudience;
@@ -523,39 +523,168 @@ final class ZstdEntropyStage {
     return ZstdFseHuf.histCount(count, maxSymbolValue, codes, 0, nbSeq);
   }
 
-  /** ZSTD_encodeSequences; returns the bit stream size, or -1 if it does not fit */
+  /** BIT_mask: the n low bits set, for n in [0, 63] */
+  private static final long[] BIT_MASK = new long[64];
+  static {
+    for (int n = 0; n < 64; n++) {
+      BIT_MASK[n] = (1L << n) - 1;
+    }
+  }
+
+  /**
+   * ZSTD_encodeSequences; returns the bit stream size, or -1 if it does not fit. The three encoder
+   * states and the bit stream are kept in local variables. The container is flushed after each
+   * sequence, after the three state symbols when the extra bits of the sequence could overflow it,
+   * and before the offset bits when they could, so it never holds 64 bits: the table logs are at
+   * most 9, 8 and 9 bits, the extra bits at most 16, 16 and 31. While at least eight bytes of room
+   * remain a flush stores the whole container at once.
+   */
+  @SuppressWarnings("checkstyle:MethodLength")
   private static int encodeSequences(byte[] dst, int op, int capacity, FseCTable ctMatchLength,
     byte[] mlCodeTable, FseCTable ctOffsetBits, byte[] ofCodeTable, FseCTable ctLitLength,
     byte[] llCodeTable, ZstdSeqStore seqStore, int nbSeq, ZstdEntropyWorkspace ws) {
-    BitWriter blockStream = ws.bitWriter.init(dst, op, capacity);
-    FseCState stateMatchLength = ws.state1;
-    FseCState stateOffsetBits = ws.state2;
-    FseCState stateLitLength = ws.state3;
-    int last = nbSeq - 1;
-    stateMatchLength.init(ctMatchLength, mlCodeTable[last]);
-    stateOffsetBits.init(ctOffsetBits, ofCodeTable[last]);
-    stateLitLength.init(ctLitLength, llCodeTable[last]);
-    blockStream.addBits(seqStore.litLength[last], LL_BITS[llCodeTable[last]]);
-    blockStream.addBits(seqStore.mlBase[last], ML_BITS[mlCodeTable[last]]);
-    blockStream.addBits(seqStore.offBase[last] & 0xFFFFFFFFL, ofCodeTable[last]);
-    blockStream.flush();
-    for (int n = nbSeq - 2; n >= 0; n--) {
-      int llCode = llCodeTable[n];
-      int ofCode = ofCodeTable[n];
-      int mlCode = mlCodeTable[n];
-      stateOffsetBits.encode(blockStream, ofCode);
-      stateMatchLength.encode(blockStream, mlCode);
-      stateLitLength.encode(blockStream, llCode);
-      blockStream.addBits(seqStore.litLength[n], LL_BITS[llCode]);
-      blockStream.addBits(seqStore.mlBase[n], ML_BITS[mlCode]);
-      blockStream.addBits(seqStore.offBase[n] & 0xFFFFFFFFL, ofCode);
-      blockStream.flush();
+    final long[] mask = BIT_MASK;
+    final int[] llBitsTable = LL_BITS;
+    final int[] mlBitsTable = ML_BITS;
+    final int[] litLength = seqStore.litLength;
+    final int[] mlBase = seqStore.mlBase;
+    final int[] offBase = seqStore.offBase;
+    final char[] mlStates = ctMatchLength.stateTable;
+    final int[] mlDeltaNbBits = ctMatchLength.deltaNbBits;
+    final int[] mlDeltaFindState = ctMatchLength.deltaFindState;
+    final char[] ofStates = ctOffsetBits.stateTable;
+    final int[] ofDeltaNbBits = ctOffsetBits.deltaNbBits;
+    final int[] ofDeltaFindState = ctOffsetBits.deltaFindState;
+    final char[] llStates = ctLitLength.stateTable;
+    final int[] llDeltaNbBits = ctLitLength.deltaNbBits;
+    final int[] llDeltaFindState = ctLitLength.deltaFindState;
+    final int limit = op + capacity;
+    final int fastLimit = limit - 8;
+    int pos = op;
+    long container = 0;
+    int bitCount = 0;
+    boolean overflow = false;
+
+    final int last = nbSeq - 1;
+    // FSE_initCState2 with the codes of the last sequence
+    int stateMl = initState(ctMatchLength, mlCodeTable[last]);
+    int stateOf = initState(ctOffsetBits, ofCodeTable[last]);
+    int stateLl = initState(ctLitLength, llCodeTable[last]);
+    {
+      int llBits = llBitsTable[llCodeTable[last]];
+      int mlBits = mlBitsTable[mlCodeTable[last]];
+      int ofBits = ofCodeTable[last];
+      container |= (litLength[last] & mask[llBits]) << bitCount;
+      bitCount += llBits;
+      container |= (mlBase[last] & mask[mlBits]) << bitCount;
+      bitCount += mlBits;
+      container |= (offBase[last] & mask[ofBits]) << bitCount;
+      bitCount += ofBits;
     }
-    stateMatchLength.flush(blockStream);
-    stateOffsetBits.flush(blockStream);
-    stateLitLength.flush(blockStream);
-    int streamSize = blockStream.close();
-    return streamSize == 0 ? -1 : streamSize;
+    for (int n = last - 1;; n--) {
+      // BIT_flushBits
+      if (pos <= fastLimit) {
+        writeLE64(dst, pos, container);
+        int nbBytes = bitCount >>> 3;
+        pos += nbBytes;
+        container >>>= nbBytes << 3;
+        bitCount &= 7;
+      } else {
+        while (bitCount >= 8) {
+          if (pos < limit) {
+            dst[pos++] = (byte) container;
+          } else {
+            overflow = true;
+          }
+          container >>>= 8;
+          bitCount -= 8;
+        }
+      }
+      if (n < 0) {
+        break;
+      }
+      final int llCode = llCodeTable[n];
+      final int ofCode = ofCodeTable[n];
+      final int mlCode = mlCodeTable[n];
+      final int llBits = llBitsTable[llCode];
+      final int mlBits = mlBitsTable[mlCode];
+      final int ofBits = ofCode;
+      // FSE_encodeSymbol for the offset, match length and literal length codes
+      int nbBitsOut = (stateOf + ofDeltaNbBits[ofCode]) >>> 16;
+      container |= (stateOf & mask[nbBitsOut]) << bitCount;
+      bitCount += nbBitsOut;
+      stateOf = ofStates[(stateOf >>> nbBitsOut) + ofDeltaFindState[ofCode]];
+      nbBitsOut = (stateMl + mlDeltaNbBits[mlCode]) >>> 16;
+      container |= (stateMl & mask[nbBitsOut]) << bitCount;
+      bitCount += nbBitsOut;
+      stateMl = mlStates[(stateMl >>> nbBitsOut) + mlDeltaFindState[mlCode]];
+      nbBitsOut = (stateLl + llDeltaNbBits[llCode]) >>> 16;
+      container |= (stateLl & mask[nbBitsOut]) << bitCount;
+      bitCount += nbBitsOut;
+      stateLl = llStates[(stateLl >>> nbBitsOut) + llDeltaFindState[llCode]];
+      if (ofBits + mlBits + llBits >= 64 - 7 - (LL_FSE_LOG + ML_FSE_LOG + OFF_FSE_LOG)) {
+        if (pos <= fastLimit) {
+          writeLE64(dst, pos, container);
+          int nbBytes = bitCount >>> 3;
+          pos += nbBytes;
+          container >>>= nbBytes << 3;
+          bitCount &= 7;
+        } else {
+          while (bitCount >= 8) {
+            if (pos < limit) {
+              dst[pos++] = (byte) container;
+            } else {
+              overflow = true;
+            }
+            container >>>= 8;
+            bitCount -= 8;
+          }
+        }
+      }
+      container |= (litLength[n] & mask[llBits]) << bitCount;
+      bitCount += llBits;
+      container |= (mlBase[n] & mask[mlBits]) << bitCount;
+      bitCount += mlBits;
+      if (ofBits + mlBits + llBits > 56) {
+        if (pos <= fastLimit) {
+          writeLE64(dst, pos, container);
+          int nbBytes = bitCount >>> 3;
+          pos += nbBytes;
+          container >>>= nbBytes << 3;
+          bitCount &= 7;
+        } else {
+          while (bitCount >= 8) {
+            if (pos < limit) {
+              dst[pos++] = (byte) container;
+            } else {
+              overflow = true;
+            }
+            container >>>= 8;
+            bitCount -= 8;
+          }
+        }
+      }
+      container |= (offBase[n] & mask[ofBits]) << bitCount;
+      bitCount += ofBits;
+    }
+    BitWriter blockStream = ws.bitWriter.init(dst, pos, limit - pos);
+    blockStream.restore(container, bitCount, overflow);
+    // FSE_flushCState for the three states, then BIT_closeCStream
+    blockStream.addBits(stateMl, ctMatchLength.tableLog);
+    blockStream.flush();
+    blockStream.addBits(stateOf, ctOffsetBits.tableLog);
+    blockStream.flush();
+    blockStream.addBits(stateLl, ctLitLength.tableLog);
+    blockStream.flush();
+    int tailSize = blockStream.close();
+    return tailSize == 0 ? -1 : pos - op + tailSize;
+  }
+
+  /** FSE_initCState2: the state of an encoder whose first symbol is symbol. */
+  private static int initState(FseCTable ct, int symbol) {
+    int nbBitsOut = (ct.deltaNbBits[symbol] + (1 << 15)) >>> 16;
+    int v = (nbBitsOut << 16) - ct.deltaNbBits[symbol];
+    return ct.stateTable[(v >>> nbBitsOut) + ct.deltaFindState[symbol]];
   }
 
   private static final int SUSPECT_UNCOMPRESSIBLE_LITERAL_RATIO = 20;

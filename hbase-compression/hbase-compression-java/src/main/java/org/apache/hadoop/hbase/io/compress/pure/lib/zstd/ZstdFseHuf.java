@@ -111,6 +111,16 @@ final class ZstdFseHuf {
       }
     }
 
+    /**
+     * Continues a stream whose bits so far were added elsewhere: the container holds bitCount (at
+     * most 7) pending bits, and overflow says whether earlier bytes did not fit.
+     */
+    void restore(long container, int bitCount, boolean overflow) {
+      this.container = container;
+      this.bitCount = bitCount;
+      this.overflow = overflow;
+    }
+
     /** BIT_closeCStream: returns the stream size, or 0 if it does not fit. */
     int close() {
       addBits(1, 1);
