@@ -612,6 +612,9 @@ class ZstdFrameDecompressor {
         literalsInput = literalEnd;
       }
       verify(bitsLeftAtEnd == 0, input, "Sequence bit stream is not fully consumed");
+    } else {
+      // a sequences section without sequences is the sequence count alone
+      verify(input == inputLimit, input, "Data after a sequence count of zero");
     }
 
     // last literal segment

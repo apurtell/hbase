@@ -210,6 +210,17 @@ public class TestZstdCorruptFrames {
   }
 
   /**
+   * A block whose sequence count was edited to zero, so that the rest of its sequences section is
+   * left over after the count.
+   */
+  @Test
+  public void testDataAfterSequenceCountOfZero() throws IOException {
+    assertRejected(hex("28b52ffd0030f50200a2c51421a029c3014361f0f401e0e49fb52e567cf9f855b3e638"
+      + "184ee70aec5d43873249198b6e0154b13807730c14b63d75c2b6ccaa63c61a4abdaf4169a207a722e05341fc11"
+      + "54648289eede2ec4b0b95572e9ff0800001a470cd24314"), "Data after a sequence count of zero");
+  }
+
+  /**
    * A block whose sequence compression modes have a reserved bit set, which must be zero.
    */
   @Test
