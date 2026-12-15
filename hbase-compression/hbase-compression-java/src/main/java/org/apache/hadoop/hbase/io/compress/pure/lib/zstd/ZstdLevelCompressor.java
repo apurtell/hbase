@@ -41,7 +41,8 @@ public class ZstdLevelCompressor implements Compressor, ZstdChunkedFrameCompress
 
   private final int level;
   private final ZstdFrameOptions options;
-  private final ZstdFrameWriter writer = new ZstdFrameWriter();
+  private final ZstdTuning tuning;
+  private final ZstdFrameWriter writer;
   /** copies of direct buffer contents, grown as needed */
   private byte[] inCopy = new byte[0];
   private byte[] outCopy = new byte[0];
@@ -53,11 +54,24 @@ public class ZstdLevelCompressor implements Compressor, ZstdChunkedFrameCompress
 
   /** A compressor at the given level writing frames with the given options. */
   public ZstdLevelCompressor(int level, ZstdFrameOptions options) {
+    this(level, options, ZstdTuning.DEFAULT);
+  }
+
+  /**
+   * A compressor at the given level writing frames with the given options, with the given settings
+   * applied to the level's parameters.
+   */
+  public ZstdLevelCompressor(int level, ZstdFrameOptions options, ZstdTuning tuning) {
     if (options == null) {
       throw new NullPointerException("options is null");
     }
+    if (tuning == null) {
+      throw new NullPointerException("tuning is null");
+    }
     this.level = level;
     this.options = options;
+    this.tuning = tuning;
+    this.writer = new ZstdFrameWriter(tuning);
   }
 
   public int getLevel() {
@@ -66,6 +80,10 @@ public class ZstdLevelCompressor implements Compressor, ZstdChunkedFrameCompress
 
   public ZstdFrameOptions getFrameOptions() {
     return options;
+  }
+
+  public ZstdTuning getTuning() {
+    return tuning;
   }
 
   @Override

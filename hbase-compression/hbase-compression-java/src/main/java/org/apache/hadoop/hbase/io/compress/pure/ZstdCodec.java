@@ -36,6 +36,7 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameOptions;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdStreamDecoder;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdTuning;
 import org.apache.hadoop.io.compress.CompressionCodec;
 import org.apache.hadoop.io.compress.CompressionInputStream;
 import org.apache.hadoop.io.compress.CompressionOutputStream;
@@ -84,6 +85,22 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   /** Whether the frames the codec writes carry a content checksum. */
   public static final String ZSTD_CHECKSUM_KEY = "hbase.io.compress.zstd.checksum";
   public static final boolean ZSTD_CHECKSUM_DEFAULT = false;
+  /**
+   * The minimum match length the compressor uses in place of the level's, in [3, 7], or 0 for the
+   * level's. See {@link ZstdTuning}.
+   */
+  public static final String ZSTD_MIN_MATCH_KEY = "hbase.io.compress.zstd.minmatch";
+  /**
+   * The target length the compressor uses in place of the level's, in [0, 131072], or -1 for the
+   * level's. With the fast strategy, a target length above 0 leaves literals uncompressed. See
+   * {@link ZstdTuning}.
+   */
+  public static final String ZSTD_TARGET_LENGTH_KEY = "hbase.io.compress.zstd.targetlength";
+  /**
+   * The least gain, in percent, for which the compressor Huffman codes the literals of a block, in
+   * [0, 100]; 0 for the level's rule. See {@link ZstdTuning}.
+   */
+  public static final String ZSTD_LITERALS_MIN_GAIN_KEY = "hbase.io.compress.zstd.literalsmingain";
 
   /**
    * The largest buffer size, 2^28. The buffer size bounds the blocks of the block format, which
@@ -213,17 +230,19 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
 
     private int level;
     private boolean checksum;
+    private ZstdTuning tuning;
     /** Whether a frame written in chunks has begun and not yet ended */
     private boolean frameOpen;
 
-    HadoopZstdCompressor(int level, boolean checksum) {
-      super(createLevelCompressor(level, checksum), ZstdCodec.getBufferSize(conf));
+    HadoopZstdCompressor(int level, boolean checksum, ZstdTuning tuning) {
+      super(createLevelCompressor(level, checksum, tuning), ZstdCodec.getBufferSize(conf));
       this.level = level;
       this.checksum = checksum;
+      this.tuning = tuning;
     }
 
     HadoopZstdCompressor() {
-      this(ZstdCodec.getLevel(conf), ZstdCodec.getChecksum(conf));
+      this(ZstdCodec.getLevel(conf), ZstdCodec.getChecksum(conf), ZstdCodec.getTuning(conf));
     }
 
     @Override
@@ -234,13 +253,15 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     @Override
     public void reinit(Configuration conf) {
       if (conf != null) {
-        // Level or checksum might have changed
+        // Level, checksum or tuning might have changed
         int newLevel = getLevel(conf);
         boolean newChecksum = getChecksum(conf);
-        if (newLevel != level || newChecksum != checksum) {
+        ZstdTuning newTuning = getTuning(conf);
+        if (newLevel != level || newChecksum != checksum || !newTuning.equals(tuning)) {
           level = newLevel;
           checksum = newChecksum;
-          compressor = createLevelCompressor(level, checksum);
+          tuning = newTuning;
+          compressor = createLevelCompressor(level, checksum, tuning);
         }
       }
       super.reinit(conf);
@@ -396,6 +417,15 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     return conf.getBoolean(ZSTD_CHECKSUM_KEY, ZSTD_CHECKSUM_DEFAULT);
   }
 
+  /**
+   * The settings applied to the level's parameters.
+   * @throws IllegalArgumentException if a setting is out of its range
+   */
+  static ZstdTuning getTuning(Configuration conf) {
+    return ZstdTuning.of(conf.getInt(ZSTD_MIN_MATCH_KEY, 0),
+      conf.getInt(ZSTD_TARGET_LENGTH_KEY, -1), conf.getInt(ZSTD_LITERALS_MIN_GAIN_KEY, 0));
+  }
+
   /** The frame options of the codec: a four byte content size, and a checksum if configured. */
   static ZstdFrameOptions frameOptions(boolean checksum) {
     return ZstdFrameOptions.of(checksum, true);
@@ -403,10 +433,11 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
 
   /**
    * The level compressor for the given level, where 0 means the default level 3, writing frames
-   * with the codec's frame options.
+   * with the codec's frame options and the given settings.
    */
-  static Compressor createLevelCompressor(int level, boolean checksum) {
-    return new ZstdLevelCompressor(level == 0 ? ZSTD_LEVEL_DEFAULT : level, frameOptions(checksum));
+  static Compressor createLevelCompressor(int level, boolean checksum, ZstdTuning tuning) {
+    return new ZstdLevelCompressor(level == 0 ? ZSTD_LEVEL_DEFAULT : level, frameOptions(checksum),
+      tuning);
   }
 
   static int getBufferSize(Configuration conf) {

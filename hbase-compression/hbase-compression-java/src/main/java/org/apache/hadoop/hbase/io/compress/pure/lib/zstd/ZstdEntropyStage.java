@@ -292,13 +292,13 @@ final class ZstdEntropyStage {
   /** ZSTD_compressLiterals; returns -1 if dst is too small. */
   static int compressLiterals(byte[] dst, int ostart, int dstCapacity, byte[] src, int srcOff,
     int srcSize, BlockState prev, BlockState next, int strategy, boolean disableLiteralCompression,
-    boolean suspectUncompressible, ZstdEntropyWorkspace ws) {
+    boolean suspectUncompressible, int literalsMinGain, ZstdEntropyWorkspace ws) {
     int lhSize = 3 + (srcSize >= 1024 ? 1 : 0) + (srcSize >= 16 * 1024 ? 1 : 0);
     boolean singleStream = srcSize < 256;
     int hType = SET_COMPRESSED;
 
     next.copyHufFrom(prev);
-    if (disableLiteralCompression) {
+    if (disableLiteralCompression || literalsMinGain >= 100) {
       return noCompressLiterals(dst, ostart, dstCapacity, src, srcOff, srcSize);
     }
     if (srcSize < minLiteralsToCompress(strategy, prev.hufRepeatMode)) {
@@ -319,7 +319,8 @@ final class ZstdEntropyStage {
     if (repeat[0] != HUF_REPEAT_NONE) {
       hType = SET_REPEAT;
     }
-    int minGain = minGain(srcSize, strategy);
+    int minGain =
+      Math.max(minGain(srcSize, strategy), (int) ((long) srcSize * literalsMinGain / 100));
     if (cLitSize == 0 || cLitSize >= srcSize - minGain) {
       next.copyHufFrom(prev);
       return noCompressLiterals(dst, ostart, dstCapacity, src, srcOff, srcSize);
@@ -710,7 +711,8 @@ final class ZstdEntropyStage {
       boolean disableLiteralCompression =
         cParams.strategy == ZstdCParams.ZSTD_FAST && cParams.targetLength > 0;
       int cSize = compressLiterals(dst, op, dstCapacity, seqStore.lit, 0, seqStore.litSize,
-        prevEntropy, nextEntropy, strategy, disableLiteralCompression, suspectUncompressible, ws);
+        prevEntropy, nextEntropy, strategy, disableLiteralCompression, suspectUncompressible,
+        cParams.literalsMinGain, ws);
       if (cSize < 0) {
         return 0;
       }

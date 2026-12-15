@@ -74,6 +74,7 @@ final class ZstdFrameWriter {
   private static final int MIN_WINDOW_LOG = 10;
   private static final int RLE_MAX_LENGTH = 25;
 
+  private final ZstdTuning tuning;
   private final ZstdMatchState ms = new ZstdMatchState();
   private final ZstdEntropyWorkspace ws = new ZstdEntropyWorkspace();
   private final ZstdPreSplit preSplit = new ZstdPreSplit();
@@ -86,6 +87,15 @@ final class ZstdFrameWriter {
   private XxHash64 chunkHash;
   private boolean firstChunk;
 
+  ZstdFrameWriter() {
+    this(ZstdTuning.DEFAULT);
+  }
+
+  /** A writer applying the given settings to the parameters of each level. */
+  ZstdFrameWriter(ZstdTuning tuning) {
+    this.tuning = tuning;
+  }
+
   /**
    * Compresses input[inOff, inOff + len) as one frame into out starting at outOff, writing at most
    * maxOut bytes. Returns the frame size.
@@ -97,7 +107,7 @@ final class ZstdFrameWriter {
   /** As above, writing the frame with the given frame options. */
   int compress(byte[] in, int inOff, int len, byte[] out, int outOff, int maxOut, int level,
     ZstdFrameOptions options) {
-    final ZstdCParams cParams = ZstdCParams.getCParams(level, len);
+    final ZstdCParams cParams = tuning.apply(ZstdCParams.getCParams(level, len));
     final int outLimit = outOff + maxOut;
     int op = outOff;
 
@@ -122,7 +132,7 @@ final class ZstdFrameWriter {
    */
   int beginFrame(byte[] out, int outOff, int maxOut, int level, int chunkSize,
     ZstdFrameOptions options) {
-    final ZstdCParams cParams = ZstdCParams.getCParams(level, chunkSize);
+    final ZstdCParams cParams = tuning.apply(ZstdCParams.getCParams(level, chunkSize));
     final int outLimit = outOff + maxOut;
     int op = outOff;
     checkSpace(op, 4 + 2, outLimit);

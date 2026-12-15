@@ -75,9 +75,19 @@ final class ZstdCParams {
   final int minMatch;
   final int targetLength;
   final int strategy;
+  /**
+   * The least gain of Huffman coded literals, in percent, below which they are left uncompressed; 0
+   * for the rule of the strategy alone
+   */
+  final int literalsMinGain;
 
   ZstdCParams(int windowLog, int chainLog, int hashLog, int searchLog, int minMatch,
     int targetLength, int strategy) {
+    this(windowLog, chainLog, hashLog, searchLog, minMatch, targetLength, strategy, 0);
+  }
+
+  ZstdCParams(int windowLog, int chainLog, int hashLog, int searchLog, int minMatch,
+    int targetLength, int strategy, int literalsMinGain) {
     this.windowLog = windowLog;
     this.chainLog = chainLog;
     this.hashLog = hashLog;
@@ -85,6 +95,7 @@ final class ZstdCParams {
     this.minMatch = minMatch;
     this.targetLength = targetLength;
     this.strategy = strategy;
+    this.literalsMinGain = literalsMinGain;
   }
 
   private static ZstdCParams p(int w, int c, int h, int s, int l, int tl, int strat) {
@@ -241,12 +252,13 @@ final class ZstdCParams {
       }
     }
     return new ZstdCParams(windowLog, chainLog, hashLog, cPar.searchLog, cPar.minMatch,
-      cPar.targetLength, cPar.strategy);
+      cPar.targetLength, cPar.strategy, cPar.literalsMinGain);
   }
 
   @Override
   public String toString() {
     return "W=" + windowLog + " C=" + chainLog + " H=" + hashLog + " S=" + searchLog + " L="
-      + minMatch + " TL=" + targetLength + " strat=" + strategy;
+      + minMatch + " TL=" + targetLength + " strat=" + strategy
+      + (literalsMinGain != 0 ? " LG=" + literalsMinGain : "");
   }
 }
