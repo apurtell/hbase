@@ -54,12 +54,13 @@ Java codec. Reading `hadoop-lzo`'s output is shown instead by golden vectors tha
 wrote, which the Java codec must read (see the golden vectors). The other direction, `hadoop-lzo`
 reading the Java codec's output, is not checked by the suite's runs.
 
-BROTLI's Java codec only reads. Its writer is HBase's Brotli4j codec, the default BROTLI codec
-class, which needs Brotli4j's native library. The suite runs Brotli4j on every surface, at every
-quality and at the smallest, a middle and the largest window, and the Java codec must read every
-item Brotli4j writes, as well as golden vectors Brotli4j wrote. Where the native library does not
-load, the BROTLI surfaces are skipped, not passed, for want of a writer; the golden vectors are
-still read by the Java codec.
+For BROTLI the existing codec is HBase's Brotli4j codec, the default BROTLI codec class, which needs
+Brotli4j's native library. The suite runs Brotli4j on every surface, at every quality and at the
+smallest, a middle and the largest window, and the Java codec must read every item Brotli4j
+writes, as well as golden vectors Brotli4j wrote. The Java codec writes at quality 6 on every
+surface, and as writer at quality 5 and at the same three windows, and Brotli4j must read what it
+writes. Where the native library does not load, the cells with Brotli4j are skipped; the Java codec
+still writes and reads its own output, and reads the golden vectors.
 
 ## The codecs
 
@@ -73,7 +74,7 @@ offers for each `Compression.Algorithm`:
 | LZO | `pure.LzoCodec` | `airlift`; `hadoop-lzo` through golden vectors only (see below) |
 | ZSTD | `pure.ZstdCodec`, writing the block stream framing (its default) and configured to write frames, each at level 3 and as writer at levels -5 to 22 | `airlift`; `zstd.ZstdCodec` (zstd-jni) at level 3 and at levels -5 to 22; Hadoop `ZStandardCodec` (native) at level 3 and as writer at levels -5 to 22 |
 | BZIP2 | `pure.BZip2Codec`, at block size 9 and as writer at block size 1 | Hadoop `BZip2Codec` in pure Java mode, and in native mode at block sizes 9 and 1 |
-| BROTLI | `pure.BrotliCodec`, reader only | `brotli.BrotliCodec` (Brotli4j) at quality 6, and as writer at qualities 0 to 11 and windows 10, 16 and 24 |
+| BROTLI | `pure.BrotliCodec`, at quality 6 and as writer at quality 5 and windows 10, 16 and 24 | `brotli.BrotliCodec` (Brotli4j) at quality 6, and as writer at qualities 0 to 11 and windows 10, 16 and 24 |
 
 Notes on the existing codecs, all established by running them, not by reading their
 documentation:
@@ -386,9 +387,11 @@ Neither the Java codec nor Hadoop's uses Zstandard dictionaries. Data written by
 - `hadoop-lzo` in the live matrix, because it is GPL licensed (see above). The Java codec's reading
   of its output is covered by golden vectors; `hadoop-lzo`'s reading of the Java codec's output is
   not covered.
-- Brotli without Brotli4j's native library: no codec writes it, so the BROTLI surfaces are
-  skipped there. The golden vectors are read by the Java codec.
-- Writing Brotli with a Java codec: the Java codec only reads.
+- Brotli without Brotli4j's native library: only the Java codec runs, writing and reading its own
+  output and reading the golden vectors.
+- Writing Brotli with the Java codec at qualities other than 5 and 6, which it writes at the nearest
+  of the two. That the Java codec writes the same bytes as Brotli4j at qualities 5 and 6 is checked
+  by the Java codec module's tests, not by this suite.
 - Zstandard dictionaries: zstd-jni's codec supports a dictionary
   (`hbase.io.compress.zstd.dictionary`), and the Java codec does not. Data written with a
   dictionary is not readable by the Java codec.

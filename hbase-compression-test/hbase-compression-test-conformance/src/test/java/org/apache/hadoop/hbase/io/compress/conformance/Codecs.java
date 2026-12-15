@@ -76,10 +76,7 @@ public final class Codecs {
   private Codecs() {
   }
 
-  /**
-   * The codecs of an algorithm, the Java codec first. For BROTLI the Java codec only reads: the
-   * writers are HBase's Brotli4j codec and its writer variants.
-   */
+  /** The codecs of an algorithm, the Java codec first. */
   public static List<CodecSpec> of(Algo algo) {
     List<CodecSpec> list = new ArrayList<>();
     switch (algo) {
@@ -173,8 +170,12 @@ public final class Codecs {
           .unavailableWhen(noNative).build());
         break;
       case BROTLI:
-        list.add(java(algo, "BrotliCodec").readerOnly()
-          .library("Java codec under test (hbase-compression-java), reader only").build());
+        list.add(java(algo, "BrotliCodec").build());
+        list.add(javaBrotli(algo, "java@5", 5, -1).variant().build());
+        for (int window : BROTLI_WINDOWS) {
+          list.add(
+            javaBrotli(algo, "java-w" + window, BROTLI_DEFAULT_QUALITY, window).variant().build());
+        }
         list.add(brotli4j(algo, "brotli4j", BROTLI_DEFAULT_QUALITY, -1).build());
         for (int quality : BROTLI_QUALITIES) {
           list.add(brotli4j(algo, "brotli4j@" + quality, quality, -1).variant().build());
@@ -259,6 +260,20 @@ public final class Codecs {
       .alsoReads(ZSTD_FRAMES)
       .library(Environment.zstdJni() + (level == 3 ? "" : ", level " + level))
       .unavailableWhen(Codecs::zstdJniUnavailable);
+  }
+
+  /**
+   * The Java Brotli codec at a quality, and at a window size, or -1 for the codec's default (22).
+   */
+  private static CodecSpec.Builder javaBrotli(Algo algo, String id, int quality, int window) {
+    CodecSpec.Builder b = CodecSpec.builder(algo, id, NEW, JAVA + "BrotliCodec").pureJava()
+      .set(BROTLI_LEVEL_KEY, Integer.toString(quality)).format(BLOCK + "/brotli");
+    if (window >= 0) {
+      b.set(BROTLI_WINDOW_KEY, Integer.toString(window));
+    }
+    return b.library(
+      "Java codec under test" + (quality == BROTLI_DEFAULT_QUALITY ? "" : ", quality " + quality)
+        + (window < 0 ? "" : ", window " + window));
   }
 
   /**

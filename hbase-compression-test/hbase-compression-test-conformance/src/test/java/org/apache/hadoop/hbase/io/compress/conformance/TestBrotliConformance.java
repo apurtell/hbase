@@ -22,8 +22,8 @@ import org.junit.jupiter.api.Tag;
 
 /**
  * The live conformance matrix for BROTLI. See {@link Codecs} for the codecs and {@link Surface} for
- * the surfaces. Every writer is backed by Brotli4j's native library, so where it does not load the
- * surfaces are skipped.
+ * the surfaces. The Java codec writes and reads; the existing codec, HBase's Brotli4j codec, needs
+ * Brotli4j's native library, and where it does not load its cells are skipped.
  */
 @Tag(MediumTests.TAG)
 public class TestBrotliConformance extends ConformanceTestBase {
