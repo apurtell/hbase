@@ -549,12 +549,9 @@ class ZstdFrameDecompressor {
           bitsConsumed += matchLengthBits;
         }
 
-        int literalsLength = LITERALS_LENGTH_BASE[literalsLengthCode];
-        if (literalsLengthCode > 15) {
-          literalsLength += peekBits(bitsConsumed, bits, literalsLengthBits);
-          bitsConsumed += literalsLengthBits;
-        }
-
+        // reload before the literal length bits when the sequence has many extra bits: the offset
+        // and match length bits, at most 28 + 16 after the 7 a reload leaves, are within the loaded
+        // bits, and so are the literal length bits and the states after it
         int totalBits = literalsLengthBits + matchLengthBits + offsetBits;
         if (
           totalBits
@@ -567,6 +564,12 @@ class ZstdFrameDecompressor {
           bitsConsumed = loader1.getBitsConsumed();
           bits = loader1.getBits();
           currentAddress = loader1.getCurrentAddress();
+        }
+
+        int literalsLength = LITERALS_LENGTH_BASE[literalsLengthCode];
+        if (literalsLengthCode > 15) {
+          literalsLength += peekBits(bitsConsumed, bits, literalsLengthBits);
+          bitsConsumed += literalsLengthBits;
         }
 
         // update the states; none follows the last sequence, whose extra bits end the stream

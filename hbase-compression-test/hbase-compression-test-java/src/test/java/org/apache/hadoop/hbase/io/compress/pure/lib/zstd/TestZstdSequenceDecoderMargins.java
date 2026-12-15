@@ -866,17 +866,17 @@ public class TestZstdSequenceDecoderMargins {
   }
 
   /**
-   * A sequence with as many extra bits as the decoder accepts, 16 for each length and 26 for the
-   * offset, read when seven bits of the bit stream are already consumed, so that the stream runs
-   * past what was loaded. The decoder fails, as {@link ZstdArraySequenceDecoderReference} does: the
-   * stream has run out for the sequences that follow, or, if none follows, the extra bits did not
-   * end the stream exactly. The offset needs 64 MiB of history.
+   * A sequence with 16 extra bits for each length and 26 for the offset, read when seven bits of
+   * the bit stream are already consumed, so that its fields and the seven bits are more than the 64
+   * bits of one load. Every sequence is decoded, as {@link ZstdArraySequenceDecoderReference}
+   * decodes it, and the decoder then fails only because of the filler bits that follow the last
+   * sequence in the stream. The offset needs 64 MiB of history.
    */
   @Test
-  public void testStreamOverrunAfterLongSequence() {
+  public void testLongSequenceAfterSevenBitsConsumed() {
     int offsetBits = 26;
-    int literalsLength = 65540;
-    int matchLength = 65541;
+    int literalsLength = 65535;
+    int matchLength = MIN_MATCH + 65535;
     int offset = (1 << offsetBits) - 3 + 5;
     for (int count = 1; count <= 3; count++) {
       // the fields of each sequence as the decoder reads them, then filler bits so that the
@@ -886,7 +886,7 @@ public class TestZstdSequenceDecoderMargins {
       for (int i = 0; i < count; i++) {
         int ll = i == 0 ? literalsLength : 20;
         int ml = i == 0 ? matchLength : 20;
-        int of = i == 0 ? offset : (1 << offsetBits) - 3 + 1000;
+        int of = i == 0 ? offset : offset - 1;
         bits = bits.shiftLeft(offsetBits).or(BigInteger.valueOf(of - ((1 << offsetBits) - 3)));
         bits = bits.shiftLeft(16).or(BigInteger.valueOf(ml - MIN_MATCH));
         bits = bits.shiftLeft(16).or(BigInteger.valueOf(ll));
@@ -919,10 +919,9 @@ public class TestZstdSequenceDecoderMargins {
           assertEquals(expected, actual, count + " sequences");
         }
       }
-      String message = count == 1
-        ? "Sequence bit stream is not fully consumed"
-        : "Not all sequences were consumed";
-      assertTrue(expected.error != null && expected.error.contains(message),
+      assertTrue(
+        expected.error != null
+          && expected.error.contains("Sequence bit stream is not fully consumed"),
         count + " sequences: " + expected);
     }
   }

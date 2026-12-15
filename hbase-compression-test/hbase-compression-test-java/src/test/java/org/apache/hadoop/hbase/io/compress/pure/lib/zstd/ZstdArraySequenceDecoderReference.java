@@ -232,10 +232,6 @@ final class ZstdArraySequenceDecoderReference implements ZstdArraySequenceDecode
         + (int) BitInputStream.peekBits(consumed, bits, matchLengthBits);
       consumed += matchLengthBits;
 
-      int literalsLength = baseValue(literalsLengthEntry)
-        + (int) BitInputStream.peekBits(consumed, bits, literalsLengthBits);
-      consumed += literalsLengthBits;
-
       if (literalsLengthBits + matchLengthBits + offsetBits > RELOAD_THRESHOLD) {
         // reload, as above, ignoring whether the stream has run out
         if (consumed <= 64 && current != start) {
@@ -251,6 +247,10 @@ final class ZstdArraySequenceDecoderReference implements ZstdArraySequenceDecode
           }
         }
       }
+
+      int literalsLength = baseValue(literalsLengthEntry)
+        + (int) BitInputStream.peekBits(consumed, bits, literalsLengthBits);
+      consumed += literalsLengthBits;
 
       if (sequenceCount == 0) {
         // the last sequence: no state update follows it, and its extra bits end the stream
