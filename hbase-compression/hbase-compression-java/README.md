@@ -70,6 +70,14 @@ code costs the rest of the loop registers. Both variants decode exactly the same
 module runs the LZ4 tests with each, at each tier, on every platform. A blank value counts as
 unset, and any other value is ignored with a warning.
 
+The system property `hbase.io.compress.pure.lz4.wideFastCopies` (`true` or `false`)
+selects in the same way whether that fast loop copies a fixed number of bytes whatever the lengths
+(sixteen literal bytes and twenty-four match bytes) instead of choosing the number of eight byte
+moves by the lengths. Unset, the decoders choose by platform and tier: on aarch64 at tiers 17 and
+21 they do, because the tests on the lengths that the fixed copies replace are ones the branch
+predictor cannot learn on real data; on x86-64 they do not, because there the extra moves cost the
+rest of the loop registers, and at tier 8 they do not on any platform.
+
 If the classes of the chosen tier cannot be loaded, because the codec classes were not loaded from
 the multi-release jar (for example from a build output directory, or from a jar repackaged
 without its `META-INF/versions` entries), the codecs use the highest tier below it that loads.

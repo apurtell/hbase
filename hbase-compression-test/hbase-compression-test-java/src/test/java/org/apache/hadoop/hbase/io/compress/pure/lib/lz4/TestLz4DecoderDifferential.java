@@ -79,7 +79,8 @@ public class TestLz4DecoderDifferential {
   private static final long DEFAULT_SEED = 20261214L;
   private static final String PACKAGE = Lz4RawArrayDecompressor.class.getPackage().getName();
   private static final int POST = 80;
-  private static final String[] NAMES = { "loop", "selected", "long", "short", "generic" };
+  private static final String[] NAMES =
+    { "loop", "selected", "long wide", "long narrow", "short wide", "short narrow", "generic" };
 
   /** Kinds of generated block. */
   private static final int COMPRESSOR = 0;
@@ -142,28 +143,38 @@ public class TestLz4DecoderDifferential {
   }
 
   /**
-   * Loads a copy of the selected decoder class with the long match variant set as given, and checks
-   * that the copy has it.
+   * Loads a copy of the selected decoder class with the long match and fixed copy variants set as
+   * given, and checks that the copy has them.
    */
-  static Decoder variantCopy(boolean longFastMatches) throws ReflectiveOperationException {
+  static Decoder variantCopy(boolean longFastMatches, boolean wideFastCopies)
+    throws ReflectiveOperationException {
     Class<?> selected = Lz4RawArrayDecompressor.INSTANCE.getClass();
-    String property = Tier.LZ4_LONG_FAST_MATCHES_PROPERTY;
-    String previous = System.getProperty(property);
+    String[] properties =
+      { Tier.LZ4_LONG_FAST_MATCHES_PROPERTY, Tier.LZ4_WIDE_FAST_COPIES_PROPERTY };
+    boolean[] values = { longFastMatches, wideFastCopies };
+    String[] previous = new String[properties.length];
     Class<?> copy;
-    System.setProperty(property, Boolean.toString(longFastMatches));
+    for (int i = 0; i < properties.length; i++) {
+      previous[i] = System.getProperty(properties[i]);
+      System.setProperty(properties[i], Boolean.toString(values[i]));
+    }
     try {
       copy = Class.forName(selected.getName(), true,
         new PackageCopyLoader(TestLz4DecoderDifferential.class.getClassLoader()));
     } finally {
-      if (previous == null) {
-        System.clearProperty(property);
-      } else {
-        System.setProperty(property, previous);
+      for (int i = 0; i < properties.length; i++) {
+        if (previous[i] == null) {
+          System.clearProperty(properties[i]);
+        } else {
+          System.setProperty(properties[i], previous[i]);
+        }
       }
     }
     assertTrue(copy != selected, "the copy of " + selected.getName() + " is a separate class");
     assertEquals(longFastMatches, Lz4ArrayDecoderVariant.staticField(copy, "LONG_FAST_MATCHES"),
-      "variant of the copy of " + selected.getName());
+      "long match variant of the copy of " + selected.getName());
+    assertEquals(wideFastCopies, Lz4ArrayDecoderVariant.staticField(copy, "WIDE_FAST_COPIES"),
+      "fixed copy variant of the copy of " + selected.getName());
     Constructor<?> constructor = copy.getDeclaredConstructor();
     constructor.setAccessible(true);
     Object instance = constructor.newInstance();
@@ -239,9 +250,9 @@ public class TestLz4DecoderDifferential {
   public void testGeneratedBlocks() throws ReflectiveOperationException {
     Lz4RawArrayDecompressor selected = Lz4RawArrayDecompressor.INSTANCE;
     Lz4RawArrayDecompressor loop = new Lz4LoopArrayDecompressor();
-    decoders =
-      new Decoder[] { loop::decompress, selected::decompress, variantCopy(true), variantCopy(false),
-        (in, io, il, out, oo, ol) -> Lz4RawDecompressor.decompress(in, io, il, out, oo, ol) };
+    decoders = new Decoder[] { loop::decompress, selected::decompress, variantCopy(true, true),
+      variantCopy(true, false), variantCopy(false, true), variantCopy(false, false),
+      (in, io, il, out, oo, ol) -> Lz4RawDecompressor.decompress(in, io, il, out, oo, ol) };
     String blockSeed = System.getProperty(BLOCK_SEED_PROPERTY);
     if (blockSeed != null && !blockSeed.trim().isEmpty()) {
       List<String> problems = new ArrayList<>();

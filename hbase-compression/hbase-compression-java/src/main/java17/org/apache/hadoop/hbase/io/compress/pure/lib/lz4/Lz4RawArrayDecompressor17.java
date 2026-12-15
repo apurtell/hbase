@@ -36,11 +36,12 @@ import org.apache.yetus.audience.InterfaceAudience;
  * <p>
  * The decoder has two parts. A fast loop decodes the common sequence, whose literal and match
  * lengths both fit in the token and whose match is at a distance of eight bytes or more, with two
- * to five eight byte moves chosen by the lengths and no inner loop, as long as the sequence starts
- * far enough from the end of both buffers that none of the checks of the general decoder can fail;
- * see {@link #FAST_INPUT_MARGIN} and {@link #FAST_OUTPUT_MARGIN}. By default on aarch64 it also
- * decodes a match of 19 to 40 bytes, whose length takes one byte after the offset, with up to two
- * more moves; see {@link #LONG_FAST_MATCHES}. Any other sequence goes, with nothing consumed, to
+ * to five eight byte moves chosen by the lengths, or by default on aarch64 five moves whatever the
+ * lengths (see {@link #WIDE_FAST_COPIES}), and no inner loop, as long as the sequence starts far
+ * enough from the end of both buffers that none of the checks of the general decoder can fail; see
+ * {@link #FAST_INPUT_MARGIN} and {@link #FAST_OUTPUT_MARGIN}. By default on aarch64 it also decodes
+ * a match of 19 to 40 bytes, whose length takes one byte after the offset, with up to two more
+ * moves; see {@link #LONG_FAST_MATCHES}. Any other sequence goes, with nothing consumed, to
  * {@link #decodeSequence}, which decodes exactly one sequence of any kind with every check, and is
  * kept out of the fast loop's compiled code.
  * <p>
@@ -86,6 +87,21 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
     Tier.LZ4_LONG_FAST_MATCHES_PROPERTY, "aarch64".equals(System.getProperty("os.arch")));
 
   /**
+   * Whether the fast loop copies a fixed number of bytes whatever the lengths: sixteen literal
+   * bytes, and twenty-four match bytes for a match whose length fits in the token (or the first
+   * twenty-four of a longer one). Otherwise it copies eight literal bytes, eight more only when L
+   * &gt; 8, and one to three eight byte moves by the match length. The fixed copies replace tests
+   * on the lengths that the branch predictor cannot learn on real data with moves that cost little
+   * more; by default they are used on aarch64 only. On x86-64 the extra moves take registers the
+   * rest of the fast loop needs, and on input whose tests the predictor does learn, they are
+   * slower. The system property {@value Tier#LZ4_WIDE_FAST_COPIES_PROPERTY} sets it either way, for
+   * testing and diagnosis; both settings decode exactly the same way. Being static final, it is a
+   * constant to the JIT.
+   */
+  private static final boolean WIDE_FAST_COPIES = Tier.booleanProperty(
+    Tier.LZ4_WIDE_FAST_COPIES_PROPERTY, "aarch64".equals(System.getProperty("os.arch")));
+
+  /**
    * The input margin of the fast loop: it decodes a sequence only when the token's index ip is at
    * or before inputLimit minus this, the output index op is at or before outputLimit minus
    * {@link #FAST_OUTPUT_MARGIN}, the literal length L is at most 14 (a literal nibble below 15),
@@ -98,11 +114,12 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
    * outputLimit - OUTPUT_MARGIN - op or L &gt; inputLimit - INPUT_MARGIN - (ip + 1). Here
    * outputLimit - 12 - op &gt;= 54 &gt; 14 &gt;= L and inputLimit - 8 - (ip + 1) &gt;= 23 - 9 = 14
    * &gt;= L, so neither holds, and the literals are followed by an offset.</li>
-   * <li>Literal copy. Eight bytes are copied, and eight more when L &gt; 8: at most sixteen bytes
-   * read from [ip + 1, ip + 17), and ip + 17 &lt;= inputLimit - 6, and at most sixteen written to
-   * [op, op + 16), and op + 16 &lt;= outputLimit - 50. The first L of them are the literals; the
-   * rest are overwritten by the match or by later sequences before anything reads them, since no
-   * match reads output at or past the current output index.</li>
+   * <li>Literal copy. Eight bytes are copied, and eight more when L &gt; 8 or with
+   * {@link #WIDE_FAST_COPIES}: at most sixteen bytes read from [ip + 1, ip + 17), and ip + 17 &lt;=
+   * inputLimit - 6, and at most sixteen written to [op, op + 16), and op + 16 &lt;= outputLimit -
+   * 50. The first L of them are the literals; the rest are overwritten by the match or by later
+   * sequences before anything reads them, since no match reads output at or past the current output
+   * index.</li>
    * <li>Offset. It is read from [ip + 1 + L, ip + 3 + L), within [ip + 1, ip + 17). Let mo = op + L
    * &lt;= outputLimit - 52 be the match's output index. A sequence whose offset is below 8
    * (including 0) or whose match would start before outputOffset is left to decodeSequence, which
@@ -114,12 +131,15 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
    * <li>Match. decodeSequence copies a match with eight byte moves and no further check when offset
    * &gt;= 8 and M &lt;= outputLimit - OUTPUT_MARGIN - mo. Here outputLimit - 12 - mo &gt;= 40 &gt;=
    * M, so that is its path. The fast loop makes one eight byte move and one more for each further
-   * eight bytes of M (a second when M &gt; 8, up to a fifth when M &gt; 32), so it writes at most
-   * 40 bytes to [mo, mo + 40), and mo + 40 &lt;= outputLimit - 12, and the bytes written cover the
-   * match. With match = mo - offset &gt;= outputOffset and offset &gt;= 8, the k-th move (k = 0 ..
-   * 4) reads [match + 8k, match + 8k + 8), which ends at or before mo + 8k: output decoded earlier
-   * in this call, or written by the moves before it. So the moves in order give the same bytes as a
-   * byte-by-byte copy, and the first M bytes written are the match.</li>
+   * eight bytes of M (a second when M &gt; 8, up to a fifth when M &gt; 32), and with
+   * {@link #WIDE_FAST_COPIES} at least three whatever M, so it writes at most 40 bytes to [mo, mo +
+   * 40), and mo + 40 &lt;= outputLimit - 12, and the bytes written cover the match. Bytes written
+   * past mo + M lie at or past the next sequence's output index, and like the literal bytes past op
+   * + L, nothing reads them before they are written again. With match = mo - offset &gt;=
+   * outputOffset and offset &gt;= 8, the k-th move (k = 0 .. 4) reads [match + 8k, match + 8k + 8),
+   * which ends at or before mo + 8k: output decoded earlier in this call, or written by the moves
+   * before it. So the moves in order give the same bytes as a byte-by-byte copy, and the first M
+   * bytes written are the match.</li>
    * <li>Next sequence. The sequence consumed 1 + L + 2 &lt;= 17 bytes of input, and one more for a
    * length byte, so the next token index is at most inputLimit - 5: the fast loop never runs off
    * the end of the input, and the input cannot end inside it (the last sequence holds only
@@ -191,7 +211,7 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
           }
           // A match of 19 to 40 bytes: one length byte after the offset, and three to five moves
           MEM.putLong(output, op, MEM.getLong(input, ip + TOKEN_SIZE));
-          if (literalLength > 8) {
+          if (WIDE_FAST_COPIES || literalLength > 8) {
             MEM.putLong(output, op + 8, MEM.getLong(input, ip + TOKEN_SIZE + 8));
           }
           final int offsetIndex = ip + TOKEN_SIZE + literalLength;
@@ -218,7 +238,7 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
           continue;
         }
         MEM.putLong(output, op, MEM.getLong(input, ip + TOKEN_SIZE));
-        if (literalLength > 8) {
+        if (WIDE_FAST_COPIES || literalLength > 8) {
           MEM.putLong(output, op + 8, MEM.getLong(input, ip + TOKEN_SIZE + 8));
         }
         final int offsetIndex = ip + TOKEN_SIZE + literalLength;
@@ -229,9 +249,9 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
           break;
         }
         MEM.putLong(output, matchOutput, MEM.getLong(output, match));
-        if (matchNibble > 8 - MIN_MATCH) {
+        if (WIDE_FAST_COPIES || matchNibble > 8 - MIN_MATCH) {
           MEM.putLong(output, matchOutput + 8, MEM.getLong(output, match + 8));
-          if (matchNibble > 16 - MIN_MATCH) {
+          if (WIDE_FAST_COPIES || matchNibble > 16 - MIN_MATCH) {
             MEM.putLong(output, matchOutput + 16, MEM.getLong(output, match + 16));
           }
         }

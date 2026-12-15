@@ -57,7 +57,9 @@ import org.slf4j.LoggerFactory;
  * decoders choose by platform (on aarch64 only). Both variants decode exactly the same way, so the
  * tests run with each on every platform; only their speed differs. A blank value counts as unset,
  * and any other value is ignored with a warning. Like the tier, it is read once, into a static
- * final field.
+ * final field. The system property {@value #LZ4_WIDE_FAST_COPIES_PROPERTY} selects the same way
+ * whether that fast loop copies a fixed number of literal and match bytes whatever the lengths
+ * (unset, on aarch64 at tiers 17 and 21 only).
  * <p>
  * Some compressor kernels at tiers 17 and 21 also come in variants that write the same bytes and
  * differ only in speed, which depends on the platform; each is chosen once from a system property
@@ -86,6 +88,14 @@ public final class Tier {
    */
   public static final String LZ4_LONG_FAST_MATCHES_PROPERTY =
     "hbase.io.compress.pure.lz4.longFastMatches";
+
+  /**
+   * System property that selects whether the fast loop of the LZ4 byte array decoders copies a
+   * fixed number of literal and match bytes whatever the lengths, {@code true} or {@code false},
+   * for testing and diagnosis. Unset, the decoders choose by platform.
+   */
+  public static final String LZ4_WIDE_FAST_COPIES_PROPERTY =
+    "hbase.io.compress.pure.lz4.wideFastCopies";
 
   /**
    * System property that selects whether the LZ4 byte array compressor at tiers 17 and 21 takes the

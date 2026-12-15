@@ -198,7 +198,9 @@
 
             The lz4-long-fast-matches executions run the LZ4 tests again with each variant of the
             fast loop of the LZ4 array decoder, at the highest tier and at tier 8, so that both
-            variants are tested on every platform whatever the platform's default.
+            variants are tested on every platform whatever the platform's default. Each also sets
+            the fixed copy variant (wideFastCopies) the same way, so that both of its settings run
+            the margin tests too.
 
             The compressor-variants executions run the compressor tests again with every variant
             property of the compressor kernels at tiers 17 and 21 forced on, then off, at the
@@ -248,6 +250,7 @@
               <reportNameSuffix>lz4long</reportNameSuffix>
               <systemPropertyVariables>
                 <hbase.io.compress.pure.lz4.longFastMatches>true</hbase.io.compress.pure.lz4.longFastMatches>
+                <hbase.io.compress.pure.lz4.wideFastCopies>true</hbase.io.compress.pure.lz4.wideFastCopies>
               </systemPropertyVariables>
             </configuration>
           </execution>
@@ -264,6 +267,7 @@
               <reportNameSuffix>lz4short</reportNameSuffix>
               <systemPropertyVariables>
                 <hbase.io.compress.pure.lz4.longFastMatches>false</hbase.io.compress.pure.lz4.longFastMatches>
+                <hbase.io.compress.pure.lz4.wideFastCopies>false</hbase.io.compress.pure.lz4.wideFastCopies>
               </systemPropertyVariables>
             </configuration>
           </execution>
@@ -281,6 +285,7 @@
               <systemPropertyVariables>
                 <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
                 <hbase.io.compress.pure.lz4.longFastMatches>true</hbase.io.compress.pure.lz4.longFastMatches>
+                <hbase.io.compress.pure.lz4.wideFastCopies>true</hbase.io.compress.pure.lz4.wideFastCopies>
               </systemPropertyVariables>
             </configuration>
           </execution>
@@ -298,6 +303,7 @@
               <systemPropertyVariables>
                 <hbase.io.compress.pure.tier>8</hbase.io.compress.pure.tier>
                 <hbase.io.compress.pure.lz4.longFastMatches>false</hbase.io.compress.pure.lz4.longFastMatches>
+                <hbase.io.compress.pure.lz4.wideFastCopies>false</hbase.io.compress.pure.lz4.wideFastCopies>
               </systemPropertyVariables>
             </configuration>
           </execution>
@@ -401,6 +407,7 @@
                   <systemPropertyVariables>
                     <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
                     <hbase.io.compress.pure.lz4.longFastMatches>true</hbase.io.compress.pure.lz4.longFastMatches>
+                    <hbase.io.compress.pure.lz4.wideFastCopies>true</hbase.io.compress.pure.lz4.wideFastCopies>
                   </systemPropertyVariables>
                 </configuration>
               </execution>
@@ -418,6 +425,7 @@
                   <systemPropertyVariables>
                     <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
                     <hbase.io.compress.pure.lz4.longFastMatches>false</hbase.io.compress.pure.lz4.longFastMatches>
+                    <hbase.io.compress.pure.lz4.wideFastCopies>false</hbase.io.compress.pure.lz4.wideFastCopies>
                   </systemPropertyVariables>
                 </configuration>
               </execution>

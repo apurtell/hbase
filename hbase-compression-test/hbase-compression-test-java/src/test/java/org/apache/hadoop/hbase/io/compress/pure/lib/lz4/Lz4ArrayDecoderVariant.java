@@ -22,9 +22,10 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 
 /**
  * The variant of the LZ4 byte array decoder of the selected tier, for tests: whether its fast loop
- * decodes matches of 19 to 40 bytes, and its margins, both as the system property
- * {@value Tier#LZ4_LONG_FAST_MATCHES_PROPERTY} and the platform say they should be and as the
- * decoder has them.
+ * decodes matches of 19 to 40 bytes, whether it copies a fixed number of bytes whatever the
+ * lengths, and its margins, both as the system properties
+ * {@value Tier#LZ4_LONG_FAST_MATCHES_PROPERTY} and {@value Tier#LZ4_WIDE_FAST_COPIES_PROPERTY} and
+ * the platform say they should be and as the decoder has them.
  */
 public final class Lz4ArrayDecoderVariant {
 
@@ -50,9 +51,26 @@ public final class Lz4ArrayDecoderVariant {
    * mistaken for one of the variants.
    */
   public static boolean expectedLongFastMatches() {
-    String value = System.getProperty(Tier.LZ4_LONG_FAST_MATCHES_PROPERTY);
+    return expected(Tier.LZ4_LONG_FAST_MATCHES_PROPERTY, true);
+  }
+
+  /**
+   * Returns whether the selected decoder should copy a fixed number of bytes whatever the lengths
+   * in its fast loop, in the same way as {@link #expectedLongFastMatches()}, except that at tier 8
+   * the default is off on every platform.
+   */
+  public static boolean expectedWideFastCopies() {
+    return expected(Tier.LZ4_WIDE_FAST_COPIES_PROPERTY, Tier.selected() != 8);
+  }
+
+  /**
+   * Returns a variant property's value if set, otherwise the default: on aarch64 only, and there
+   * only if the selected tier uses the variant by default.
+   */
+  private static boolean expected(String property, boolean tierDefault) {
+    String value = System.getProperty(property);
     if (value == null || value.trim().isEmpty()) {
-      return "aarch64".equals(System.getProperty("os.arch"));
+      return tierDefault && "aarch64".equals(System.getProperty("os.arch"));
     }
     if ("true".equalsIgnoreCase(value.trim())) {
       return true;
@@ -60,8 +78,7 @@ public final class Lz4ArrayDecoderVariant {
     if ("false".equalsIgnoreCase(value.trim())) {
       return false;
     }
-    throw new AssertionError(
-      "Test runs must set " + Tier.LZ4_LONG_FAST_MATCHES_PROPERTY + " to true or false: " + value);
+    throw new AssertionError("Test runs must set " + property + " to true or false: " + value);
   }
 
   /** Returns the output margin the selected decoder should have. */
@@ -79,6 +96,11 @@ public final class Lz4ArrayDecoderVariant {
     return (Boolean) staticField("LONG_FAST_MATCHES");
   }
 
+  /** Returns whether the selected decoder copies a fixed number of bytes in its fast loop. */
+  public static boolean wideFastCopies() {
+    return (Boolean) staticField("WIDE_FAST_COPIES");
+  }
+
   /** Returns the selected decoder's input margin. */
   public static int fastInputMargin() {
     return (Integer) staticField("FAST_INPUT_MARGIN");
@@ -92,7 +114,8 @@ public final class Lz4ArrayDecoderVariant {
   /** Describes the selected decoder and its variant, for messages. */
   public static String describe() {
     return decoderClass().getSimpleName() + " (tier " + Tier.selected() + ", long fast matches "
-      + longFastMatches() + ", margins " + fastInputMargin() + " and " + fastOutputMargin() + ")";
+      + longFastMatches() + ", wide fast copies " + wideFastCopies() + ", margins "
+      + fastInputMargin() + " and " + fastOutputMargin() + ")";
   }
 
   /** Reads a private static field of the selected decoder's class or its superclasses. */

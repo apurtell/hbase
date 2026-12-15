@@ -74,6 +74,7 @@ public class TestLz4DecoderMargins {
 
   /** The variant of the array decoder these tests run with, and its margins. */
   private static final boolean LONG_FAST_MATCHES = Lz4ArrayDecoderVariant.expectedLongFastMatches();
+  private static final boolean WIDE_FAST_COPIES = Lz4ArrayDecoderVariant.expectedWideFastCopies();
   private static final int FAST_INPUT_MARGIN = Lz4ArrayDecoderVariant.FAST_INPUT_MARGIN;
   private static final int FAST_OUTPUT_MARGIN = Lz4ArrayDecoderVariant.expectedFastOutputMargin();
 
@@ -329,6 +330,7 @@ public class TestLz4DecoderMargins {
   public void testDecoderVariant() {
     String what = Lz4ArrayDecoderVariant.describe();
     assertEquals(LONG_FAST_MATCHES, Lz4ArrayDecoderVariant.longFastMatches(), what);
+    assertEquals(WIDE_FAST_COPIES, Lz4ArrayDecoderVariant.wideFastCopies(), what);
     assertEquals(FAST_INPUT_MARGIN, Lz4ArrayDecoderVariant.fastInputMargin(), what);
     assertEquals(FAST_OUTPUT_MARGIN, Lz4ArrayDecoderVariant.fastOutputMargin(), what);
   }
