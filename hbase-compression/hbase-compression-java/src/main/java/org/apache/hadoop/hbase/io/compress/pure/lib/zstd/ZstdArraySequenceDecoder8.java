@@ -250,9 +250,8 @@ final class ZstdArraySequenceDecoder8 implements ZstdArraySequenceDecoder {
           } else {
             temp = offset2;
           }
-          if (temp == 0) {
-            temp = 1;
-          }
+          // a repeat offset of zero is not valid
+          verify(temp != 0, inputOffset, "Repeat offset is zero");
           if (offset != 1) {
             offset2 = offset1;
           }
@@ -402,9 +401,8 @@ final class ZstdArraySequenceDecoder8 implements ZstdArraySequenceDecoder {
           } else {
             temp = offset2;
           }
-          if (temp == 0) {
-            temp = 1;
-          }
+          // a repeat offset of zero is not valid
+          verify(temp != 0, inputOffset, "Repeat offset is zero");
           if (offset != 1) {
             offset2 = offset1;
           }

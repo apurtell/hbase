@@ -178,13 +178,16 @@ public class TestZstdSequenceDecoderMargins {
 
   /**
    * Plain model of the decoder: the same checks in the same order, with the same messages, and byte
-   * by byte copies.
+   * by byte copies. An offset of zero stands for a repeat offset that works out to zero.
    */
   private static int model(Sequence[] sequences, byte[] output, int outputOffset, int outputLimit,
     int outputStart, byte[] literals, int literalsOffset, int literalsLimit) {
     int op = outputOffset;
     int literalsInput = literalsOffset;
     for (Sequence s : sequences) {
+      if (s.offset == 0) {
+        throw new MalformedInputException(0, "Repeat offset is zero");
+      }
       if (s.literalsLength + s.matchLength > outputLimit - op) {
         throw new MalformedInputException(0, "Output buffer too small");
       }
@@ -394,8 +397,9 @@ public class TestZstdSequenceDecoderMargins {
 
   /**
    * The offsets of sequences of literal length zero whose offset code is 1, with their extra bit:
-   * offset value 2 selects repeat offset 3, and offset value 3 selects repeat offset 1 minus one,
-   * which is read as 1 where it would be zero. Updates the repeat offsets as the decoders do.
+   * offset value 2 selects repeat offset 3, and offset value 3 selects repeat offset 1 minus one.
+   * Updates the repeat offsets as the decoders do. An offset that works out to zero, which the
+   * decoders reject, is returned as zero, and the offsets after it are not resolved.
    */
   private static int[] resolveRepeats(int[] extraBits, int[] previous) {
     int[] offsets = new int[extraBits.length];
@@ -403,7 +407,7 @@ public class TestZstdSequenceDecoderMargins {
       int value = 2 + extraBits[i];
       int offset = value == 3 ? previous[0] - 1 : previous[2];
       if (offset == 0) {
-        offset = 1;
+        break;
       }
       previous[2] = previous[1];
       previous[1] = previous[0];
@@ -416,10 +420,12 @@ public class TestZstdSequenceDecoderMargins {
   /**
    * Sequences of literal length zero whose offset code is 1 with an extra bit of 1, offset value 3,
    * which selects repeat offset 1 minus one, with repeat offset 1 equal to 1, so that it works out
-   * to zero, or equal to 2, so that it works out to 1. Each such sequence comes first, in a stream
-   * long enough that the fast loop decodes it, and last, near the start of the stream, where the
-   * general loop decodes it; the sequences around it use offset value 2, repeat offset 3. The
-   * output and the repeat offsets after the sequences must be those of the model.
+   * to zero, which the decoders reject as corrupt input, or equal to 2, so that it works out to 1.
+   * Each such sequence comes first, in a stream long enough that the fast loop decodes it, and
+   * last, near the start of the stream, where the general loop decodes it; the sequences around it
+   * use offset value 2, repeat offset 3. The output, or the exception and message, must be those of
+   * the model, and the repeat offsets after the sequences must be those the model leaves, or
+   * unchanged if the decoder fails.
    */
   @Test
   public void testRepeatOffsetMinusOneInFastLoop() {
@@ -442,6 +448,10 @@ public class TestZstdSequenceDecoderMargins {
           assertEquals(repeat1, before[0], "repeat offset 1 of the sequence under test");
           int[] expectedPrevious = previous.clone();
           int[] offsets = resolveRepeats(extraBits, expectedPrevious);
+          if (offsets[tested] == 0) {
+            // the decoders write the repeat offsets back only after the last sequence
+            expectedPrevious = previous;
+          }
           Sequence[] coded = new Sequence[count];
           Sequence[] resolved = new Sequence[count];
           int output = 0;

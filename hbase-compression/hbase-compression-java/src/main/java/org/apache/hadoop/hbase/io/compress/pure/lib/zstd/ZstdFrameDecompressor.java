@@ -514,9 +514,8 @@ class ZstdFrameDecompressor {
               temp = previousOffsets[offset];
             }
 
-            if (temp == 0) {
-              temp = 1;
-            }
+            // a repeat offset of zero is not valid
+            verify(temp != 0, input, "Repeat offset is zero");
 
             if (offset != 1) {
               previousOffsets[2] = previousOffsets[1];
