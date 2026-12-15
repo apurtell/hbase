@@ -617,28 +617,15 @@ final class ZstdEntropyStage {
       container |= (offBase[last] & mask[ofBits]) << bitCount;
       bitCount += ofBits;
     }
-    for (int n = last - 1;; n--) {
-      // BIT_flushBits
-      if (pos <= fastLimit) {
-        writeLE64(dst, pos, container);
-        int nbBytes = bitCount >>> 3;
-        pos += nbBytes;
-        container >>>= nbBytes << 3;
-        bitCount &= 7;
-      } else {
-        while (bitCount >= 8) {
-          if (pos < limit) {
-            dst[pos++] = (byte) container;
-          } else {
-            overflow = true;
-          }
-          container >>>= 8;
-          bitCount -= 8;
-        }
-      }
-      if (n < 0) {
-        break;
-      }
+    // BIT_flushBits after the bits of the last sequence, and after the bits of each other one
+    pos = flushBits(dst, pos, container, bitCount, fastLimit, limit);
+    if (pos < 0) {
+      overflow = true;
+      pos = limit;
+    }
+    container >>>= (bitCount & ~7);
+    bitCount &= 7;
+    for (int n = last - 1; n >= 0; n--) {
       final int llCode = llCodeTable[n];
       final int ofCode = ofCodeTable[n];
       final int mlCode = mlCodeTable[n];
@@ -647,61 +634,64 @@ final class ZstdEntropyStage {
       final int ofBits = ofCode;
       // FSE_encodeSymbol for the offset, match length and literal length codes
       int nbBitsOut = (stateOf + ofDeltaNbBits[ofCode]) >>> 16;
-      container |= (stateOf & mask[nbBitsOut]) << bitCount;
+      container |= (stateOf & ~(-1L << nbBitsOut)) << bitCount;
       bitCount += nbBitsOut;
       stateOf = ofStates[(stateOf >>> nbBitsOut) + ofDeltaFindState[ofCode]];
       nbBitsOut = (stateMl + mlDeltaNbBits[mlCode]) >>> 16;
-      container |= (stateMl & mask[nbBitsOut]) << bitCount;
+      container |= (stateMl & ~(-1L << nbBitsOut)) << bitCount;
       bitCount += nbBitsOut;
       stateMl = mlStates[(stateMl >>> nbBitsOut) + mlDeltaFindState[mlCode]];
       nbBitsOut = (stateLl + llDeltaNbBits[llCode]) >>> 16;
-      container |= (stateLl & mask[nbBitsOut]) << bitCount;
+      container |= (stateLl & ~(-1L << nbBitsOut)) << bitCount;
       bitCount += nbBitsOut;
       stateLl = llStates[(stateLl >>> nbBitsOut) + llDeltaFindState[llCode]];
       if (ofBits + mlBits + llBits >= 64 - 7 - (LL_FSE_LOG + ML_FSE_LOG + OFF_FSE_LOG)) {
         if (pos <= fastLimit) {
           writeLE64(dst, pos, container);
-          int nbBytes = bitCount >>> 3;
-          pos += nbBytes;
-          container >>>= nbBytes << 3;
-          bitCount &= 7;
+          pos += bitCount >>> 3;
         } else {
-          while (bitCount >= 8) {
-            if (pos < limit) {
-              dst[pos++] = (byte) container;
-            } else {
-              overflow = true;
-            }
-            container >>>= 8;
-            bitCount -= 8;
+          pos = flushSlow(dst, pos, container, bitCount, limit);
+          if (pos < 0) {
+            overflow = true;
+            pos = limit;
           }
         }
+        container >>>= (bitCount & ~7);
+        bitCount &= 7;
       }
-      container |= (litLength[n] & mask[llBits]) << bitCount;
+      container |= (litLength[n] & ~(-1L << llBits)) << bitCount;
       bitCount += llBits;
-      container |= (mlBase[n] & mask[mlBits]) << bitCount;
+      container |= (mlBase[n] & ~(-1L << mlBits)) << bitCount;
       bitCount += mlBits;
       if (ofBits + mlBits + llBits > 56) {
         if (pos <= fastLimit) {
           writeLE64(dst, pos, container);
-          int nbBytes = bitCount >>> 3;
-          pos += nbBytes;
-          container >>>= nbBytes << 3;
-          bitCount &= 7;
+          pos += bitCount >>> 3;
         } else {
-          while (bitCount >= 8) {
-            if (pos < limit) {
-              dst[pos++] = (byte) container;
-            } else {
-              overflow = true;
-            }
-            container >>>= 8;
-            bitCount -= 8;
+          pos = flushSlow(dst, pos, container, bitCount, limit);
+          if (pos < 0) {
+            overflow = true;
+            pos = limit;
           }
         }
+        container >>>= (bitCount & ~7);
+        bitCount &= 7;
       }
-      container |= (offBase[n] & mask[ofBits]) << bitCount;
+      container |= (offBase[n] & ~(-1L << ofBits)) << bitCount;
       bitCount += ofBits;
+      // BIT_flushBits
+      if (pos <= fastLimit) {
+        writeLE64(dst, pos, container);
+        pos += bitCount >>> 3;
+      } else {
+        pos = flushSlow(dst, pos, container, bitCount, limit);
+        if (pos < 0) {
+          overflow = true;
+          pos = limit;
+        }
+      }
+      container >>>= (bitCount & ~7);
+      bitCount &= 7;
     }
     BitWriter blockStream = ws.bitWriter.init(dst, pos, limit - pos);
     blockStream.restore(container, bitCount, overflow);
@@ -714,6 +704,35 @@ final class ZstdEntropyStage {
     blockStream.flush();
     int tailSize = blockStream.close();
     return tailSize == 0 ? -1 : pos - op + tailSize;
+  }
+
+  /**
+   * BIT_flushBits of the container's whole bytes at dst[pos]: one eight byte store while pos is at
+   * most fastLimit, else byte stores up to limit. Returns the position after the whole bytes, or -1
+   * if they did not all fit. The caller drops the flushed bytes from the container.
+   */
+  private static int flushBits(byte[] dst, int pos, long container, int bitCount, int fastLimit,
+    int limit) {
+    if (pos <= fastLimit) {
+      writeLE64(dst, pos, container);
+      return pos + (bitCount >>> 3);
+    }
+    return flushSlow(dst, pos, container, bitCount, limit);
+  }
+
+  /** The byte by byte flush of {@link #flushBits} near the end of the output. */
+  private static int flushSlow(byte[] dst, int pos, long container, int bitCount, int limit) {
+    boolean overflow = false;
+    while (bitCount >= 8) {
+      if (pos < limit) {
+        dst[pos++] = (byte) container;
+      } else {
+        overflow = true;
+      }
+      container >>>= 8;
+      bitCount -= 8;
+    }
+    return overflow ? -1 : pos;
   }
 
   /** FSE_initCState2: the state of an encoder whose first symbol is symbol. */

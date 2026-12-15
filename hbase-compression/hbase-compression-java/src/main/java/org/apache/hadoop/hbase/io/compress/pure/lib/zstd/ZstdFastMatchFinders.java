@@ -62,10 +62,11 @@ final class ZstdFastMatchFinders {
   /**
    * ZSTD_compressBlock_fast_noDict_generic. Every hash reads the eight bytes at its position (at
    * most ilimit, so within the block) and is computed as {@link ZstdCompressInternal#hashWord}
-   * without a dispatch on the hash length; the word read at ip2 also serves the repeat check there.
-   * A table entry below the prefix is never followed: the candidate position is replaced by ip0 +
-   * 1, which is within the block, and the result of the comparison is discarded with the entry's
-   * validity in the same test, without a branch.
+   * without a dispatch on the hash length; the word read at ip2 also serves the repeat check there,
+   * and the words of ip0 and ip1 are kept for the comparisons with their candidates, so each
+   * searched position is read once. A table entry below the prefix is never followed: the candidate
+   * position is replaced by ip0 + 1, which is within the block, and the result of the comparison is
+   * discarded with the entry's validity in the same test, without a branch.
    */
   @SuppressWarnings("checkstyle:MethodLength")
   static int compressBlockFast(ZstdMatchState ms, ZstdSeqStore seqStore, int[] rep, int istart,
@@ -98,6 +99,8 @@ final class ZstdFastMatchFinders {
     int offsetSaved2 = 0;
     int hash0;
     int hash1;
+    long w0;
+    long w1;
     int matchIdx;
     int offcode = 0;
     int match0 = 0;
@@ -130,8 +133,10 @@ final class ZstdFastMatchFinders {
       if (ip3 >= ilimit) {
         break;
       }
-      hash0 = hashWord(readLE64(b, ip0), multiplier, postShift);
-      hash1 = hashWord(readLE64(b, ip1), multiplier, postShift);
+      w0 = readLE64(b, ip0);
+      w1 = readLE64(b, ip1);
+      hash0 = hashWord(w0, multiplier, postShift);
+      hash1 = hashWord(w1, multiplier, postShift);
       matchIdx = hashTable[hash0];
 
       boolean found = false;
@@ -155,7 +160,7 @@ final class ZstdFastMatchFinders {
           isRep = true;
           break;
         }
-        if (match4Found(b, ip0, base, matchIdx, prefixStartIndex)) {
+        if (match4Found(b, (int) w0, ip0, base, matchIdx, prefixStartIndex)) {
           hashTable[hash1] = ip1 - base;
           found = true;
           break;
@@ -163,12 +168,14 @@ final class ZstdFastMatchFinders {
         matchIdx = hashTable[hash1];
         hash0 = hash1;
         hash1 = hashWord(w2, multiplier, postShift);
+        w0 = w1;
+        w1 = w2;
         ip0 = ip1;
         ip1 = ip2;
         ip2 = ip3;
         current0 = ip0 - base;
         hashTable[hash0] = current0;
-        if (match4Found(b, ip0, base, matchIdx, prefixStartIndex)) {
+        if (match4Found(b, (int) w0, ip0, base, matchIdx, prefixStartIndex)) {
           if (step <= 4) {
             hashTable[hash1] = ip1 - base;
           }
@@ -177,7 +184,9 @@ final class ZstdFastMatchFinders {
         }
         matchIdx = hashTable[hash1];
         hash0 = hash1;
-        hash1 = hashWord(readLE64(b, ip2), multiplier, postShift);
+        w0 = w1;
+        w1 = readLE64(b, ip2);
+        hash1 = hashWord(w1, multiplier, postShift);
         ip0 = ip1;
         ip1 = ip2;
         ip2 = ip0 + step;
@@ -240,15 +249,16 @@ final class ZstdFastMatchFinders {
 
   /**
    * ZSTD_match4Found_cmov: whether matchIdx is at least idxLowLimit and the four bytes there equal
-   * those at currentPtr. An index below the limit is replaced by the position currentPtr + 1, so
-   * nothing outside the block is read, and is rejected in the same test as the comparison.
+   * current, the four bytes at currentPtr. An index below the limit is replaced by the position
+   * currentPtr + 1, so nothing outside the block is read, and is rejected in the same test as the
+   * comparison.
    */
-  private static boolean match4Found(byte[] b, int currentPtr, int base, int matchIdx,
+  private static boolean match4Found(byte[] b, int current, int currentPtr, int base, int matchIdx,
     int idxLowLimit) {
     // all ones when matchIdx < idxLowLimit; indexes are below 2^30, so the difference cannot wrap
     final int invalid = (matchIdx - idxLowLimit) >> 31;
     final int address = ((base + matchIdx) & ~invalid) | ((currentPtr + 1) & invalid);
-    return ((readLE32(b, currentPtr) ^ readLE32(b, address)) | invalid) == 0;
+    return ((current ^ readLE32(b, address)) | invalid) == 0;
   }
 
   /**
