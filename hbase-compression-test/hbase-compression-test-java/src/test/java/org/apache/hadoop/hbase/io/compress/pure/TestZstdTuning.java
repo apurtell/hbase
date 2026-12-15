@@ -29,6 +29,7 @@ import com.github.luben.zstd.util.ZstdVersion;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.zip.CRC32;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.pure.ZstdLevelTestInputs.InputClass;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
@@ -47,6 +48,13 @@ import org.junit.jupiter.api.Test;
  * target length above 0 does with the fast strategy and as the negative levels do. With predefined
  * sequence tables every block that has sequences encodes them with the predefined distributions.
  * The codec reads the settings from its configuration.
+ * <p>
+ * The throughput settings of levels 3 to 7 write frames that zstd-jni and the Java decompressor
+ * read back to the input, the same frames each time, at most a few percent larger than the level's
+ * own on one variant of each benchmark input class. The frames are pinned by the CRC-32 of all of
+ * them together, so a change to what the settings write fails here. Unless configured otherwise the
+ * codec uses the throughput settings, and with the reference tuning writes the frames of zstd-jni
+ * at the same level.
  */
 @Tag(SmallTests.TAG)
 public class TestZstdTuning {
@@ -229,11 +237,11 @@ public class TestZstdTuning {
 
   @Test
   public void testSettings() {
-    assertSame(ZstdTuning.DEFAULT, ZstdTuning.of(0, -1, 0));
-    assertSame(ZstdTuning.DEFAULT, ZstdTuning.of(0, -1, 0, false));
+    assertSame(ZstdTuning.REFERENCE, ZstdTuning.of(0, -1, 0));
+    assertSame(ZstdTuning.REFERENCE, ZstdTuning.of(0, -1, 0, false));
     assertEquals(ZstdTuning.of(7, 1, 0), ZstdTuning.of(7, 1, 0));
     assertEquals(ZstdTuning.of(0, -1, 0, true), ZstdTuning.of(0, -1, 0, true));
-    assertTrue(!ZstdTuning.of(0, -1, 0, true).equals(ZstdTuning.DEFAULT));
+    assertTrue(!ZstdTuning.of(0, -1, 0, true).equals(ZstdTuning.REFERENCE));
     for (int[] bad : new int[][] { { 2, -1, 0 }, { 8, -1, 0 }, { -1, -1, 0 }, { 0, -2, 0 },
       { 0, 131073, 0 }, { 0, -1, -1 }, { 0, -1, 101 } }) {
       assertThrows(IllegalArgumentException.class, () -> ZstdTuning.of(bad[0], bad[1], bad[2]),
@@ -244,7 +252,9 @@ public class TestZstdTuning {
   @Test
   public void testCodecConfiguration() {
     Configuration conf = new Configuration();
-    assertSame(ZstdTuning.DEFAULT, ZstdCodec.getTuning(conf));
+    // the tuning settings apply only with the reference parameters
+    conf.set(ZstdCodec.ZSTD_TUNING_KEY, ZstdCodec.ZSTD_TUNING_REFERENCE);
+    assertSame(ZstdTuning.REFERENCE, ZstdCodec.getTuning(conf));
     conf.setInt(ZstdCodec.ZSTD_MIN_MATCH_KEY, 7);
     conf.setInt(ZstdCodec.ZSTD_TARGET_LENGTH_KEY, 1);
     conf.setInt(ZstdCodec.ZSTD_LITERALS_MIN_GAIN_KEY, 20);
@@ -262,5 +272,115 @@ public class TestZstdTuning {
     assertEquals(ZstdTuning.of(0, 1, 20), ((ZstdLevelCompressor) c.compressor).getTuning());
     conf.setInt(ZstdCodec.ZSTD_MIN_MATCH_KEY, 9);
     assertThrows(IllegalArgumentException.class, () -> ZstdCodec.getTuning(conf));
+  }
+
+  /** CRC-32 of the throughput frames of levels 3 to 7, over all input classes in order. */
+  private static final long[] THROUGHPUT_PINNED =
+    { 0x78BE28F4L, 0x576F375DL, 0x8B50592EL, 0x4709F2E7L, 0x4709F2E7L };
+
+  @Test
+  public void testThroughput() {
+    ZstdDecompressor d = new ZstdDecompressor();
+    StringBuilder crcs = new StringBuilder();
+    boolean pinnedMatch = true;
+    for (int level = ZstdTuning.THROUGHPUT_LEVEL_MIN; level
+        <= ZstdTuning.THROUGHPUT_LEVEL_MAX; level++) {
+      ZstdTuning t = ZstdTuning.throughput(level);
+      ZstdLevelCompressor c = new ZstdLevelCompressor(level, ZstdFrameOptions.DEFAULT, t);
+      ZstdLevelCompressor ref = new ZstdLevelCompressor(level);
+      CRC32 crc = new CRC32();
+      for (InputClass ic : InputClass.values()) {
+        String id = "level " + level + " throughput " + ic;
+        byte[] in = ZstdLevelTestInputs.get(ic).getData();
+        byte[] frame = compress(c, in);
+        assertArrayEquals(in, Zstd.decompress(frame, in.length), id + ": zstd-jni");
+        byte[] back = new byte[in.length];
+        assertEquals(in.length, d.decompress(frame, 0, frame.length, back, 0, back.length), id);
+        assertArrayEquals(in, back, id + ": Java");
+        assertArrayEquals(frame, compress(c, in), id + ": reused");
+        assertArrayEquals(frame,
+          compress(new ZstdLevelCompressor(level, ZstdFrameOptions.DEFAULT, t), in), id + ": new");
+        long refLength = compress(ref, in).length;
+        // a few percent larger on each benchmark input in total, at most 6% on a single variant
+        assertTrue(frame.length * 100L <= refLength * 106,
+          id + ": " + frame.length + " against " + refLength);
+        crc.update(frame, 0, frame.length);
+      }
+      crcs.append(String.format("0x%08XL, ", crc.getValue()));
+      pinnedMatch &= crc.getValue() == THROUGHPUT_PINNED[level - ZstdTuning.THROUGHPUT_LEVEL_MIN];
+    }
+    assertTrue(pinnedMatch, "frames changed: " + crcs);
+  }
+
+  @Test
+  public void testThroughputSettings() {
+    for (int level = -7; level <= 22; level++) {
+      boolean has =
+        level >= ZstdTuning.THROUGHPUT_LEVEL_MIN && level <= ZstdTuning.THROUGHPUT_LEVEL_MAX;
+      assertEquals(!has, ZstdTuning.throughput(level) == ZstdTuning.REFERENCE, "level " + level);
+    }
+    assertThrows(IllegalArgumentException.class,
+      () -> ZstdTuning.REFERENCE.withParametersLevel(23));
+    assertEquals(ZstdTuning.of(6, -1, 0).withParametersLevel(2), ZstdTuning.throughput(3));
+    assertEquals(ZstdTuning.of(4, -1, 0).withParametersLevel(3), ZstdTuning.throughput(7));
+  }
+
+  @Test
+  public void testCodecDefault() {
+    Configuration conf = new Configuration();
+    for (int level = -7; level <= 22; level++) {
+      conf.setInt(ZstdCodec.ZSTD_LEVEL_KEY, level);
+      ZstdTuning expected = ZstdTuning.throughput(level == 0 ? 3 : level);
+      assertEquals(expected, ZstdCodec.getTuning(conf), "level " + level);
+      ZstdCodec codec = new ZstdCodec();
+      codec.setConf(conf);
+      ZstdCodec.HadoopZstdCompressor c = (ZstdCodec.HadoopZstdCompressor) codec.createCompressor();
+      assertEquals(expected, ((ZstdLevelCompressor) c.compressor).getTuning(), "level " + level);
+    }
+    conf.setInt(ZstdCodec.ZSTD_LEVEL_KEY, 1);
+    assertSame(ZstdTuning.REFERENCE, ZstdCodec.getTuning(conf));
+    conf.setInt(ZstdCodec.ZSTD_LEVEL_KEY, 0);
+    assertEquals(ZstdTuning.throughput(3), ZstdCodec.getTuning(conf));
+    for (String v : new String[] { "throughput", " THROUGHPUT " }) {
+      conf.set(ZstdCodec.ZSTD_TUNING_KEY, v);
+      assertEquals(ZstdTuning.throughput(3), ZstdCodec.getTuning(conf), v);
+    }
+    // the reference tuning applies the other tuning keys; throughput ignores them
+    conf.setInt(ZstdCodec.ZSTD_MIN_MATCH_KEY, 4);
+    assertEquals(ZstdTuning.throughput(3), ZstdCodec.getTuning(conf));
+    conf.set(ZstdCodec.ZSTD_TUNING_KEY, "reference");
+    assertEquals(ZstdTuning.of(4, -1, 0), ZstdCodec.getTuning(conf));
+    conf.unset(ZstdCodec.ZSTD_MIN_MATCH_KEY);
+    assertSame(ZstdTuning.REFERENCE, ZstdCodec.getTuning(conf));
+    conf.set(ZstdCodec.ZSTD_TUNING_KEY, "fast");
+    assertThrows(IllegalArgumentException.class, () -> ZstdCodec.getTuning(conf));
+  }
+
+  @Test
+  public void testReferenceSameAsZstdJni() {
+    boolean sameVersion = ZstdVersion.VERSION.startsWith("1.5.7");
+    Configuration conf = new Configuration();
+    conf.set(ZstdCodec.ZSTD_TUNING_KEY, ZstdCodec.ZSTD_TUNING_REFERENCE);
+    for (int level = 1; level <= 7; level++) {
+      conf.setInt(ZstdCodec.ZSTD_LEVEL_KEY, level);
+      ZstdTuning t = ZstdCodec.getTuning(conf);
+      assertSame(ZstdTuning.REFERENCE, t, "level " + level);
+      ZstdLevelCompressor c = new ZstdLevelCompressor(level, ZstdFrameOptions.DEFAULT, t);
+      for (InputClass ic : InputClass.values()) {
+        String id = "level " + level + " " + ic;
+        byte[] in = ZstdLevelTestInputs.get(ic).getData();
+        byte[] frame = compress(c, in);
+        try (ZstdCompressCtx ctx = new ZstdCompressCtx()) {
+          ctx.setLevel(level);
+          ctx.setChecksum(true);
+          byte[] ref = ctx.compress(in);
+          if (sameVersion) {
+            assertArrayEquals(ref, frame, id);
+          } else {
+            assertTrue(frame.length <= ref.length * 102L / 100 + 16, id);
+          }
+        }
+      }
+    }
   }
 }

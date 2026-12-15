@@ -143,6 +143,33 @@ Two limits of the tiered surface matter when planning variants:
 * Each tier 21 class extends its tier 17 class, so a change to a tier 17 class also changes tier
   21. Measure both tiers when changing tier 17.
 
+## Zstandard tuning
+
+`ZstdCodec` chooses its compression parameters by `hbase.io.compress.zstd.tuning`:
+
+| Value | Parameters |
+|-------|------------|
+| `throughput` (default) | At levels 3 to 7, the settings of `lib.zstd.ZstdTuning.throughput`: faster compression for output a few percent larger than the reference implementation's at the same level. At every other level, the level's own parameters. |
+| `reference` | The level's own parameters at every level: the same bytes as the reference implementation (1.5.7) at that level. |
+
+Other values are refused. Measured on Graviton 2 (Neoverse-N1), 64 KiB HFile blocks without
+encoding, 16 variants, Java 17 / Java 21: the speed of the throughput settings against the
+level's own parameters (a timing probe), the Java codec's speed with them against zstd-jni's at
+the same level (JMH for levels 3, 5 and 7, the probe for 4 and 6), and the largest increase in
+total compressed size over the benchmark inputs (HFile blocks with and without FAST_DIFF, WAL
+values, RPC cell blocks, incompressible and repetitive data) against the reference output:
+
+| Level | Against the level's own | Against zstd-jni | Size increase |
+|-------|-------------------------|------------------|---------------|
+| 3 | 1.72 / 1.40 | 0.76 / 0.76 | 4.4% |
+| 4 | 1.35 / 1.63 | 0.79 / 0.80 | 3.6% |
+| 5 | 2.00 / 2.22 | 0.99 / 1.10 | 3.8% |
+| 6 | 3.19 / 2.75 | 1.71 / 1.47 | 4.3% |
+| 7 | 3.41 / 3.67 | 1.65 / 1.72 | 4.7% |
+
+Levels 1 and 2 have no throughput settings: the fastest settings found within the same size
+increase were only 1.04 and 1.05 to 1.07 times as fast as the level's own.
+
 ## Brotli
 
 `BrotliCodec` reads and writes the Brotli data of HBase's Brotli codec in

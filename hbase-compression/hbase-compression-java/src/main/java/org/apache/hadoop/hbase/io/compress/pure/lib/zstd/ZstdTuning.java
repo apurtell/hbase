@@ -40,16 +40,17 @@ import org.apache.yetus.audience.InterfaceAudience;
  * <li>A parameters level makes the compressor use the parameters of that level in place of its own,
  * before the other settings are applied.</li>
  * </ul>
- * {@link #forSizeBudget(int, int)} gives, for a level and a size budget of 5% or 10%, settings
- * whose output is at most that much larger than the level's own on the benchmark inputs, chosen for
- * compression speed. With only the first two settings the output is that of the reference
- * implementation with the same parameters. {@link #DEFAULT} changes nothing.
+ * {@link #throughput(int)} gives, for levels 3 to 7, settings chosen for compression speed whose
+ * output is at most a few percent larger than the level's own on the benchmark inputs. With only
+ * the first two settings the output is that of the reference implementation with the same
+ * parameters. {@link #REFERENCE} changes nothing: the level's own parameters, which are the
+ * reference implementation's.
  */
 @InterfaceAudience.Private
 public final class ZstdTuning {
 
-  /** The level's own parameters. */
-  public static final ZstdTuning DEFAULT = new ZstdTuning(0, -1, 0, false);
+  /** The level's own parameters, those of the reference implementation. */
+  public static final ZstdTuning REFERENCE = new ZstdTuning(0, -1, 0, false);
 
   /** The smallest and largest minimum match lengths of the reference implementation. */
   public static final int MIN_MATCH_MIN = 3;
@@ -103,50 +104,37 @@ public final class ZstdTuning {
       throw new IllegalArgumentException("Illegal literals gain " + literalsMinGain);
     }
     if (minMatch == 0 && targetLength == -1 && literalsMinGain == 0 && !predefinedSequences) {
-      return DEFAULT;
+      return REFERENCE;
     }
     return new ZstdTuning(minMatch, targetLength, literalsMinGain, predefinedSequences);
   }
 
-  /**
-   * The settings of each size budget for levels 1 to 7: parameters level and minimum match length.
-   * Measured on the benchmark inputs (HFile blocks with and without FAST_DIFF, WAL values, RPC cell
-   * blocks, incompressible and repetitive data), each is the fastest compressing setting found
-   * whose output is at most 5% or 10% larger than the level's own on each input in total, and at
-   * most 1% more than that on each of its variants.
-   */
-  private static final int[][] BUDGET_5 =
-    { { 1, 7 }, { 2, 6 }, { 2, 6 }, { 2, 5 }, { 3, 0 }, { 3, 4 }, { 3, 4 } };
-  private static final int[][] BUDGET_10 =
-    { { 1, 7 }, { 1, 7 }, { 2, 7 }, { 2, 7 }, { 2, 6 }, { 2, 6 }, { 2, 6 } };
+  /** The lowest and highest levels whose throughput settings differ from the level's own. */
+  public static final int THROUGHPUT_LEVEL_MIN = 3;
+  public static final int THROUGHPUT_LEVEL_MAX = 7;
 
   /**
-   * Settings for a compressor at the given level whose output is at most the given percentage
-   * larger than the level's own on the benchmark inputs, and which compress faster. With a budget
-   * of 0, and for levels without settings of their own (below 1 and above 7), the result is
-   * {@link #DEFAULT}.
-   * @param level   the compressor's level
-   * @param percent the size budget: 0, 5 or 10
-   * @throws IllegalArgumentException if the budget is not 0, 5 or 10
+   * The throughput settings of levels 3 to 7: the parameters level, and the minimum match length or
+   * 0 for that of the parameters level. Measured on the benchmark inputs (HFile blocks with and
+   * without FAST_DIFF, WAL values, RPC cell blocks, incompressible and repetitive data), each is
+   * the fastest compressing setting found whose output is at most a few percent larger than the
+   * level's own on each input. Lower levels gain too little speed for their loss of ratio to have
+   * such settings.
    */
-  public static ZstdTuning forSizeBudget(int level, int percent) {
-    int[][] table;
-    switch (percent) {
-      case 0:
-        return DEFAULT;
-      case 5:
-        table = BUDGET_5;
-        break;
-      case 10:
-        table = BUDGET_10;
-        break;
-      default:
-        throw new IllegalArgumentException("Illegal size budget " + percent);
+  private static final int[][] THROUGHPUT = { { 2, 6 }, { 2, 5 }, { 3, 0 }, { 3, 4 }, { 3, 4 } };
+
+  /**
+   * Settings for a compressor at the given level chosen for compression speed, whose output is at
+   * most a few percent larger than the level's own on the benchmark inputs. For levels without such
+   * settings (below {@link #THROUGHPUT_LEVEL_MIN} and above {@link #THROUGHPUT_LEVEL_MAX}) the
+   * result is {@link #REFERENCE}.
+   * @param level the compressor's level
+   */
+  public static ZstdTuning throughput(int level) {
+    if (level < THROUGHPUT_LEVEL_MIN || level > THROUGHPUT_LEVEL_MAX) {
+      return REFERENCE;
     }
-    if (level < 1 || level > table.length) {
-      return DEFAULT;
-    }
-    int[] t = table[level - 1];
+    int[] t = THROUGHPUT[level - THROUGHPUT_LEVEL_MIN];
     return of(t[1], -1, 0).withParametersLevel(t[0] == level ? 0 : t[0]);
   }
 
@@ -184,7 +172,7 @@ public final class ZstdTuning {
       level == 0 && minMatch == 0 && targetLength == -1 && literalsMinGain == 0
         && !predefinedSequences
     ) {
-      return DEFAULT;
+      return REFERENCE;
     }
     return new ZstdTuning(minMatch, targetLength, literalsMinGain, predefinedSequences, level);
   }
@@ -196,7 +184,7 @@ public final class ZstdTuning {
 
   /** The level's parameters with these settings applied. */
   ZstdCParams apply(ZstdCParams cp) {
-    if (this == DEFAULT) {
+    if (this == REFERENCE) {
       return cp;
     }
     return new ZstdCParams(cp.windowLog, cp.chainLog, cp.hashLog, cp.searchLog,

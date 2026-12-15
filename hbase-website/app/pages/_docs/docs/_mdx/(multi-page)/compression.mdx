@@ -534,15 +534,30 @@ a level for one codec keeps that level when it changes to the other.
 
 Both codecs support every level of Zstandard: 1 to 22, where higher levels compress more and more
 slowly, the negative levels down to -131072, which compress less and faster, and 0, which selects
-the default level 3. Levels above 22 compress as level 22. At every level the Java codec produces
-the same compressed blocks as version 1.5.7 of the Zstandard library.
+the default level 3. Levels above 22 compress as level 22.
+
+How the Java codec chooses its compression parameters is set with
+`hbase.io.compress.zstd.tuning`. The default, `throughput`, compresses at levels 3 to 7 with
+parameters that compress much faster than the level's own, for output at most a few percent
+larger than the Zstandard library's at the same level, and uses the level's own parameters at
+every other level. With `reference` the Java codec uses the level's own parameters at every level
+and produces the same compressed blocks as version 1.5.7 of the Zstandard library. The zstd-jni
+codec ignores the setting.
+
+```xml
+<property>
+  <name>hbase.io.compress.zstd.tuning</name>
+  <value>reference</value>
+</property>
+```
 
 The data format does not depend on the level. Data written at one level is read without
 configuration at any other, so the level can be changed at any time; it applies to blocks written
 after the change.
 
 Lower levels trade compressed size for speed and higher levels the reverse, as with the Zstandard
-library. At equal levels the two codecs produce output of about the same size. The zstd-jni codec
+library. At equal levels the two codecs produce output of about the same size, the Java codec's a
+few percent larger at levels 3 to 7 with the default tuning. The zstd-jni codec
 currently compresses faster than the Java codec at every level; measure on your own hardware and
 data if compression speed matters to you.
 

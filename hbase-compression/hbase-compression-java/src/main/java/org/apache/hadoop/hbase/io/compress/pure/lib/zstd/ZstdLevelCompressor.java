@@ -54,7 +54,7 @@ public class ZstdLevelCompressor implements Compressor, ZstdChunkedFrameCompress
 
   /** A compressor at the given level writing frames with the given options. */
   public ZstdLevelCompressor(int level, ZstdFrameOptions options) {
-    this(level, options, ZstdTuning.DEFAULT);
+    this(level, options, ZstdTuning.REFERENCE);
   }
 
   /**

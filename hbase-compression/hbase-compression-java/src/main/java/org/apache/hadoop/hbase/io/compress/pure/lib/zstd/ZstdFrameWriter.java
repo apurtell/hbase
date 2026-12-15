@@ -88,7 +88,7 @@ final class ZstdFrameWriter {
   private boolean firstChunk;
 
   ZstdFrameWriter() {
-    this(ZstdTuning.DEFAULT);
+    this(ZstdTuning.REFERENCE);
   }
 
   /** A writer applying the given settings to the parameters of each level. */

@@ -68,6 +68,12 @@ import org.apache.yetus.audience.InterfaceAudience;
  * reference implementation. Levels above 22 compress as level 22. Compressors keep their working
  * memory from one block to the next.
  * <p>
+ * {@value #ZSTD_TUNING_KEY} chooses the parameters: {@value #ZSTD_TUNING_THROUGHPUT}, the default,
+ * uses at levels 3 to 7 the settings of {@link ZstdTuning#throughput(int)}, which compress much
+ * faster with output at most a few percent larger, and the level's own parameters elsewhere;
+ * {@value #ZSTD_TUNING_REFERENCE} uses the level's own parameters at every level, so the output is
+ * the same as the reference implementation's.
+ * <p>
  * Every Zstandard frame the codec writes with data records its content size in a four byte field. A
  * frame carries a content checksum only when {@value #ZSTD_CHECKSUM_KEY} is true; it is false by
  * default. This applies to the frames of both formats. Decoders verify the content size and, when a
@@ -108,11 +114,19 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   public static final String ZSTD_PREDEFINED_SEQUENCES_KEY =
     "hbase.io.compress.zstd.predefinedsequences";
   /**
-   * A size budget, in percent: 0 for the level's own output, or 5 or 10 for the settings of
-   * {@link ZstdTuning#forSizeBudget(int, int)}, whose output is at most that much larger and which
-   * compress faster. When it is not 0 the other tuning settings are ignored.
+   * How the compressor chooses its parameters: {@value #ZSTD_TUNING_THROUGHPUT} or
+   * {@value #ZSTD_TUNING_REFERENCE}. The settings of the other tuning keys apply only with
+   * {@value #ZSTD_TUNING_REFERENCE}.
    */
-  public static final String ZSTD_SIZE_BUDGET_KEY = "hbase.io.compress.zstd.sizebudget";
+  public static final String ZSTD_TUNING_KEY = "hbase.io.compress.zstd.tuning";
+  /** The level's own parameters, those of the reference implementation, at every level. */
+  public static final String ZSTD_TUNING_REFERENCE = "reference";
+  /**
+   * The settings of {@link ZstdTuning#throughput(int)}: at levels 3 to 7, faster compression with
+   * output at most a few percent larger; elsewhere the level's own parameters.
+   */
+  public static final String ZSTD_TUNING_THROUGHPUT = "throughput";
+  public static final String ZSTD_TUNING_DEFAULT = ZSTD_TUNING_THROUGHPUT;
 
   /**
    * The largest buffer size, 2^28. The buffer size bounds the blocks of the block format, which
@@ -434,10 +448,13 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
    * @throws IllegalArgumentException if a setting is out of its range
    */
   static ZstdTuning getTuning(Configuration conf) {
-    int budget = conf.getInt(ZSTD_SIZE_BUDGET_KEY, 0);
-    if (budget != 0) {
+    String tuning = conf.getTrimmed(ZSTD_TUNING_KEY, ZSTD_TUNING_DEFAULT);
+    if (ZSTD_TUNING_THROUGHPUT.equalsIgnoreCase(tuning)) {
       int level = getLevel(conf);
-      return ZstdTuning.forSizeBudget(level == 0 ? ZSTD_LEVEL_DEFAULT : level, budget);
+      return ZstdTuning.throughput(level == 0 ? ZSTD_LEVEL_DEFAULT : level);
+    }
+    if (!ZSTD_TUNING_REFERENCE.equalsIgnoreCase(tuning)) {
+      throw new IllegalArgumentException("Illegal Zstandard tuning " + tuning);
     }
     return ZstdTuning.of(conf.getInt(ZSTD_MIN_MATCH_KEY, 0),
       conf.getInt(ZSTD_TARGET_LENGTH_KEY, -1), conf.getInt(ZSTD_LITERALS_MIN_GAIN_KEY, 0),
