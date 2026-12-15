@@ -207,7 +207,7 @@ final class ZstdArraySequenceDecoder8 implements ZstdArraySequenceDecoder {
     // states read first take at most 8 + 9 + 8 + 9 = 34), the stream has not run out, and moving
     // back consumed / 8 <= 8 bytes keeps the loaded bytes at or after start. A sequence with more
     // extra bits than that bound allows, and the sequences near the start of the stream, are
-    // decoded by the general loop below, as they always were.
+    // decoded by the general loop below.
     while (sequenceCount > 0 && current - start >= SIZE_OF_LONG) {
       current -= consumed >>> 3;
       bits = MEM.getLong(input, current);

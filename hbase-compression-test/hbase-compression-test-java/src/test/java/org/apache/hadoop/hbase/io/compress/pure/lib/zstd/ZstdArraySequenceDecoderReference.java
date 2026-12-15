@@ -27,11 +27,11 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 
 /**
- * A copy, for tests, of the sequence decoder of the byte array kernels as it was before the fast
- * path for short sequences: every sequence is checked against the remaining output, the remaining
- * literals and the data decoded so far, and copied with the same general loops. The differential
- * tests decode the same input with it and with the kernel of the selected tier, which must give the
- * same output, or fail with the same exception and message.
+ * A plain sequence decoder for tests: one loop decodes every sequence, reloading the bit stream
+ * before each with a test for the start of the stream, and every sequence is checked against the
+ * remaining output, the remaining literals and the data decoded so far, and copied with the same
+ * general loops. The differential tests decode the same input with it and with the decoder of the
+ * selected tier, which must give the same output, or fail with the same exception and message.
  * <p>
  * It accepts the same arguments as {@link ZstdArraySequenceDecoder}, and, like it, may read the
  * literals up to seven bytes past {@code literalsLimit}.

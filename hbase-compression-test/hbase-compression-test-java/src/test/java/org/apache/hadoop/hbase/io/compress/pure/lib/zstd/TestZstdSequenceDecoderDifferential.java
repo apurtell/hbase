@@ -33,8 +33,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Compares the sequence decoder of the selected tier with
- * {@link ZstdArraySequenceDecoderReference}, a copy of the decoder before its fast path for short
- * sequences, by decoding the same Zstandard frames with a frame decompressor using each.
+ * {@link ZstdArraySequenceDecoderReference}, a plain decoder with one loop for every sequence, by
+ * decoding the same Zstandard frames with a frame decompressor using each.
  * <p>
  * Valid frames, written by zstd-jni at levels from negative to high, must decode with both to the
  * data that was compressed. Frames from inputs built to give many sequences close to the limits of

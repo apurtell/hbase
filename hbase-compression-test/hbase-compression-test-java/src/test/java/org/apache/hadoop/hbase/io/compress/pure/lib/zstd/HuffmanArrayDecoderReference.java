@@ -25,14 +25,13 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.ByteAccess;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MemoryAccess;
 
 /**
- * A copy, for tests, of the Huffman literals decoder of the byte array kernels as it was before the
- * fast loop for tables of {@link Huffman#FAST_TABLE_LOG}: every round of every stream tests whether
- * it can reload, and the index shift is the table log of each table. The tests decode the same
- * input with it, using the table of the input's own log, and with the decoder of the selected tier,
- * using the table {@link Huffman#readTable} builds, which must give the same output, or fail with
- * the same exception and message. It also keeps the original layout of the table entries, the
- * symbol in the low byte and the code length above it, which is the layout of the tables the tests
- * build for it; the decoders' own tables hold the code length in the low byte.
+ * A plain Huffman literals decoder for tests: every round of every stream tests whether it can
+ * reload, and the index shift is the table log of each table. Its tables hold the symbol in the low
+ * byte of each entry and the code length above it, the layout of the tables the tests build for it
+ * at the code's own log; the decoders' own tables hold the code length in the low byte. The tests
+ * decode the same input with it and with the decoder of the selected tier, using the table
+ * {@link Huffman#readTable} builds, which must give the same output, or fail with the same
+ * exception and message.
  */
 final class HuffmanArrayDecoderReference implements HuffmanArrayDecoder {
 
