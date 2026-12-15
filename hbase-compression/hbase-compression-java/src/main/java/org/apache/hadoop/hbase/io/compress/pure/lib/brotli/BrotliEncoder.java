@@ -24,8 +24,9 @@ import org.apache.yetus.audience.InterfaceAudience;
  * Compresses data held in memory into complete Brotli (RFC 7932) streams, one stream per call.
  * <p>
  * The quality and window size are fixed when the encoder is created. The output is the stream the
- * reference encoder writes for the same input, quality and window when given all of the input at
- * once. The encoder keeps its working memory from one stream to the next; it is not thread safe.
+ * reference encoder, as of its version 1.2.0, writes for the same input, quality and window when
+ * given all of the input at once. The encoder keeps its working memory from one stream to the next;
+ * it is not thread safe.
  */
 @InterfaceAudience.Private
 public final class BrotliEncoder {

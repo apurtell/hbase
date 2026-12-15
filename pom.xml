@@ -2161,6 +2161,7 @@
               <exclude>**/pure/lib/brotli/HashLongestMatch.java</exclude>
               <exclude>**/pure/lib/brotli/HashLongestMatch64.java</exclude>
               <exclude>**/pure/lib/brotli/Hasher.java</exclude>
+              <exclude>**/pure/lib/brotli/MetaBlockGreedy.java</exclude>
               <exclude>**/pure/lib/brotli/MetaBlockSplit.java</exclude>
               <!-- MIT: https://github.com/rubychan/coderay/blob/master/MIT-LICENSE -->
               <exclude>**/public/old-book-static-files/coderay-asciidoctor.css</exclude>

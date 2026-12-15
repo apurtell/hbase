@@ -4,7 +4,7 @@
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 
    Adapted for Apache HBase from the Brotli C encoder at
-   https://github.com/google/brotli commit ed738e842d2fbdf2d6459e39267a633c4a9b2f5d (v1.1.0),
+   https://github.com/google/brotli commit 028fb5a23661f123017c060daa546b55cf4bde29 (v1.2.0),
    file c/enc/hash_forgetful_chain_inc.h (hasher H40).
 */
 
@@ -134,6 +134,11 @@ final class HashForgetfulChain extends Hasher {
         }
       }
     }
+    // We require matches of len >4, so increase bestLen to 3, so we can compare 4 bytes all the
+    // time.
+    if (bestLen < 3) {
+      bestLen = 3;
+    }
     {
       long backward = 0;
       int hops = maxHops;
@@ -148,9 +153,10 @@ final class HashForgetfulChain extends Hasher {
         int prevIx = (int) (curIx - backward) & mask;
         slot = slotNext[last];
         delta = slotDelta[last];
+        // Compare 4 bytes ending at bestLen + 1.
         if (
           curIxMasked + bestLen > mask || prevIx + bestLen > mask
-            || data[curIxMasked + bestLen] != data[prevIx + bestLen]
+            || load32(data, curIxMasked + bestLen - 3) != load32(data, prevIx + bestLen - 3)
         ) {
           continue;
         }

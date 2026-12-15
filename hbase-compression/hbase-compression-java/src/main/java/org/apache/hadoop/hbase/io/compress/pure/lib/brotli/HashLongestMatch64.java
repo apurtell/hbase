@@ -4,8 +4,8 @@
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 
    Adapted for Apache HBase from the Brotli C encoder at
-   https://github.com/google/brotli commit ed738e842d2fbdf2d6459e39267a633c4a9b2f5d (v1.1.0),
-   file c/enc/hash_longest_match64_inc.h (hasher H6).
+   https://github.com/google/brotli commit 028fb5a23661f123017c060daa546b55cf4bde29 (v1.2.0),
+   file c/enc/hash_longest_match64_simd_inc.h (hasher H68).
 */
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
@@ -14,21 +14,29 @@ import java.util.Arrays;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * A (forgetful) hash table to the data seen by the encoder, as {@link HashLongestMatch} but with a
- * hash of 5 bytes computed with 64-bit arithmetic, and 2^15 buckets.
+ * A (forgetful) hash table to the data seen by the encoder: 2^15 buckets of a hash of 5 bytes
+ * computed with 64-bit arithmetic, each a ring buffer of the most recent positions with that hash,
+ * and an 8-bit tag of further hash bits per position for quick rejection of candidates.
  */
 @InterfaceAudience.Private
 final class HashLongestMatch64 extends Hasher {
 
   private static final int BUCKET_BITS = 15;
+  private static final int TAG_HASH_BITS = 8;
+  private static final int TAG_HASH_MASK = (1 << TAG_HASH_BITS) - 1;
 
   private final int blockSize;
   private final long hashMul;
   private final int blockMask;
   private final int blockBits;
   private final int numLastDistancesToCheck;
-  /** Number of entries in each bucket, wrapping at 16 bits. */
+  /**
+   * 65535 minus the number of entries stored in each bucket, wrapping at 16 bits. Entries are
+   * stored at decreasing indexes, so the newest entry is at index {@code (num + 1) & blockMask}.
+   */
   private final char[] num;
+  /** Tags of the entries in the buckets. */
+  private final byte[] tags;
   /** Buckets of blockSize positions each. */
   private final int[] buckets;
 
@@ -39,6 +47,7 @@ final class HashLongestMatch64 extends Hasher {
     this.blockMask = blockSize - 1;
     this.numLastDistancesToCheck = numLastDistancesToCheck;
     this.num = new char[1 << BUCKET_BITS];
+    this.tags = new byte[(1 << BUCKET_BITS) << blockBits];
     this.buckets = new int[(1 << BUCKET_BITS) << blockBits];
   }
 
@@ -52,8 +61,9 @@ final class HashLongestMatch64 extends Hasher {
     return 8;
   }
 
+  /** Returns the bucket key in the high bits and the tag in the low TAG_HASH_BITS bits. */
   private int hashBytes(byte[] data, int i) {
-    return (int) ((load64(data, i) * hashMul) >>> (64 - BUCKET_BITS));
+    return (int) ((load64(data, i) * hashMul) >>> (64 - BUCKET_BITS - TAG_HASH_BITS));
   }
 
   @Override
@@ -62,20 +72,22 @@ final class HashLongestMatch64 extends Hasher {
     int partialPrepareThreshold = (1 << BUCKET_BITS) >> 6;
     if (oneShot && inputSize <= partialPrepareThreshold) {
       for (int i = 0; i < inputSize; ++i) {
-        num[hashBytes(data, i)] = 0;
+        num[hashBytes(data, i) >>> TAG_HASH_BITS] = 65535;
       }
     } else {
-      Arrays.fill(num, (char) 0);
+      Arrays.fill(num, (char) 65535);
     }
   }
 
   @Override
   void store(byte[] data, int mask, int ix) {
-    int key = hashBytes(data, ix & mask);
-    int minorIx = num[key] & blockMask;
-    int offset = minorIx + (key << blockBits);
-    ++num[key];
+    final int hash = hashBytes(data, ix & mask);
+    final int key = hash >>> TAG_HASH_BITS;
+    final int minorIx = num[key] & blockMask;
+    final int offset = minorIx + (key << blockBits);
+    --num[key];
     buckets[offset] = ix;
+    tags[offset] = (byte) hash;
   }
 
   @Override
@@ -91,6 +103,9 @@ final class HashLongestMatch64 extends Hasher {
     final long minScore = out.score;
     long bestScore = out.score;
     int bestLen = out.len;
+    final int hash = hashBytes(data, curIxMasked);
+    final int key = hash >>> TAG_HASH_BITS;
+    final int bucket = key << blockBits;
     out.len = 0;
     out.lenCodeDelta = 0;
     // Try last distance first.
@@ -103,10 +118,10 @@ final class HashLongestMatch64 extends Hasher {
         continue;
       }
       int prevIx = (curIx - backward) & mask;
-      if (
-        curIxMasked + bestLen > mask || prevIx + bestLen > mask
-          || data[curIxMasked + bestLen] != data[prevIx + bestLen]
-      ) {
+      if (curIxMasked + bestLen > mask) {
+        break;
+      }
+      if (prevIx + bestLen > mask || data[curIxMasked + bestLen] != data[prevIx + bestLen]) {
         continue;
       }
       int len = findMatchLengthWithLimit(data, prevIx, data, curIxMasked, maxLength);
@@ -129,23 +144,37 @@ final class HashLongestMatch64 extends Hasher {
         }
       }
     }
+    // We require matches of len >4, so increase bestLen to 3, so we can compare 4 bytes all the
+    // time.
+    if (bestLen < 3) {
+      bestLen = 3;
+    }
     {
-      final int key = hashBytes(data, curIxMasked);
-      final int bucket = key << blockBits;
-      final int n = num[key];
-      final int down = (n > blockSize) ? (n - blockSize) : 0;
+      final byte tag = (byte) (hash & TAG_HASH_MASK);
       final int first4 = load32(data, curIxMasked);
       final int maxLengthM4 = maxLength - 4;
-      for (int i = n; i > down;) {
-        int prevIx = buckets[bucket + (--i & blockMask)];
+      final int n0 = num[key];
+      final int head = (n0 + 1) & blockMask;
+      // Only the slots written so far hold entries.
+      final int stored = (65535 - n0) & 0xFFFF;
+      final int count = blockSize > stored ? stored : blockSize;
+      for (int k = 0; k < count; ++k) {
+        final int rbIndex = (head + k) & blockMask;
+        if (tags[bucket + rbIndex] != tag) {
+          continue;
+        }
+        int prevIx = buckets[bucket + rbIndex];
         final int backward = curIx - prevIx;
         if (backward > maxBackward) {
           break;
         }
         prevIx &= mask;
+        if (curIxMasked + bestLen > mask) {
+          break;
+        }
         if (
-          curIxMasked + bestLen > mask || prevIx + bestLen > mask
-            || data[curIxMasked + bestLen] != data[prevIx + bestLen]
+          prevIx + bestLen > mask
+            || load32(data, curIxMasked + bestLen - 3) != load32(data, prevIx + bestLen - 3)
         ) {
           continue;
         }
@@ -163,8 +192,9 @@ final class HashLongestMatch64 extends Hasher {
           out.score = bestScore;
         }
       }
-      buckets[bucket + (n & blockMask)] = curIx;
-      num[key] = (char) (n + 1);
+      buckets[bucket + (n0 & blockMask)] = curIx;
+      tags[bucket + (n0 & blockMask)] = tag;
+      num[key] = (char) (n0 - 1);
     }
     if (minScore == out.score) {
       searchInStaticDictionary(data, curIxMasked, maxLength, dictionaryDistance, maxDistance, out);

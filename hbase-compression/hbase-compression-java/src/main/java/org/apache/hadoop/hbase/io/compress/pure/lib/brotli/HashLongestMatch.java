@@ -4,8 +4,9 @@
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 
    Adapted for Apache HBase from the Brotli C encoder at
-   https://github.com/google/brotli commit ed738e842d2fbdf2d6459e39267a633c4a9b2f5d (v1.1.0),
-   file c/enc/hash_longest_match_inc.h (hasher H5).
+   https://github.com/google/brotli commit 028fb5a23661f123017c060daa546b55cf4bde29 (v1.2.0),
+   files c/enc/hash_longest_match_inc.h and c/enc/hash_longest_match_simd_inc.h (hashers H5
+   and H58).
 */
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
@@ -15,7 +16,9 @@ import org.apache.yetus.audience.InterfaceAudience;
 
 /**
  * A (forgetful) hash table to the data seen by the encoder: a hash map of fixed size to a ring
- * buffer of fixed size per bucket, holding the most recent positions of a 4-byte hash key.
+ * buffer of fixed size per bucket, holding the most recent positions of a 4-byte hash key. It finds
+ * the same matches as the reference hasher H58, which rejects candidates early with tags of further
+ * hash bits of the same four bytes.
  */
 @InterfaceAudience.Private
 final class HashLongestMatch extends Hasher {
@@ -103,10 +106,10 @@ final class HashLongestMatch extends Hasher {
         continue;
       }
       int prevIx = (curIx - backward) & mask;
-      if (
-        curIxMasked + bestLen > mask || prevIx + bestLen > mask
-          || data[curIxMasked + bestLen] != data[prevIx + bestLen]
-      ) {
+      if (curIxMasked + bestLen > mask) {
+        break;
+      }
+      if (prevIx + bestLen > mask || data[curIxMasked + bestLen] != data[prevIx + bestLen]) {
         continue;
       }
       int len = findMatchLengthWithLimit(data, prevIx, data, curIxMasked, maxLength);
@@ -129,6 +132,11 @@ final class HashLongestMatch extends Hasher {
         }
       }
     }
+    // We require matches of len >4, so increase bestLen to 3, so we can compare 4 bytes all the
+    // time.
+    if (bestLen < 3) {
+      bestLen = 3;
+    }
     {
       final int key = hashBytes(data, curIxMasked);
       final int bucket = key << blockBits;
@@ -141,9 +149,13 @@ final class HashLongestMatch extends Hasher {
           break;
         }
         prevIx &= mask;
+        if (curIxMasked + bestLen > mask) {
+          break;
+        }
+        // Compare 4 bytes ending at bestLen + 1.
         if (
-          curIxMasked + bestLen > mask || prevIx + bestLen > mask
-            || data[curIxMasked + bestLen] != data[prevIx + bestLen]
+          prevIx + bestLen > mask
+            || load32(data, curIxMasked + bestLen - 3) != load32(data, prevIx + bestLen - 3)
         ) {
           continue;
         }

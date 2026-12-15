@@ -4,8 +4,8 @@
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 
    Adapted for Apache HBase from the Brotli C encoder at
-   https://github.com/google/brotli commit ed738e842d2fbdf2d6459e39267a633c4a9b2f5d (v1.1.0),
-   file c/enc/dictionary_hash.c.
+   https://github.com/google/brotli commit 028fb5a23661f123017c060daa546b55cf4bde29 (v1.2.0),
+   files c/enc/dictionary_hash.c and c/enc/dictionary_hash_inc.h.
 */
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;

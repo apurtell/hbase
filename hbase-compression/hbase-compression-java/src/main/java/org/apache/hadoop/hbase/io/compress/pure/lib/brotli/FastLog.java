@@ -4,8 +4,8 @@
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 
    Adapted for Apache HBase from the Brotli C encoder at
-   https://github.com/google/brotli commit ed738e842d2fbdf2d6459e39267a633c4a9b2f5d (v1.1.0),
-   files c/enc/fast_log.h, c/enc/fast_log.c and c/enc/bit_cost.h.
+   https://github.com/google/brotli commit 028fb5a23661f123017c060daa546b55cf4bde29 (v1.2.0),
+   files c/enc/fast_log.h, c/enc/fast_log.c and c/enc/bit_cost.c.
 */
 
 package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
@@ -104,27 +104,6 @@ final class FastLog {
     int e = log2FloorNonZero(v);
     double m = (double) v / (double) (1L << e);
     return e + StrictMath.log(m) * LOG_2_INV;
-  }
-
-  /**
-   * Returns the Shannon entropy of the population, in bits, times the population total; the total
-   * is stored in {@code total[0]} when {@code total} is not null.
-   */
-  static double shannonEntropy(int[] population, int offset, int size, long[] total) {
-    long sum = 0;
-    double retval = 0;
-    for (int i = 0; i < size; i++) {
-      long p = population[offset + i] & 0xFFFFFFFFL;
-      sum += p;
-      retval -= (double) p * fastLog2(p);
-    }
-    if (sum != 0) {
-      retval += (double) sum * fastLog2(sum);
-    }
-    if (total != null) {
-      total[0] = sum;
-    }
-    return retval;
   }
 
   /** Returns the Shannon entropy estimate, but at least one bit per symbol. */

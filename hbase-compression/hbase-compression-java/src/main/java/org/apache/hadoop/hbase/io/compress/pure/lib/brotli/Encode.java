@@ -4,7 +4,7 @@
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 
    Adapted for Apache HBase from the Brotli C encoder at
-   https://github.com/google/brotli commit ed738e842d2fbdf2d6459e39267a633c4a9b2f5d (v1.1.0),
+   https://github.com/google/brotli commit 028fb5a23661f123017c060daa546b55cf4bde29 (v1.2.0),
    files c/enc/encode.c, c/enc/quality.h, c/enc/params.h and c/enc/ringbuffer.h.
 */
 
@@ -31,6 +31,8 @@ final class Encode {
   private static final int MAX_INPUT_BLOCK_BITS = 24;
   private static final int MIN_QUALITY_FOR_BLOCK_SPLIT = 4;
   private static final int CONTEXT_UTF8 = 2;
+  private static final int MIN_QUALITY_FOR_CONTEXT_MODELING = 5;
+  private static final int MIN_QUALITY_FOR_HQ_CONTEXT_MODELING = 7;
   /** Bytes past the input that are kept zero, so that hashing reads defined data. */
   private static final int SLACK = 7;
 
@@ -81,7 +83,7 @@ final class Encode {
   private final MetaBlockSplit mb = new MetaBlockSplit();
 
   /** Output of the stream; its length is {@link #outLen}. */
-  private byte[] out = new byte[0];
+  private byte[] out = new byte[1];
   private int outLen;
 
   Encode(int quality, int lgwin) {
@@ -126,6 +128,12 @@ final class Encode {
    */
   void compress(byte[] input, int off, int len) {
     resetStream();
+    if (len == 0) {
+      // An empty stream is one byte: a window of 16 bits, ISLAST and ISEMPTY.
+      out[0] = 6;
+      outLen = 1;
+      return;
+    }
     int copied = 0;
     while (true) {
       int remainingBlockSize = remainingInputBlockSize();
@@ -481,7 +489,7 @@ final class Encode {
       if ((double) numLiterals > 0.99 * (double) bytes) {
         final int sampleRate = 13;
         final double minEntropy = 7.92;
-        final double bitCostThreshold = (double) bytes * minEntropy / sampleRate;
+        final double bitCostThreshold = (double) bytes * minEntropy * INV_SAMPLE_RATE;
         int t = (bytes + sampleRate - 1) / sampleRate;
         int pos = (int) lastFlushPos;
         Arrays.fill(literalHisto, 0, 256, 0);
@@ -496,6 +504,8 @@ final class Encode {
     }
     return true;
   }
+
+  private static final double INV_SAMPLE_RATE = 1.0 / 13.0;
 
   private final int[] literalHistoScratch = new int[256];
 
@@ -520,7 +530,9 @@ final class Encode {
     int savedLastBytes = (bs.storage[0] & 0xFF) | ((bs.storage[1] & 0xFF) << 8);
     int savedLastBytesBits = bs.ix;
     mb.reset();
-    buildSingleTypeMetaBlock(data, wrappedLastFlushPos, mask);
+    decideOverLiteralContextModeling(data, wrappedLastFlushPos, bytes, mask);
+    greedy.build(data, wrappedLastFlushPos, mask, prevByte, prevByte2, Context.LOOKUP,
+      literalContextMode << 9, numLiteralContexts, literalContextMap, commands, numCommands, mb);
     optimizeHistograms();
     bs.storeMetaBlock(data, wrappedLastFlushPos, bytes, mask, prevByte, prevByte2, isLast,
       Context.LOOKUP, literalContextMode, commands, numCommands, mb);
@@ -534,44 +546,175 @@ final class Encode {
     }
   }
 
-  /** Builds a meta-block split with a single block type for each category. */
-  private void buildSingleTypeMetaBlock(byte[] data, int pos, int mask) {
-    mb.literalHistograms = MetaBlockSplit.ensure(mb.literalHistograms, 256);
-    mb.commandHistograms = MetaBlockSplit.ensure(mb.commandHistograms, 704);
-    mb.distanceHistograms = MetaBlockSplit.ensure(mb.distanceHistograms, 64);
-    Arrays.fill(mb.literalHistograms, 0, 256, 0);
-    Arrays.fill(mb.commandHistograms, 0, 704, 0);
-    Arrays.fill(mb.distanceHistograms, 0, 64, 0);
-    int nLit = 0;
-    int nDist = 0;
-    for (int i = 0; i < numCommands; ++i) {
-      ++mb.commandHistograms[Commands.cmdPrefix(commands, i)];
-      for (int j = Commands.insertLen(commands, i); j != 0; --j) {
-        ++mb.literalHistograms[data[pos & mask] & 0xFF];
-        ++pos;
-        ++nLit;
-      }
-      int copyLen = Commands.copyLen(commands, i);
-      pos += copyLen;
-      if (copyLen != 0 && Commands.cmdPrefix(commands, i) >= 128) {
-        ++mb.distanceHistograms[Commands.distPrefix(commands, i) & 0x3FF];
-        ++nDist;
-      }
+  private static final int[] STATIC_CONTEXT_MAP_CONTINUATION = { 1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+  private static final int[] STATIC_CONTEXT_MAP_SIMPLE_UTF8 = { 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+  private static final int[] STATIC_CONTEXT_MAP_COMPLEX_UTF8 = { 11, 11, 12, 12, // 0 special
+    0, 0, 0, 0, // 4 lf
+    1, 1, 9, 9, // 8 space
+    2, 2, 2, 2, // !, first after space/lf and after something else.
+    1, 1, 1, 1, // "
+    8, 3, 3, 3, // %
+    1, 1, 1, 1, // ({[
+    2, 2, 2, 2, // }])
+    8, 4, 4, 4, // :;
+    8, 7, 4, 4, // .
+    8, 0, 0, 0, // >
+    3, 3, 3, 3, // [0..9]
+    5, 5, 10, 5, // [A-Z]
+    5, 5, 10, 5, //
+    6, 6, 6, 6, // [a-z]
+    6, 6, 6, 6, //
+  };
+  private static final int[] UTF8_PREFIX_LUT = { 0, 0, 1, 2 };
+
+  private final MetaBlockGreedy greedy = new MetaBlockGreedy();
+  private final int[] arena = new int[14 * 32];
+  private final int[] monogramHisto = new int[3];
+  private final int[] twoPrefixHisto = new int[6];
+  private int numLiteralContexts;
+  private int[] literalContextMap;
+
+  /** Returns the Shannon entropy estimate of a population, in bits. */
+  private static double estimateEntropy(int[] population, int offset, int size) {
+    long total = 0;
+    double result = 0;
+    for (int i = 0; i < size; ++i) {
+      long p = population[offset + i] & 0xFFFFFFFFL;
+      total += p;
+      result += (double) p * FastLog.fastLog2(p);
     }
-    setSingleBlock(mb.literalSplit, nLit);
-    setSingleBlock(mb.commandSplit, numCommands);
-    setSingleBlock(mb.distanceSplit, nDist);
-    mb.literalHistogramsSize = 1;
-    mb.commandHistogramsSize = 1;
-    mb.distanceHistogramsSize = 1;
+    result = (double) total * FastLog.fastLog2(total) - result;
+    return result;
   }
 
-  private static void setSingleBlock(MetaBlockSplit.BlockSplit split, int length) {
-    split.ensureCapacity(1);
-    split.numTypes = 1;
-    split.numBlocks = 1;
-    split.types[0] = 0;
-    split.lengths[0] = length;
+  /**
+   * Decides about the context map based on the ability of the prediction ability of the previous
+   * byte UTF8-prefix on the next byte. The prediction ability is calculated as Shannon entropy.
+   * Here we need Shannon entropy instead of 'BitsEntropy' since the prefix will be encoded with the
+   * remaining 6 bits of the following byte, and BitsEntropy will assume that symbol to be stored
+   * alone using Huffman coding.
+   */
+  private void chooseContextMap(int[] bigramHisto) {
+    Arrays.fill(monogramHisto, 0);
+    Arrays.fill(twoPrefixHisto, 0);
+    for (int i = 0; i < 9; ++i) {
+      monogramHisto[i % 3] += bigramHisto[i];
+      twoPrefixHisto[i % 6] += bigramHisto[i];
+    }
+    double entropy1 = estimateEntropy(monogramHisto, 0, 3);
+    double entropy2 = estimateEntropy(twoPrefixHisto, 0, 3) + estimateEntropy(twoPrefixHisto, 3, 3);
+    double entropy3 = 0;
+    for (int i = 0; i < 3; ++i) {
+      entropy3 += estimateEntropy(bigramHisto, 3 * i, 3);
+    }
+    long total = (long) monogramHisto[0] + monogramHisto[1] + monogramHisto[2];
+    double entropy0 = 1.0 / (double) total;
+    entropy1 *= entropy0;
+    entropy2 *= entropy0;
+    entropy3 *= entropy0;
+    if (quality < MIN_QUALITY_FOR_HQ_CONTEXT_MODELING) {
+      // 3 context models is a bit slower, don't use it at lower qualities.
+      entropy3 = entropy1 * 10;
+    }
+    // If expected savings by symbol are less than 0.2 bits, skip the context modeling -- in
+    // exchange for faster decoding speed.
+    if (entropy1 - entropy2 < 0.2 && entropy1 - entropy3 < 0.2) {
+      numLiteralContexts = 1;
+    } else if (entropy2 - entropy3 < 0.02) {
+      numLiteralContexts = 2;
+      literalContextMap = STATIC_CONTEXT_MAP_SIMPLE_UTF8;
+    } else {
+      numLiteralContexts = 3;
+      literalContextMap = STATIC_CONTEXT_MAP_CONTINUATION;
+    }
+  }
+
+  /**
+   * Decides if we want to use a more complex static context map containing 13 context values, based
+   * on the entropy reduction of histograms over the first 5 bits of literals.
+   */
+  private boolean shouldUseComplexStaticContextMap(byte[] input, int startPos, int length,
+    int mask) {
+    // Try the more complex static context map only for long data.
+    if (sizeHint < (1 << 20)) {
+      return false;
+    }
+    final int endPos = startPos + length;
+    // To make entropy calculations faster, we collect histograms over the 5 most significant
+    // bits of literals. One histogram without context and 13 additional histograms for each
+    // context value.
+    final int combinedHisto = 0;
+    final int contextHisto = 32;
+    long total = 0;
+    final int lutOffset = CONTEXT_UTF8 << 9;
+    Arrays.fill(arena, 0, 32 * 14, 0);
+    for (; startPos + 64 <= endPos; startPos += 4096) {
+      final int strideEndPos = startPos + 64;
+      int prev2 = input[startPos & mask] & 0xFF;
+      int prev1 = input[(startPos + 1) & mask] & 0xFF;
+      // To make the analysis of the data faster we only examine 64 byte long strides at every
+      // 4kB intervals.
+      for (int pos = startPos + 2; pos < strideEndPos; ++pos) {
+        final int literal = input[pos & mask] & 0xFF;
+        final int context = STATIC_CONTEXT_MAP_COMPLEX_UTF8[Context.LOOKUP[lutOffset + prev1]
+          | Context.LOOKUP[lutOffset + 256 + prev2]];
+        ++total;
+        ++arena[combinedHisto + (literal >> 3)];
+        ++arena[contextHisto + (context << 5) + (literal >> 3)];
+        prev2 = prev1;
+        prev1 = literal;
+      }
+    }
+    double entropy1 = estimateEntropy(arena, combinedHisto, 32);
+    double entropy2 = 0;
+    for (int i = 0; i < 13; ++i) {
+      entropy2 += estimateEntropy(arena, contextHisto + (i << 5), 32);
+    }
+    double entropy0 = 1.0 / (double) total;
+    entropy1 *= entropy0;
+    entropy2 *= entropy0;
+    // The triggering heuristics below were tuned by compressing the individual files of the
+    // silesia corpus. If we skip this kind of context modeling for not very well compressible
+    // input (i.e. entropy using context modeling is 60% of maximal entropy) or if expected
+    // savings by symbol are less than 0.2 bits, then in every case when it triggers, the final
+    // compression ratio is improved. Note however that this heuristics might be too strict for
+    // some cases and could be tuned further.
+    if (entropy2 > 3.0 || entropy1 - entropy2 < 0.2) {
+      return false;
+    } else {
+      numLiteralContexts = 13;
+      literalContextMap = STATIC_CONTEXT_MAP_COMPLEX_UTF8;
+      return true;
+    }
+  }
+
+  private void decideOverLiteralContextModeling(byte[] input, int startPos, int length, int mask) {
+    numLiteralContexts = 1;
+    literalContextMap = null;
+    if (quality < MIN_QUALITY_FOR_CONTEXT_MODELING || length < 64) {
+      return;
+    } else if (shouldUseComplexStaticContextMap(input, startPos, length, mask)) {
+      // Context map was already set, nothing else to do.
+      return;
+    }
+    // Gather bi-gram data of the UTF8 byte prefixes. To make the analysis of UTF8 data faster we
+    // only examine 64 byte long strides at every 4kB intervals.
+    final int endPos = startPos + length;
+    Arrays.fill(arena, 0, 9, 0);
+    for (; startPos + 64 <= endPos; startPos += 4096) {
+      final int strideEndPos = startPos + 64;
+      int prev = UTF8_PREFIX_LUT[(input[startPos & mask] & 0xFF) >> 6] * 3;
+      for (int pos = startPos + 1; pos < strideEndPos; ++pos) {
+        final int literal = input[pos & mask] & 0xFF;
+        ++arena[prev + UTF8_PREFIX_LUT[literal >> 6]];
+        prev = UTF8_PREFIX_LUT[literal >> 6] * 3;
+      }
+    }
+    chooseContextMap(arena);
   }
 
   private final byte[] goodForRle = new byte[MetaBlockSplit.NUM_COMMAND_SYMBOLS];
