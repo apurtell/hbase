@@ -45,8 +45,9 @@ import org.junit.jupiter.api.TestInstance;
  * Reads every committed golden vector with the Java codec of its algorithm: stream vectors through
  * the codec's stream, HFiles through the HFile reader, with and without ByteBuff decompression, and
  * WAL files through the WAL reader. The vectors were written by today's codecs, so this checks the
- * Java codecs against existing output even where the existing codec cannot run here. BROTLI has no
- * Java codec yet; its vectors are read with Brotli4j, and are skipped where it does not load.
+ * Java codecs against existing output even where the existing codec cannot run here. The BROTLI
+ * vectors, written by Brotli4j, are read by the Java BROTLI codec, which only reads and needs no
+ * native library, so they are read on every host.
  */
 @Tag(MediumTests.TAG)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

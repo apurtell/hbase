@@ -99,7 +99,6 @@ final class Decode {
     { 0x020000, 0x020004, 0x020003, 0x030002, 0x020000, 0x020004, 0x020003, 0x040001, 0x020000,
       0x020004, 0x020003, 0x030002, 0x020000, 0x020004, 0x020003, 0x040005 };
 
-  // TODO(eustas): generalize.
   static final int MAX_TRANSFORMED_WORD_LENGTH = 5 + 24 + 8;
 
   private static final int MAX_DISTANCE_BITS = 24;
@@ -157,8 +156,6 @@ final class Decode {
     return NUM_DISTANCE_SHORT_CODES + ndirect + 2 * (maxndistbits << npostfix);
   }
 
-  // TODO(eustas): add a correctness test for this function when
-  // large-window and dictionary are implemented.
   private static int calculateDistanceAlphabetLimit(State s, int maxDistance, int npostfix,
     int ndirect) {
     if (maxDistance < ndirect + (2 << npostfix)) {
@@ -340,7 +337,8 @@ final class Decode {
     }
     s.metaBlockLength++;
     // The header of a metadata block ends with its length: the bits to the next byte boundary,
-    // which must be zero, follow it. Only other blocks that are not last have ISUNCOMPRESSED.
+    // which must be zero, follow it. Only other blocks that are not last have ISUNCOMPRESSED (RFC
+    // 7932 section 9.2).
     if (s.inputEnd == 0 && s.isMetadata == 0) {
       s.isUncompressed = BitReader.readFewBits(s, 1);
     }
@@ -461,7 +459,6 @@ final class Decode {
     if (space != 0) {
       return Utils.makeError(s, BROTLI_ERROR_UNUSED_HUFFMAN_SPACE);
     }
-    // TODO(eustas): Pass max_symbol to Huffman table builder instead?
     Utils.fillIntsWithZeroes(codeLengths, symbol, numSymbols);
     return BROTLI_OK;
   }
@@ -541,7 +538,6 @@ final class Decode {
         break;
     }
 
-    // TODO(eustas): Use specialized version?
     return Huffman.buildHuffmanTable(tableGroup, tableIdx, HUFFMAN_TABLE_BITS, codeLengths,
       alphabetSizeLimit, s);
   }
@@ -559,7 +555,6 @@ final class Decode {
       final int codeLenIdx = CODE_LENGTH_CODE_ORDER[i];
       BitReader.fillBitWindow(s);
       final int p = BitReader.peekBits(s) & 15;
-      // TODO(eustas): Demultiplex FIXED_TABLE.
       s.bitOffset += FIXED_TABLE[p] >> 16;
       final int v = FIXED_TABLE[p] & 0xFFFF;
       codeLengthCodeLengths[codeLenIdx] = v;
@@ -717,7 +712,6 @@ final class Decode {
   private static void maybeReallocateRingBuffer(State s) {
     int newSize = s.maxRingBufferSize;
     if (newSize > s.expectedTotalSize) {
-      /* TODO(eustas): Handle 2GB+ cases more gracefully. */
       final int minimalNewSize = s.expectedTotalSize;
       while ((newSize >> 1) > minimalNewSize) {
         newSize = newSize >> 1;
@@ -732,8 +726,8 @@ final class Decode {
     final int ringBufferSizeWithSlack = newSize + MAX_TRANSFORMED_WORD_LENGTH;
     final byte[] oldBuffer = s.ringBuffer;
     if (oldBuffer.length >= ringBufferSizeWithSlack) {
-      // A buffer kept from an earlier stream, or grown before, is large enough. Past the bytes
-      // decoded so far it is cleared, as a new buffer would be.
+      // A buffer kept from an earlier stream, or grown before, is large enough. From the end of the
+      // bytes decoded so far to the end of its slack it is filled with zeros.
       Utils.fillBytesWithZeroes(oldBuffer, s.ringBufferSize, ringBufferSizeWithSlack);
     } else {
       final byte[] newBuffer = new byte[ringBufferSizeWithSlack];
@@ -1009,7 +1003,6 @@ final class Decode {
   private static int writeRingBuffer(State s) {
     final int toWrite =
       Utils.min(s.outputLength - s.outputUsed, s.ringBufferBytesReady - s.ringBufferBytesWritten);
-    // TODO(eustas): DCHECK(toWrite >= 0)
     if (toWrite != 0) {
       Utils.copyBytes(s.output, s.outputOffset + s.outputUsed, s.ringBuffer,
         s.ringBufferBytesWritten, s.ringBufferBytesWritten + toWrite);
@@ -1124,7 +1117,6 @@ final class Decode {
     byte[] ringBuffer = s.ringBuffer;
 
     while (s.runningState != FINISHED) {
-      // TODO(eustas): extract cases to methods for the better readability.
       switch (s.runningState) {
         case BLOCK_START:
           if (s.metaBlockLength < 0) {
@@ -1268,7 +1260,8 @@ final class Decode {
               final int index =
                 (s.distRbIdx + DISTANCE_SHORT_CODE_INDEX_OFFSET[distanceCode]) & 0x3;
               s.distance = s.rings[index] + DISTANCE_SHORT_CODE_VALUE_OFFSET[distanceCode];
-              // A distance must be positive: one computed from the last distances can be zero
+              // A distance must be positive (RFC 7932 section 4): one computed from the last
+              // distances can be zero
               if (s.distance <= 0) {
                 return Utils.makeError(s, BROTLI_ERROR_NEGATIVE_DISTANCE);
               }

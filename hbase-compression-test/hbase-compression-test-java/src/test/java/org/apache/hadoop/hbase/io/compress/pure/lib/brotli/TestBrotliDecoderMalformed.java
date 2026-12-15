@@ -182,7 +182,8 @@ public class TestBrotliDecoderMalformed {
   public void testMetadataBlockAtByteBoundary() throws IOException {
     // A valid stream: a compressed meta-block of the bytes below that ends 2 bits into a byte,
     // then a metadata block of one byte, 0xa5, whose 14 bits of header end at a byte boundary,
-    // then the last, empty, meta-block. Checked with the Brotli reference decoder.
+    // then the last, empty, meta-block. A metadata block header has no ISUNCOMPRESSED bit (RFC
+    // 7932 section 9.2), so the metadata byte starts right after it.
     String hex =
       "f0110080911aa9696e3720378f2f4a33d35c1e75501e98e7c4502b72137cb0046232b63ba0880cbe4c6b"
         + "71671694071b126dbdc2c4fcdaeec9f5d3a768f859bbdcbe080d41939802b9ceeac92aaca80a25dbfb86"
@@ -211,7 +212,8 @@ public class TestBrotliDecoderMalformed {
 
   @Test
   public void testZeroDistanceRejected() {
-    // A stream with a distance of zero computed from a short distance code: rejected
+    // A stream with a distance of zero computed from a short distance code: rejected, as
+    // distances are positive (RFC 7932 section 4)
     assertRejected(
       unhex("13100a00a0850002060ec0c15810894962803b6d4c83181d3f42ee0c3e38e75161e0"
         + "98af01a3c900e3ebeb8d980747df0306817ec1604910d5c8bcded11b30"),
