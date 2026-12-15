@@ -400,7 +400,10 @@ class ZstdFrameDecompressor {
 
       verify(input + SIZE_OF_INT <= inputLimit, input, "Not enough input bytes");
 
-      byte type = MEM.getByte(inputBase, input++);
+      byte type = MEM.getByte(inputBase, input);
+      // the low two bits of the compression modes are reserved and must be zero
+      verify((type & 0b11) == 0, input, "Reserved bits of the sequence compression modes are set");
+      input++;
 
       int literalsLengthType = (type & 0xFF) >>> 6;
       int offsetCodesType = (type >>> 4) & 0b11;

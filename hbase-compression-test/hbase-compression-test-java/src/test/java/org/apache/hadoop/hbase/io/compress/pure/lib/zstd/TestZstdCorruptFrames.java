@@ -210,6 +210,15 @@ public class TestZstdCorruptFrames {
   }
 
   /**
+   * A block whose sequence compression modes have a reserved bit set, which must be zero.
+   */
+  @Test
+  public void testReservedCompressionModeBits() throws IOException {
+    assertRejected(hex("28b52ffd64af546d000028c30bddd1a20102a715f6a205cca84832"),
+      "Reserved bits of the sequence compression modes are set");
+  }
+
+  /**
    * A block whose first sequence has literal length zero and offset code 1 with an extra bit of 1,
    * which selects repeat offset 1 minus one, with repeat offset 1 equal to 1: the offset works out
    * to zero, which is not valid.
