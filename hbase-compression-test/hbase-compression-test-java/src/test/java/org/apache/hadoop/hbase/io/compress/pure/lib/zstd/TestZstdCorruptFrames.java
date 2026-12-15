@@ -100,6 +100,14 @@ public class TestZstdCorruptFrames {
    * Huffman streams, taken from {@code streams}, and no sequences.
    */
   private static byte[] fourStreamFrame(int size, byte[] description, byte[] streams) {
+    return literalsFrame(true, size, description, streams);
+  }
+
+  /**
+   * A frame of one compressed block whose literals section holds {@code size} literals in one
+   * Huffman stream or four, taken from {@code streams}, and no sequences.
+   */
+  private static byte[] literalsFrame(boolean four, int size, byte[] description, byte[] streams) {
     int compressedSize = description.length + streams.length;
     int blockSize = 3 + compressedSize + 1;
     byte[] frame = new byte[4 + 2 + 3 + blockSize];
@@ -115,8 +123,8 @@ public class TestZstdCorruptFrames {
     frame[p++] = (byte) blockHeader;
     frame[p++] = (byte) (blockHeader >>> 8);
     frame[p++] = (byte) (blockHeader >>> 16);
-    // compressed literals in four streams, with a header of three bytes
-    int literalsHeader = 2 | 1 << 2 | size << 4 | compressedSize << 14;
+    // compressed literals in one stream or four, with a header of three bytes
+    int literalsHeader = 2 | (four ? 1 : 0) << 2 | size << 4 | compressedSize << 14;
     frame[p++] = (byte) literalsHeader;
     frame[p++] = (byte) (literalsHeader >>> 8);
     frame[p++] = (byte) (literalsHeader >>> 16);
@@ -167,6 +175,34 @@ public class TestZstdCorruptFrames {
           "Not enough literals for four streams");
       }
       cases++;
+    }
+  }
+
+  /**
+   * Compressed literals in one stream of 1 to 5 literals, fewer than four streams may hold, which
+   * decode by every way into the decoder as they do in zstd-jni.
+   */
+  @Test
+  public void testSingleStreamOfFewLiterals() throws IOException {
+    SplittableRandom random = new SplittableRandom(0x4f6e65L);
+    for (int c = 0; c < 20; c++) {
+      TestHuffmanDecoderMargins.Code code =
+        TestHuffmanDecoderMargins.randomCode(random, random.nextInt(1, 12));
+      for (int size = 1; size < Constants.MIN_LITERALS_FOR_4_STREAMS; size++) {
+        byte[] literals = new byte[size];
+        for (int i = 0; i < size; i++) {
+          do {
+            literals[i] = (byte) random.nextInt(code.weights.length);
+          } while (code.weights[literals[i] & 0xFF] == 0);
+        }
+        byte[] stream = TestHuffmanDecoderMargins.stream(code, code.codes(), literals, 0, size);
+        byte[] frame = literalsFrame(false, size, code.description(), stream);
+        byte[] output = new byte[64];
+        assertEquals(size,
+          Zstd.decompressByteArray(output, 0, output.length, frame, 0, frame.length), "zstd-jni");
+        assertArrayEquals(literals, Arrays.copyOf(output, size), "zstd-jni");
+        assertArrayEquals(literals, decompress(frame), "decoder");
+      }
     }
   }
 
