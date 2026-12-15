@@ -33,7 +33,7 @@
     <!-- The tests that the executions for each variant of the LZ4 array decoder run -->
     <lz4.variant.tests>TestLz4DecoderMargins,TestLz4DecoderDifferential,TestLz4Codec,TestHFileCompressionLz4,TestAircompressorKernelBounds,TestAircompressorFormatValidation</lz4.variant.tests>
     <!-- The tests that the executions for each variant of the compressor kernels run -->
-    <compressor.variant.tests>TestCompressorVariants,TestCompressorRoundTrip,TestAircompressorUpstreamEquivalence,TestAircompressorKernelBounds,TestAircompressorArrayRanges,TestAircompressorCrossTier,TestLz4Codec,TestLzoCodec,TestHFileCompressionLz4,TestHFileCompressionLzo</compressor.variant.tests>
+    <compressor.variant.tests>TestCompressorVariants,TestCompressorRoundTrip,TestAircompressorUpstreamEquivalence,TestAircompressorKernelBounds,TestAircompressorArrayRanges,TestAircompressorCrossTier,TestSnappyCodec,TestLz4Codec,TestLzoCodec,TestHFileCompressionSnappy,TestHFileCompressionLz4,TestHFileCompressionLzo</compressor.variant.tests>
   </properties>
   <dependencies>
     <!-- The codec module under test -->
@@ -315,6 +315,7 @@
               <systemPropertyVariables>
                 <hbase.io.compress.pure.lz4.indexTable>true</hbase.io.compress.pure.lz4.indexTable>
                 <hbase.io.compress.pure.lzo.shortPaths>true</hbase.io.compress.pure.lzo.shortPaths>
+                <hbase.io.compress.pure.snappy.copyStores>true</hbase.io.compress.pure.snappy.copyStores>
               </systemPropertyVariables>
             </configuration>
           </execution>
@@ -332,6 +333,7 @@
               <systemPropertyVariables>
                 <hbase.io.compress.pure.lz4.indexTable>false</hbase.io.compress.pure.lz4.indexTable>
                 <hbase.io.compress.pure.lzo.shortPaths>false</hbase.io.compress.pure.lzo.shortPaths>
+                <hbase.io.compress.pure.snappy.copyStores>false</hbase.io.compress.pure.snappy.copyStores>
               </systemPropertyVariables>
             </configuration>
           </execution>
@@ -434,6 +436,7 @@
                     <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
                     <hbase.io.compress.pure.lz4.indexTable>true</hbase.io.compress.pure.lz4.indexTable>
                     <hbase.io.compress.pure.lzo.shortPaths>true</hbase.io.compress.pure.lzo.shortPaths>
+                    <hbase.io.compress.pure.snappy.copyStores>true</hbase.io.compress.pure.snappy.copyStores>
                   </systemPropertyVariables>
                 </configuration>
               </execution>
@@ -452,6 +455,7 @@
                     <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
                     <hbase.io.compress.pure.lz4.indexTable>false</hbase.io.compress.pure.lz4.indexTable>
                     <hbase.io.compress.pure.lzo.shortPaths>false</hbase.io.compress.pure.lzo.shortPaths>
+                    <hbase.io.compress.pure.snappy.copyStores>false</hbase.io.compress.pure.snappy.copyStores>
                   </systemPropertyVariables>
                 </configuration>
               </execution>

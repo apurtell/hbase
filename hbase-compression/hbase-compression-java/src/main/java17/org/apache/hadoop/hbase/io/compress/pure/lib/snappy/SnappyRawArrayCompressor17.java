@@ -45,6 +45,27 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
   private static final int INPUT_MARGIN_BYTES = 15;
 
   /**
+   * Whether a copy of up to 64 bytes is written with one store: a two byte store for the two byte
+   * encoding (length 4 to 11, offset under 2048), else a four byte store for the three byte
+   * encoding, whose fourth byte the next item overwrites, if there is one. By default on every
+   * platform. The system property {@value Tier#SNAPPY_COPY_STORES_PROPERTY} sets it either way, for
+   * testing and diagnosis. Both variants write the same bytes.
+   * <p>
+   * The four byte store writes one byte past the copy's encoding, which stays within the output
+   * that {@link #compress0} requires, {@code maxCompressedLength(n) = 32 + n + n / 6} bytes for n
+   * bytes of input. Within a block every literal run is followed by a copy, and a copy of m >= 4
+   * bytes encodes in at most m - 1 bytes, which pays for the tag byte of the run. A run of more
+   * than 60 bytes costs at most two bytes more (its length bytes, as a block holds at most 2^16
+   * bytes), and the last run of a block, which no copy follows, at most three. So with c bytes of
+   * input consumed before a copy, over b finished blocks, at most 5 + c + 2c / 61 + 3b + 1 bytes
+   * have been written (5 for the varint header, 1 for the unpaid tag of the run before the copy), b
+   * <= c / 65536, and the store ends at most 4 bytes later. With the m >= 4 bytes of the copy still
+   * to consume, c + 4 <= n, and 10 + c + 2c / 61 + 3c / 65536 < 32 + n + n / 6.
+   */
+  private static final boolean COPY_STORES =
+    Tier.booleanProperty(Tier.SNAPPY_COPY_STORES_PROPERTY, true);
+
+  /**
    * Compresses {@code input[inputOffset, inputLimit)} into {@code output} from
    * {@code outputOffset}, and returns the compressed length. The caller has checked that both
    * ranges lie within their arrays.
@@ -121,7 +142,23 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
       int inputBytes;
       do {
         int matched = 4 + count(input, ip + 4, candidate + 4, blockLimit);
-        op = emitCopy(output, op, ip - candidate, matched);
+        int offset = ip - candidate;
+        if (COPY_STORES && matched <= 64) {
+          if (matched < 12 && offset < 2048) {
+            // tag 0bOOOL_LL01 (length - 4, offset bits 8 to 10), then offset bits 0 to 7
+            MEM.putShort(output, op,
+              (short) ((COPY_1_BYTE_OFFSET + ((matched - 4) << 2) + ((offset >>> 8) << 5))
+                | ((offset & 0xFF) << 8)));
+            op += 2;
+          } else {
+            // tag 0bLLLL_LL10 (length - 1), then the offset in two bytes, and one byte that what
+            // follows, if anything, overwrites; see COPY_STORES for the margin
+            MEM.putInt(output, op, (COPY_2_BYTE_OFFSET + ((matched - 1) << 2)) | (offset << 8));
+            op += 3;
+          }
+        } else {
+          op = emitCopy(output, op, offset, matched);
+        }
         ip += matched;
         if (ip >= fastInputLimit) {
           break;
