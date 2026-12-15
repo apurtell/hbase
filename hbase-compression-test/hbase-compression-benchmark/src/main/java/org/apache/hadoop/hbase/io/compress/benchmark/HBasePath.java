@@ -120,6 +120,7 @@ public abstract class HBasePath {
       conf.setInt(ZstdCodec.ZSTD_MIN_MATCH_KEY, tuning.getMinMatch());
       conf.setInt(ZstdCodec.ZSTD_TARGET_LENGTH_KEY, tuning.getTargetLength());
       conf.setInt(ZstdCodec.ZSTD_LITERALS_MIN_GAIN_KEY, tuning.getLiteralsMinGain());
+      conf.setBoolean(ZstdCodec.ZSTD_PREDEFINED_SEQUENCES_KEY, tuning.isPredefinedSequences());
       if (impl == Impl.JAVA_FRAMES || impl == Impl.JAVA_FRAMES_STREAM) {
         // The Java codec writes the block framing unless configured to write frames
         conf.set("hbase.io.compress.zstd.format", "frame");

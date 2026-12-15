@@ -62,8 +62,18 @@ public enum Algo {
   ZSTD_2_RAW(2, 0, 1, 0),
   /** Level 3 with uncompressed literals */
   ZSTD_3_RAW(3, 0, -1, 100),
-  /** Level 1 with literals Huffman coded only when that makes them at least 15% smaller */
-  ZSTD_1_LG15(1, 0, -1, 15);
+  /** Level 1 with literals Huffman coded only when that makes them at least 12% smaller */
+  ZSTD_1_LG12(1, 0, -1, 12),
+  /** Level 1 with literals Huffman coded only when that makes them at least 14% smaller */
+  ZSTD_1_LG14(1, 0, -1, 14),
+  /** Level 1 with literals Huffman coded only when that makes them at least 16% smaller */
+  ZSTD_1_LG16(1, 0, -1, 16),
+  /** Level 1 with predefined sequence tables */
+  ZSTD_1_PRE(1, 0, -1, 0, true),
+  /** Level 1 with predefined sequence tables and uncompressed literals */
+  ZSTD_1_PRE_RAW(1, 0, 1, 0, true),
+  /** Level 3 with predefined sequence tables */
+  ZSTD_3_PRE(3, 0, -1, 0, true);
 
   /** The level HBase's and Hadoop's Zstandard codecs use when none is configured. */
   public static final int ZSTD_DEFAULT_LEVEL = 3;
@@ -79,9 +89,14 @@ public enum Algo {
   }
 
   Algo(int level, int minMatch, int targetLength, int literalsMinGain) {
+    this(level, minMatch, targetLength, literalsMinGain, false);
+  }
+
+  Algo(int level, int minMatch, int targetLength, int literalsMinGain,
+    boolean predefinedSequences) {
     this.algorithm = Compression.Algorithm.ZSTD;
     this.level = level;
-    this.tuning = ZstdTuning.of(minMatch, targetLength, literalsMinGain);
+    this.tuning = ZstdTuning.of(minMatch, targetLength, literalsMinGain, predefinedSequences);
   }
 
   /** The settings the Java Zstandard codec applies to the level. */
