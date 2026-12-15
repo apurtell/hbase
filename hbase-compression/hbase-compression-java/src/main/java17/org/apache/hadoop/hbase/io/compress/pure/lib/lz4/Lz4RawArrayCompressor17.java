@@ -54,12 +54,12 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
   /**
    * Whether the hash table holds input indexes, starting at the start of the input, rather than
    * offsets from the start of the input, so that a lookup gives the candidate position without an
-   * addition. By default on x86-64 only, where it is faster; on aarch64 it is not. The system
-   * property {@value Tier#LZ4_INDEX_TABLE_PROPERTY} sets it either way, for testing and diagnosis.
-   * Both variants find the same candidates and write the same bytes.
+   * addition. On by default; the system property {@value Tier#LZ4_INDEX_TABLE_PROPERTY} sets it
+   * either way, for testing and diagnosis. Both variants find the same candidates and write the
+   * same bytes.
    */
   private static final boolean INDEX_TABLE =
-    Tier.booleanProperty(Tier.LZ4_INDEX_TABLE_PROPERTY, Tier.isX86_64());
+    Tier.booleanProperty(Tier.LZ4_INDEX_TABLE_PROPERTY, true);
 
   /**
    * Whether the bytes at a position are taken from the eight byte load already made for its hash:
@@ -68,7 +68,7 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
    * also gives the hash and the four bytes of the position after the match, shifted down by two
    * bytes (the hash reads only the low five bytes of the value). No load is made that the other
    * variant does not make, so the margins are the same. By default on aarch64 only, where it is
-   * faster; on x86-64 it is not, with {@link #INDEX_TABLE}. The system property
+   * faster with {@link #INDEX_TABLE}; on x86-64 it is not. The system property
    * {@value Tier#LZ4_CARRY_WINDOW_PROPERTY} sets it either way, for testing and diagnosis. Both
    * variants find the same candidates and write the same bytes.
    */

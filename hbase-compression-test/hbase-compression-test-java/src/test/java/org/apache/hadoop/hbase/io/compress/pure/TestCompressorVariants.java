@@ -39,8 +39,7 @@ public class TestCompressorVariants {
 
   @Test
   public void testLz4IndexTable() throws Exception {
-    check("lz4.Lz4RawArrayCompressor", "INDEX_TABLE", Tier.LZ4_INDEX_TABLE_PROPERTY,
-      Tier.isX86_64());
+    check("lz4.Lz4RawArrayCompressor", "INDEX_TABLE", Tier.LZ4_INDEX_TABLE_PROPERTY, true);
   }
 
   @Test

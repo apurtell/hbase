@@ -90,7 +90,7 @@ public final class Tier {
   /**
    * System property that selects whether the hash table of the LZ4 byte array compressor at tiers
    * 17 and 21 holds input indexes, {@code true} or {@code false}, for testing and diagnosis. Unset,
-   * the compressor chooses by platform (on x86-64 only).
+   * the compressor does so on every platform.
    */
   public static final String LZ4_INDEX_TABLE_PROPERTY = "hbase.io.compress.pure.lz4.indexTable";
 
