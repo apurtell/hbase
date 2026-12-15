@@ -54,6 +54,12 @@ public class TestCompressorVariants {
     check("snappy.SnappyRawArrayCompressor", "COPY_STORES", Tier.SNAPPY_COPY_STORES_PROPERTY, true);
   }
 
+  @Test
+  public void testSnappyFastSearch() throws Exception {
+    check("snappy.SnappyRawArrayCompressor", "FAST_SEARCH", Tier.SNAPPY_FAST_SEARCH_PROPERTY,
+      Tier.isX86_64());
+  }
+
   private static void check(String type, String field, String property, boolean platformDefault)
     throws Exception {
     Class<?> kernel = instance(LIB + type).getClass();

@@ -109,6 +109,15 @@ public final class Tier {
   public static final String SNAPPY_COPY_STORES_PROPERTY =
     "hbase.io.compress.pure.snappy.copyStores";
 
+  /**
+   * System property that selects whether the Snappy byte array compressor at tiers 17 and 21
+   * searches sixteen positions from four eight byte loads and handles short literals and the first
+   * eight bytes of a match without loops, {@code true} or {@code false}, for testing and diagnosis.
+   * Unset, the compressor chooses by platform (on x86-64 only).
+   */
+  public static final String SNAPPY_FAST_SEARCH_PROPERTY =
+    "hbase.io.compress.pure.snappy.fastSearch";
+
   /** The tiers, in descending order. */
   private static final int[] TIERS = { 21, 17, 8 };
 
