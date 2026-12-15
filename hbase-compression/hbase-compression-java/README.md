@@ -22,6 +22,9 @@ Pure Java implementations of the LZ4, LZO, Snappy and Zstandard codecs, derived 
 [aircompressor](https://github.com/airlift/aircompressor), with HBase codec glue, and a pure Java
 Brotli codec (see [Brotli](#brotli)).
 
+The `hbase-compression-aircompressor` module and its codec classes, in
+`org.apache.hadoop.hbase.io.compress.aircompressor`, remain available unchanged.
+
 ## Implementation tiers
 
 The performance critical code exists in up to three implementations, each limited to the Java

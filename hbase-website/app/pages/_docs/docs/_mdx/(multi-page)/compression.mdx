@@ -316,6 +316,10 @@ The available codec implementation options are:
 | ZSTD   | org.apache.hadoop.hbase.io.compress.pure.ZstdCodec   | Pure Java implementation, supports all compression levels, reads both ZSTD formats, see ZSTD Data Formats below              |
 | ZSTD   | org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec            | Implemented with [zstd-jni](https://github.com/luben/zstd-jni), supports all compression levels, supports custom dictionaries, reads both ZSTD formats |
 
+The hbase-compression-aircompressor module and its codec classes,
+`org.apache.hadoop.hbase.io.compress.aircompressor.Lz4Codec`, `LzoCodec`, `SnappyCodec` and
+`ZstdCodec`, remain available unchanged.
+
 Specify which codec implementation option you prefer for a given compression algorithm
 in site configuration, like so:
 
