@@ -73,7 +73,23 @@ public enum Algo {
   /** Level 1 with predefined sequence tables and uncompressed literals */
   ZSTD_1_PRE_RAW(1, 0, 1, 0, true),
   /** Level 3 with predefined sequence tables */
-  ZSTD_3_PRE(3, 0, -1, 0, true);
+  ZSTD_3_PRE(3, 0, -1, 0, true),
+  /** Level 1 with the settings of the 5% size budget */
+  ZSTD_1_SB5(1, 5),
+  /** Level 1 with the settings of the 10% size budget */
+  ZSTD_1_SB10(1, 10),
+  /** Level 3 with the settings of the 5% size budget */
+  ZSTD_3_SB5(3, 5),
+  /** Level 3 with the settings of the 10% size budget */
+  ZSTD_3_SB10(3, 10),
+  /** Level 5 with the settings of the 5% size budget */
+  ZSTD_5_SB5(5, 5),
+  /** Level 5 with the settings of the 10% size budget */
+  ZSTD_5_SB10(5, 10),
+  /** Level 7 with the settings of the 5% size budget */
+  ZSTD_7_SB5(7, 5),
+  /** Level 7 with the settings of the 10% size budget */
+  ZSTD_7_SB10(7, 10);
 
   /** The level HBase's and Hadoop's Zstandard codecs use when none is configured. */
   public static final int ZSTD_DEFAULT_LEVEL = 3;
@@ -81,11 +97,20 @@ public enum Algo {
   private final Compression.Algorithm algorithm;
   private final int level;
   private final ZstdTuning tuning;
+  private final int sizeBudget;
 
   Algo(Compression.Algorithm algorithm, int level) {
     this.algorithm = algorithm;
     this.level = level;
     this.tuning = ZstdTuning.DEFAULT;
+    this.sizeBudget = 0;
+  }
+
+  Algo(int level, int sizeBudget) {
+    this.algorithm = Compression.Algorithm.ZSTD;
+    this.level = level;
+    this.tuning = ZstdTuning.forSizeBudget(level, sizeBudget);
+    this.sizeBudget = sizeBudget;
   }
 
   Algo(int level, int minMatch, int targetLength, int literalsMinGain) {
@@ -97,6 +122,12 @@ public enum Algo {
     this.algorithm = Compression.Algorithm.ZSTD;
     this.level = level;
     this.tuning = ZstdTuning.of(minMatch, targetLength, literalsMinGain, predefinedSequences);
+    this.sizeBudget = 0;
+  }
+
+  /** The size budget, in percent, whose settings the entry uses, or 0. */
+  public int getSizeBudget() {
+    return sizeBudget;
   }
 
   /** The settings the Java Zstandard codec applies to the level. */
