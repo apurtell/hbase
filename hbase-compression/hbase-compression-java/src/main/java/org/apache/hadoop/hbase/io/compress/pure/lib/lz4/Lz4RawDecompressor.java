@@ -72,6 +72,10 @@ public final class Lz4RawDecompressor {
         do {
           value = MEM.getByte(inputBase, input++) & 0xFF;
           literalLength += value;
+          // a run of length bytes long enough to overflow the length is not valid
+          if (literalLength < 0) {
+            throw new MalformedInputException(input - inputAddress);
+          }
         } while (value == 255 && input < inputLimit - 15);
       }
       if (literalLength < 0) {
@@ -136,6 +140,10 @@ public final class Lz4RawDecompressor {
 
           value = MEM.getByte(inputBase, input++) & 0xFF;
           matchLength += value;
+          // a run of length bytes long enough to overflow the length is not valid
+          if (matchLength < 0) {
+            throw new MalformedInputException(input - inputAddress);
+          }
         } while (value == 255);
       }
       matchLength += MIN_MATCH; // implicit length from initial 4-byte match in encoder

@@ -464,6 +464,10 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
       do {
         value = input[ip++] & 0xFF;
         literalLength += value;
+        // a run of length bytes long enough to overflow the length is not valid
+        if (literalLength < 0) {
+          throw new MalformedInputException(ip - inputOffset);
+        }
       } while (value == 255 && ip < inputLimit - 15);
     }
     if (literalLength < 0) {
@@ -509,6 +513,10 @@ class Lz4RawArrayDecompressor17 implements Lz4RawArrayDecompressor {
         }
         value = input[ip++] & 0xFF;
         matchLength += value;
+        // a run of length bytes long enough to overflow the length is not valid
+        if (matchLength < 0) {
+          throw new MalformedInputException(ip - inputOffset);
+        }
       } while (value == 255);
     }
     matchLength += MIN_MATCH;
