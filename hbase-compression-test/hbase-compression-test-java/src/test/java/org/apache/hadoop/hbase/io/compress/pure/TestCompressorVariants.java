@@ -38,11 +38,6 @@ public class TestCompressorVariants {
   private static final String LIB = "org.apache.hadoop.hbase.io.compress.pure.lib.";
 
   @Test
-  public void testLz4IndexTable() throws Exception {
-    check("lz4.Lz4RawArrayCompressor", "INDEX_TABLE", Tier.LZ4_INDEX_TABLE_PROPERTY, true);
-  }
-
-  @Test
   public void testLz4CarryWindow() throws Exception {
     check("lz4.Lz4RawArrayCompressor", "CARRY_WINDOW", Tier.LZ4_CARRY_WINDOW_PROPERTY,
       !Tier.isX86_64() || Tier.selected() >= 21);
