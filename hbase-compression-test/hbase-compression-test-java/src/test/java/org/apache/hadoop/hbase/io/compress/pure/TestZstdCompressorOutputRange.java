@@ -27,16 +27,17 @@ import org.apache.hadoop.hbase.io.compress.pure.ZstdLevelTestInputs.InputClass;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
-import org.apache.hadoop.hbase.testclassification.SmallTests;
+import org.apache.hadoop.hbase.testclassification.MediumTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
  * Compressing a record into every output length shorter than its compressed size, at an offset
  * inside a larger array, either fails with IllegalArgumentException or writes the same bytes as
- * with enough room, and never writes outside the given output range.
+ * with enough room, and never writes outside the given output range. The level compressor is
+ * checked at every level from 1 to 22 and at the negative levels down to -7.
  */
-@Tag(SmallTests.TAG)
+@Tag(MediumTests.TAG)
 public class TestZstdCompressorOutputRange {
 
   private static final int SLACK = 24;
@@ -81,9 +82,10 @@ public class TestZstdCompressorOutputRange {
 
   @Test
   public void testLevelCompressor() {
-    // a level of each strategy, and the negative levels
-    for (int level : new int[] { -5, -1, 1, 2, 3, 4, 5, 6, 7, 9, 13, 16, 19, 22 }) {
-      checkAllLengths(new ZstdLevelCompressor(level), "level " + level);
+    for (int level = -7; level <= 22; level++) {
+      if (level != 0) {
+        checkAllLengths(new ZstdLevelCompressor(level), "level " + level);
+      }
     }
   }
 }
