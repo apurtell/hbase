@@ -48,11 +48,12 @@ interface ZstdArraySequenceDecoder {
   void buildDecodeTable(FiniteStateEntropy.Table table, int[] base, int[] extraBits, long[] decode);
 
   /**
-   * Decodes {@code sequenceCount} sequences from the bit stream {@code input[inputOffset,
-   * inputLimit)}, writing their literals, taken from {@code literals[literalsOffset,
-   * literalsLimit)}, and matches to {@code output} from {@code outputOffset}, followed by the
-   * literals left over. Returns the number of bytes written. Matches may refer back to
-   * {@code outputStart}, the earliest output of the frame within its window.
+   * Decodes {@code sequenceCount} sequences, at least one, from the bit stream
+   * {@code input[inputOffset, inputLimit)}, writing their literals, taken from
+   * {@code literals[literalsOffset, literalsLimit)}, and matches to {@code output} from
+   * {@code outputOffset}, followed by the literals left over. Returns the number of bytes written.
+   * Matches may refer back to {@code outputStart}, the earliest output of the frame within its
+   * window. The extra bits of the last sequence must end the bit stream exactly.
    */
   int decode(byte[] input, int inputOffset, int inputLimit, int sequenceCount,
     long[] literalsLengthDecode, int literalsLengthLog, long[] offsetCodesDecode,

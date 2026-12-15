@@ -472,6 +472,10 @@ class ZstdFrameDecompressor {
       int[] offsetCodesNewStates = currentOffsetCodesTable.newState;
       byte[] offsetCodesSymbols = currentOffsetCodesTable.symbol;
 
+      // the bits of the stream left after the extra bits of the last sequence, which must be none:
+      // no state update follows the last sequence in the stream
+      int bitsLeftAtEnd = -1;
+
       while (sequenceCount > 0) {
         sequenceCount--;
 
@@ -481,10 +485,8 @@ class ZstdFrameDecompressor {
         bitsConsumed = loader.getBitsConsumed();
         bits = loader.getBits();
         currentAddress = loader.getCurrentAddress();
-        if (loader.isOverflow()) {
-          verify(sequenceCount == 0, input, "Not all sequences were consumed");
-          break;
-        }
+        // a stream that has run out has no bits left for this sequence
+        verify(!loader.isOverflow(), input, "Not all sequences were consumed");
 
         // decode sequence
         int literalsLengthCode = literalsLengthSymbols[literalsLengthState];
@@ -559,22 +561,27 @@ class ZstdFrameDecompressor {
           currentAddress = loader1.getCurrentAddress();
         }
 
-        int numberOfBits;
+        if (sequenceCount == 0) {
+          // the last sequence: no state update follows it, and its extra bits end the stream
+          bitsLeftAtEnd = (int) (currentAddress - input) * 8 + 64 - bitsConsumed;
+        } else {
+          int numberOfBits;
 
-        numberOfBits = literalsLengthNumbersOfBits[literalsLengthState];
-        literalsLengthState = (int) (literalsLengthNewStates[literalsLengthState]
-          + peekBits(bitsConsumed, bits, numberOfBits)); // <= 9 bits
-        bitsConsumed += numberOfBits;
+          numberOfBits = literalsLengthNumbersOfBits[literalsLengthState];
+          literalsLengthState = (int) (literalsLengthNewStates[literalsLengthState]
+            + peekBits(bitsConsumed, bits, numberOfBits)); // <= 9 bits
+          bitsConsumed += numberOfBits;
 
-        numberOfBits = matchLengthNumbersOfBits[matchLengthState];
-        matchLengthState = (int) (matchLengthNewStates[matchLengthState]
-          + peekBits(bitsConsumed, bits, numberOfBits)); // <= 9 bits
-        bitsConsumed += numberOfBits;
+          numberOfBits = matchLengthNumbersOfBits[matchLengthState];
+          matchLengthState = (int) (matchLengthNewStates[matchLengthState]
+            + peekBits(bitsConsumed, bits, numberOfBits)); // <= 9 bits
+          bitsConsumed += numberOfBits;
 
-        numberOfBits = offsetCodesNumbersOfBits[offsetCodesState];
-        offsetCodesState = (int) (offsetCodesNewStates[offsetCodesState]
-          + peekBits(bitsConsumed, bits, numberOfBits)); // <= 8 bits
-        bitsConsumed += numberOfBits;
+          numberOfBits = offsetCodesNumbersOfBits[offsetCodesState];
+          offsetCodesState = (int) (offsetCodesNewStates[offsetCodesState]
+            + peekBits(bitsConsumed, bits, numberOfBits)); // <= 8 bits
+          bitsConsumed += numberOfBits;
+        }
 
         final long literalOutputLimit = output + literalsLength;
         final long matchOutputLimit = literalOutputLimit + matchLength;
@@ -600,6 +607,7 @@ class ZstdFrameDecompressor {
         output = matchOutputLimit;
         literalsInput = literalEnd;
       }
+      verify(bitsLeftAtEnd == 0, input, "Sequence bit stream is not fully consumed");
     }
 
     // last literal segment

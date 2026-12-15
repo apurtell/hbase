@@ -102,11 +102,12 @@ final class ZstdArraySequenceDecoderReference implements ZstdArraySequenceDecode
   }
 
   /**
-   * Decodes {@code sequenceCount} sequences from the bit stream {@code input[inputOffset,
-   * inputLimit)}, writing their literals, taken from {@code literals[literalsOffset,
-   * literalsLimit)}, and matches to {@code output} from {@code outputOffset}, followed by the
-   * literals left over. Returns the number of bytes written. Matches may refer back to
-   * {@code outputStart}, the earliest output of the frame within its window.
+   * Decodes {@code sequenceCount} sequences, at least one, from the bit stream
+   * {@code input[inputOffset, inputLimit)}, writing their literals, taken from
+   * {@code literals[literalsOffset, literalsLimit)}, and matches to {@code output} from
+   * {@code outputOffset}, followed by the literals left over. Returns the number of bytes written.
+   * Matches may refer back to {@code outputStart}, the earliest output of the frame within its
+   * window. The extra bits of the last sequence must end the bit stream exactly.
    */
   @Override
   public int decode(byte[] input, final int inputOffset, final int inputLimit, int sequenceCount,
@@ -161,14 +162,14 @@ final class ZstdArraySequenceDecoderReference implements ZstdArraySequenceDecode
     int offset1 = previousOffsets[1];
     int offset2 = previousOffsets[2];
 
+    // the bits of the stream left after the extra bits of the last sequence, which must be none
+    int bitsLeftAtEnd = -1;
+
     while (sequenceCount > 0) {
       sequenceCount--;
 
-      // reload; only running past the end of the stream matters here
-      if (consumed > 64) {
-        verify(sequenceCount == 0, inputOffset, "Not all sequences were consumed");
-        break;
-      }
+      // reload. A stream that has run out has no bits left for this sequence.
+      verify(consumed <= 64, inputOffset, "Not all sequences were consumed");
       if (current != start) {
         if (current - start >= SIZE_OF_LONG) {
           current -= consumed >>> 3;
@@ -251,21 +252,26 @@ final class ZstdArraySequenceDecoderReference implements ZstdArraySequenceDecode
         }
       }
 
-      // update the states
-      int numberOfBits = stateBits(literalsLengthEntry);
-      literalsLengthState = stateBase(literalsLengthEntry)
-        + (int) BitInputStream.peekBits(consumed, bits, numberOfBits);
-      consumed += numberOfBits;
+      if (sequenceCount == 0) {
+        // the last sequence: no state update follows it, and its extra bits end the stream
+        bitsLeftAtEnd = ((current - start) << 3) + 64 - consumed;
+      } else {
+        // update the states
+        int numberOfBits = stateBits(literalsLengthEntry);
+        literalsLengthState = stateBase(literalsLengthEntry)
+          + (int) BitInputStream.peekBits(consumed, bits, numberOfBits);
+        consumed += numberOfBits;
 
-      numberOfBits = stateBits(matchLengthEntry);
-      matchLengthState =
-        stateBase(matchLengthEntry) + (int) BitInputStream.peekBits(consumed, bits, numberOfBits);
-      consumed += numberOfBits;
+        numberOfBits = stateBits(matchLengthEntry);
+        matchLengthState =
+          stateBase(matchLengthEntry) + (int) BitInputStream.peekBits(consumed, bits, numberOfBits);
+        consumed += numberOfBits;
 
-      numberOfBits = stateBits(offsetCodesEntry);
-      offsetCodesState =
-        stateBase(offsetCodesEntry) + (int) BitInputStream.peekBits(consumed, bits, numberOfBits);
-      consumed += numberOfBits;
+        numberOfBits = stateBits(offsetCodesEntry);
+        offsetCodesState =
+          stateBase(offsetCodesEntry) + (int) BitInputStream.peekBits(consumed, bits, numberOfBits);
+        consumed += numberOfBits;
+      }
 
       // execute the sequence; the lengths are below 2^18, so the sums cannot overflow
       verify(literalsLength + matchLength <= outputLimit - op, inputOffset,
@@ -326,6 +332,8 @@ final class ZstdArraySequenceDecoderReference implements ZstdArraySequenceDecode
       op = matchOutputLimit;
       literalsInput += literalsLength;
     }
+
+    verify(bitsLeftAtEnd == 0, inputOffset, "Sequence bit stream is not fully consumed");
 
     previousOffsets[0] = offset0;
     previousOffsets[1] = offset1;
