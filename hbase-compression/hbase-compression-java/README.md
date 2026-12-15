@@ -76,7 +76,9 @@ selects in the same way whether that fast loop copies a fixed number of bytes wh
 moves by the lengths. Unset, the decoders choose by platform and tier: on aarch64 at tiers 17 and
 21 they do, because the tests on the lengths that the fixed copies replace are ones the branch
 predictor cannot learn on real data; on x86-64 they do not, because there the extra moves cost the
-rest of the loop registers, and at tier 8 they do not on any platform.
+rest of the loop registers, and at tier 8 they do not on any platform. When both properties are
+in effect, the fast loop decodes two sequences per iteration and takes each token from the same
+load as the offset before it.
 
 If the classes of the chosen tier cannot be loaded, because the codec classes were not loaded from
 the multi-release jar (for example from a build output directory, or from a jar repackaged

@@ -40,6 +40,17 @@ public final class Lz4ArrayDecoderVariant {
    * 12 = 44 would be enough there.
    */
   public static final int FAST_OUTPUT_MARGIN_SHORT = 66;
+  /**
+   * With both variants on, the input margin at which the decoder starts decoding two sequences per
+   * iteration: the fast loop's input margin plus the most input one fast sequence takes (1 + 14 + 2
+   * + 1).
+   */
+  public static final int PAIR_INPUT_MARGIN = FAST_INPUT_MARGIN + 18;
+  /**
+   * The same for the output: the fast loop's output margin plus the most output one fast sequence
+   * writes (14 + 40).
+   */
+  public static final int PAIR_OUTPUT_MARGIN = FAST_OUTPUT_MARGIN_LONG + 54;
 
   private Lz4ArrayDecoderVariant() {
   }
@@ -99,6 +110,16 @@ public final class Lz4ArrayDecoderVariant {
   /** Returns whether the selected decoder copies a fixed number of bytes in its fast loop. */
   public static boolean wideFastCopies() {
     return (Boolean) staticField("WIDE_FAST_COPIES");
+  }
+
+  /** Returns the most input one fast sequence takes, in the selected decoder. */
+  public static int pairInputStep() {
+    return (Integer) staticField("PAIR_INPUT_STEP");
+  }
+
+  /** Returns the most output one fast sequence writes, in the selected decoder. */
+  public static int pairOutputStep() {
+    return (Integer) staticField("PAIR_OUTPUT_STEP");
   }
 
   /** Returns the selected decoder's input margin. */

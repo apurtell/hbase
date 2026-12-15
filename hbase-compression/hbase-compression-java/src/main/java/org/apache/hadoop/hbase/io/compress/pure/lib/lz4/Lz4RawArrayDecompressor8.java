@@ -41,9 +41,10 @@ import org.apache.yetus.audience.InterfaceAudience;
  * end of both buffers that none of the checks of the general decoder can fail; see
  * {@link #FAST_INPUT_MARGIN} and {@link #FAST_OUTPUT_MARGIN}. By default on aarch64 it also decodes
  * a match of 19 to 40 bytes, whose length takes one byte after the offset, with up to two more
- * moves; see {@link #LONG_FAST_MATCHES}. Any other sequence goes, with nothing consumed, to
- * {@link #decodeSequence}, which decodes exactly one sequence of any kind with every check, and is
- * kept out of the fast loop's compiled code.
+ * moves; see {@link #LONG_FAST_MATCHES}. With both variants on, a loop of its own decodes two
+ * sequences per iteration; see {@link #decompressWide}. Any other sequence goes, with nothing
+ * consumed, to {@link #decodeSequence}, which decodes exactly one sequence of any kind with every
+ * check, and is kept out of the fast loop's compiled code.
  * <p>
  * Every sequence but the last leaves at least {@code 12} bytes of output and {@code 8} bytes of
  * input after its literals (otherwise it is treated as the last, and must end the input exactly).
@@ -120,10 +121,13 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
    * 50. The first L of them are the literals; the rest are overwritten by the match or by later
    * sequences before anything reads them, since no match reads output at or past the current output
    * index.</li>
-   * <li>Offset. It is read from [ip + 1 + L, ip + 3 + L), within [ip + 1, ip + 17). Let mo = op + L
-   * &lt;= outputLimit - 52 be the match's output index. A sequence whose offset is below 8
-   * (including 0) or whose match would start before outputOffset is left to decodeSequence, which
-   * decides about it as it does for any sequence, with the same exception.</li>
+   * <li>Offset. It is read from [ip + 1 + L, ip + 3 + L), within [ip + 1, ip + 17).
+   * {@link #decompressWide} reads it with the two bytes after it, [ip + 1 + L, ip + 5 + L), and ip
+   * + 5 + L &lt;= ip + 19 &lt;= inputLimit - 4, and takes the match length byte and the next token
+   * from those bytes, where decodeSequence reads them. Let mo = op + L &lt;= outputLimit - 52 be
+   * the match's output index. A sequence whose offset is below 8 (including 0) or whose match would
+   * start before outputOffset is left to decodeSequence, which decides about it as it does for any
+   * sequence, with the same exception.</li>
    * <li>Match length. With a match nibble of 15 the length byte is read from ip + 3 + L &lt;= ip +
    * 17 &lt;= inputLimit - 6, where decodeSequence, which requires each length byte to lie at or
    * before inputLimit - 5, reads it too. A byte above 21 (M &gt; 40), including 255, leaves the
@@ -163,6 +167,22 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
    */
   private static final int FAST_OUTPUT_MARGIN = MAX_SHORT_LITERAL + MAX_FAST_MATCH + OUTPUT_MARGIN;
 
+  /**
+   * The most a sequence the fast loop decodes moves the input index: a token, 14 literal bytes, an
+   * offset and a length byte. When {@link #decompressWide} starts a pair of sequences at ip &lt;=
+   * inputLimit - FAST_INPUT_MARGIN - this and op &lt;= outputLimit - FAST_OUTPUT_MARGIN -
+   * {@link #PAIR_OUTPUT_STEP}, the second sequence of the pair, if the first was decoded in the
+   * fast loop, starts at most this many input bytes and {@link #PAIR_OUTPUT_STEP} output bytes
+   * further, so within the fast loop's margins, and the proof at {@link #FAST_INPUT_MARGIN} holds
+   * for it with no further test.
+   */
+  private static final int PAIR_INPUT_STEP = TOKEN_SIZE + MAX_SHORT_LITERAL + OFFSET_SIZE + 1;
+  /**
+   * The most a sequence the fast loop decodes moves the output index: 14 literal bytes and a match
+   * of up to 40; see {@link #PAIR_INPUT_STEP}.
+   */
+  private static final int PAIR_OUTPUT_STEP = MAX_SHORT_LITERAL + MAX_FAST_MATCH;
+
   // For a match at a distance shorter than eight bytes, how far to move the source after the
   // first four bytes, and back after the next four, so that the distance becomes a multiple of the
   // pattern length of at least eight
@@ -178,7 +198,9 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
   @Override
   public int decompress(byte[] input, int inputOffset, int inputLimit, byte[] output,
     int outputOffset, int outputLimit) {
-    return decompress0(input, inputOffset, inputLimit, output, outputOffset, outputLimit);
+    return LONG_FAST_MATCHES && WIDE_FAST_COPIES
+      ? decompressWide(input, inputOffset, inputLimit, output, outputOffset, outputLimit)
+      : decompress0(input, inputOffset, inputLimit, output, outputOffset, outputLimit);
   }
 
   /** The body of {@link #decompress}; see {@link Tier} for why it is static. */
@@ -257,6 +279,156 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
         }
         ip = offsetIndex + OFFSET_SIZE;
         op = matchOutput + matchNibble + MIN_MATCH;
+      }
+      // After a fast sequence ip is at most inputLimit - 5, so there is a token here
+      final long next =
+        decodeSequence(input, ip, inputOffset, inputLimit, output, op, outputOffset, outputLimit);
+      ip = (int) (next >>> 32);
+      op = (int) next;
+    }
+    return op - outputOffset;
+  }
+
+  /**
+   * The body of {@link #decompress} when both {@link #LONG_FAST_MATCHES} and
+   * {@link #WIDE_FAST_COPIES} are set: the same fast loop with both variants, written so that it
+   * decodes two sequences per iteration and takes each token from the four byte load that reads the
+   * previous sequence's offset. The loop runs while ip and op are at least {@link #PAIR_INPUT_STEP}
+   * and {@link #PAIR_OUTPUT_STEP} bytes inside the fast loop's limits; see {@link #PAIR_INPUT_STEP}
+   * for why the second sequence of a pair needs no test of the limits. Any sequence it does not
+   * take goes to decodeSequence.
+   */
+  private static int decompressWide(byte[] input, int inputOffset, int inputLimit, byte[] output,
+    int outputOffset, int outputLimit) {
+    if (inputOffset == inputLimit) {
+      throw new MalformedInputException(0, "input is empty");
+    }
+    if (outputOffset == outputLimit) {
+      if (inputLimit - inputOffset == 1 && input[inputOffset] == 0) {
+        return 0;
+      }
+      return -1;
+    }
+
+    // The caller has checked that both ranges lie within their arrays, so the limits are between 0
+    // and the array lengths, and these differences cannot overflow
+    final int fastInputLimit = inputLimit - FAST_INPUT_MARGIN;
+    final int fastOutputLimit = outputLimit - FAST_OUTPUT_MARGIN;
+    final int pairInputLimit = fastInputLimit - PAIR_INPUT_STEP;
+    final int pairOutputLimit = fastOutputLimit - PAIR_OUTPUT_STEP;
+    int ip = inputOffset;
+    int op = outputOffset;
+    while (ip < inputLimit) {
+      int token = input[ip] & 0xFF;
+      while (ip <= pairInputLimit && op <= pairOutputLimit) {
+        {
+          final int literalLength = token >>> 4;
+          final int matchNibble = token & 0xF;
+          if (literalLength == 0xF || matchNibble == 0xF) {
+            if (literalLength == 0xF) {
+              break;
+            }
+            MEM.putLong(output, op, MEM.getLong(input, ip + TOKEN_SIZE));
+            MEM.putLong(output, op + 8, MEM.getLong(input, ip + TOKEN_SIZE + 8));
+            final int offsetIndex = ip + TOKEN_SIZE + literalLength;
+            final int matchOutput = op + literalLength;
+            // The offset, the match length byte and the next token
+            final int word = MEM.getInt(input, offsetIndex);
+            final int offset = word & 0xFFFF;
+            final int match = matchOutput - offset;
+            final int lengthByte = (word >>> 16) & 0xFF;
+            if (
+              offset < 8 || match < outputOffset
+                || lengthByte > MAX_FAST_MATCH - MAX_SHORT_MATCH - 1
+            ) {
+              break;
+            }
+            MEM.putLong(output, matchOutput, MEM.getLong(output, match));
+            MEM.putLong(output, matchOutput + 8, MEM.getLong(output, match + 8));
+            MEM.putLong(output, matchOutput + 16, MEM.getLong(output, match + 16));
+            if (lengthByte > 24 - MAX_SHORT_MATCH - 1) {
+              MEM.putLong(output, matchOutput + 24, MEM.getLong(output, match + 24));
+              if (lengthByte > 32 - MAX_SHORT_MATCH - 1) {
+                MEM.putLong(output, matchOutput + 32, MEM.getLong(output, match + 32));
+              }
+            }
+            ip = offsetIndex + OFFSET_SIZE + 1;
+            op = matchOutput + MAX_SHORT_MATCH + 1 + lengthByte;
+            token = word >>> 24;
+          } else {
+            MEM.putLong(output, op, MEM.getLong(input, ip + TOKEN_SIZE));
+            MEM.putLong(output, op + 8, MEM.getLong(input, ip + TOKEN_SIZE + 8));
+            final int offsetIndex = ip + TOKEN_SIZE + literalLength;
+            final int matchOutput = op + literalLength;
+            // The offset and the next token
+            final int word = MEM.getInt(input, offsetIndex);
+            final int offset = word & 0xFFFF;
+            final int match = matchOutput - offset;
+            if (offset < 8 || match < outputOffset) {
+              break;
+            }
+            MEM.putLong(output, matchOutput, MEM.getLong(output, match));
+            MEM.putLong(output, matchOutput + 8, MEM.getLong(output, match + 8));
+            MEM.putLong(output, matchOutput + 16, MEM.getLong(output, match + 16));
+            ip = offsetIndex + OFFSET_SIZE;
+            op = matchOutput + matchNibble + MIN_MATCH;
+            token = (word >>> 16) & 0xFF;
+          }
+        }
+        {
+          final int literalLength = token >>> 4;
+          final int matchNibble = token & 0xF;
+          if (literalLength == 0xF || matchNibble == 0xF) {
+            if (literalLength == 0xF) {
+              break;
+            }
+            MEM.putLong(output, op, MEM.getLong(input, ip + TOKEN_SIZE));
+            MEM.putLong(output, op + 8, MEM.getLong(input, ip + TOKEN_SIZE + 8));
+            final int offsetIndex = ip + TOKEN_SIZE + literalLength;
+            final int matchOutput = op + literalLength;
+            // The offset, the match length byte and the next token
+            final int word = MEM.getInt(input, offsetIndex);
+            final int offset = word & 0xFFFF;
+            final int match = matchOutput - offset;
+            final int lengthByte = (word >>> 16) & 0xFF;
+            if (
+              offset < 8 || match < outputOffset
+                || lengthByte > MAX_FAST_MATCH - MAX_SHORT_MATCH - 1
+            ) {
+              break;
+            }
+            MEM.putLong(output, matchOutput, MEM.getLong(output, match));
+            MEM.putLong(output, matchOutput + 8, MEM.getLong(output, match + 8));
+            MEM.putLong(output, matchOutput + 16, MEM.getLong(output, match + 16));
+            if (lengthByte > 24 - MAX_SHORT_MATCH - 1) {
+              MEM.putLong(output, matchOutput + 24, MEM.getLong(output, match + 24));
+              if (lengthByte > 32 - MAX_SHORT_MATCH - 1) {
+                MEM.putLong(output, matchOutput + 32, MEM.getLong(output, match + 32));
+              }
+            }
+            ip = offsetIndex + OFFSET_SIZE + 1;
+            op = matchOutput + MAX_SHORT_MATCH + 1 + lengthByte;
+            token = word >>> 24;
+          } else {
+            MEM.putLong(output, op, MEM.getLong(input, ip + TOKEN_SIZE));
+            MEM.putLong(output, op + 8, MEM.getLong(input, ip + TOKEN_SIZE + 8));
+            final int offsetIndex = ip + TOKEN_SIZE + literalLength;
+            final int matchOutput = op + literalLength;
+            // The offset and the next token
+            final int word = MEM.getInt(input, offsetIndex);
+            final int offset = word & 0xFFFF;
+            final int match = matchOutput - offset;
+            if (offset < 8 || match < outputOffset) {
+              break;
+            }
+            MEM.putLong(output, matchOutput, MEM.getLong(output, match));
+            MEM.putLong(output, matchOutput + 8, MEM.getLong(output, match + 8));
+            MEM.putLong(output, matchOutput + 16, MEM.getLong(output, match + 16));
+            ip = offsetIndex + OFFSET_SIZE;
+            op = matchOutput + matchNibble + MIN_MATCH;
+            token = (word >>> 16) & 0xFF;
+          }
+        }
       }
       // After a fast sequence ip is at most inputLimit - 5, so there is a token here
       final long next =

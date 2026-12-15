@@ -77,6 +77,9 @@ public class TestLz4DecoderMargins {
   private static final boolean WIDE_FAST_COPIES = Lz4ArrayDecoderVariant.expectedWideFastCopies();
   private static final int FAST_INPUT_MARGIN = Lz4ArrayDecoderVariant.FAST_INPUT_MARGIN;
   private static final int FAST_OUTPUT_MARGIN = Lz4ArrayDecoderVariant.expectedFastOutputMargin();
+  /** Where the decoder starts decoding two sequences per iteration, with both variants on. */
+  private static final int PAIR_INPUT_MARGIN = Lz4ArrayDecoderVariant.PAIR_INPUT_MARGIN;
+  private static final int PAIR_OUTPUT_MARGIN = Lz4ArrayDecoderVariant.PAIR_OUTPUT_MARGIN;
 
   private final Lz4Decompressor decompressor = new Lz4Decompressor();
   private ByteBuffer directIn = ByteBuffer.allocateDirect(1 << 17);
@@ -333,6 +336,77 @@ public class TestLz4DecoderMargins {
     assertEquals(WIDE_FAST_COPIES, Lz4ArrayDecoderVariant.wideFastCopies(), what);
     assertEquals(FAST_INPUT_MARGIN, Lz4ArrayDecoderVariant.fastInputMargin(), what);
     assertEquals(FAST_OUTPUT_MARGIN, Lz4ArrayDecoderVariant.fastOutputMargin(), what);
+    assertEquals(PAIR_INPUT_MARGIN,
+      Lz4ArrayDecoderVariant.fastInputMargin() + Lz4ArrayDecoderVariant.pairInputStep(), what);
+    assertEquals(PAIR_OUTPUT_MARGIN,
+      Lz4ArrayDecoderVariant.fastOutputMargin() + Lz4ArrayDecoderVariant.pairOutputStep(), what);
+  }
+
+  /**
+   * With both fast loop variants on, the decoder decodes two sequences per iteration while the
+   * first starts at least {@value #PAIR_INPUT_MARGIN} bytes before the end of the input and
+   * {@value #PAIR_OUTPUT_MARGIN} bytes before the end of the output, and tests neither margin for
+   * the second. A fast sequence of each length the fast loop takes, followed by a sequence of every
+   * kind, is placed so that the first starts one byte inside, at, and one byte past each of these
+   * margins, with the other buffer's end both at its margin and far away.
+   */
+  @Test
+  public void testPairsAtEveryMargin() {
+    Random rand = new Random(SEED + 1);
+    int[][] firsts = { { 0, 4 }, { 14, 4 }, { 0, 18 }, { 14, 18 }, { 0, 40 }, { 14, 40 } };
+    int[] literalLengths = { 0, 14, 15 };
+    int[] matchLengths = { 4, 18, 19, 40, 41 };
+    int[] offsets = { 4, 8, 64 };
+    Set<Integer> inputDistances = new HashSet<>();
+    Set<Integer> outputDistances = new HashSet<>();
+    for (int[] first : firsts) {
+      for (int l : literalLengths) {
+        for (int m : matchLengths) {
+          for (int offset : offsets) {
+            for (int tail = 0; tail <= 64; tail++) {
+              BlockBuilder b = new BlockBuilder();
+              b.sequence(bytes(rand, 70), 16, 20);
+              b.sequence(bytes(rand, first[0]), 24, first[1]);
+              int firstToken = b.lastTokenIndex;
+              int firstOutput = b.lastOutputIndex;
+              b.sequence(bytes(rand, l), offset, m);
+              byte[] block = b.last(bytes(rand, tail));
+              byte[] data = b.data.toByteArray();
+              int inputDistance = block.length - firstToken;
+              boolean inputAtMargin = Math.abs(inputDistance - PAIR_INPUT_MARGIN) <= 1;
+              if (!inputAtMargin && tail != 64) {
+                continue;
+              }
+              for (int d = -1; d <= 2; d++) {
+                // The output's end one byte inside, at and one byte past its margin, or far away
+                int outputDistance = d <= 1 ? PAIR_OUTPUT_MARGIN + d : PAIR_OUTPUT_MARGIN + 200;
+                int capacity = firstOutput + outputDistance;
+                if (!inputAtMargin && d > 1) {
+                  continue;
+                }
+                String what = "first " + first[0] + "/" + first[1] + ", then literals " + l
+                  + " match " + m + " offset " + offset + " tail " + tail + " capacity " + capacity;
+                Outcome outcome = decodeBoth(block, capacity, new Layout(rand, null), what);
+                if (outcome.accepted()) {
+                  assertTrue(b.valid, what + ": accepted a block with an invalid offset");
+                  assertArrayEquals(data, outcome.bytes, what);
+                }
+                if (inputAtMargin) {
+                  inputDistances.add(inputDistance);
+                }
+                if (d <= 1) {
+                  outputDistances.add(outputDistance);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (int d = -1; d <= 1; d++) {
+      assertTrue(inputDistances.contains(PAIR_INPUT_MARGIN + d), "pair input margin " + d);
+      assertTrue(outputDistances.contains(PAIR_OUTPUT_MARGIN + d), "pair output margin " + d);
+    }
   }
 
   /**
