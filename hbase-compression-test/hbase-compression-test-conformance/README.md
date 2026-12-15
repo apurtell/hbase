@@ -312,9 +312,8 @@ never compares their output.
 
 For Zstandard, byte identity with the reference implementation is a property of the level
 compressor. `TestZstdLevelCompressor`, in `hbase-compression-test-java`, checks every
-level against zstd-jni 1.5.7, and this suite does not repeat that check. The exception is level 3,
-the default. At level 3 the codec uses the original aircompressor compressor, whose output is valid
-but not byte-identical to the reference, so codec output at level 3 is not identical to zstd-jni's.
+level against zstd-jni 1.5.7, and this suite does not repeat that check. The codec uses the level
+compressor at every level, the default level 3 included.
 
 For bzip2, `TestBZip2Conformance` measures, for a set of items, whether the Java codec writes the
 same bytes as Hadoop's pure Java codec and, with libhadoop, its native codec. It records the result

@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.CompressionTestBase;
-import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.junit.jupiter.api.Tag;
@@ -68,10 +67,10 @@ public class TestZstdCodec extends CompressionTestBase {
   public void testZstdCodecLevelSelection() {
     ZstdCodec.HadoopZstdCompressor c =
       (ZstdCodec.HadoopZstdCompressor) new ZstdCodec().createCompressor();
-    // the default level, 3, keeps the original compressor
-    assertTrue(c.compressor instanceof ZstdCompressor);
+    // the default level is 3, and level 0 selects it
+    assertEquals(3, ((ZstdLevelCompressor) c.compressor).getLevel());
     c = (ZstdCodec.HadoopZstdCompressor) codecWithLevel(0).createCompressor();
-    assertTrue(c.compressor instanceof ZstdCompressor);
+    assertEquals(3, ((ZstdLevelCompressor) c.compressor).getLevel());
     c = (ZstdCodec.HadoopZstdCompressor) codecWithLevel(19).createCompressor();
     assertTrue(c.compressor instanceof ZstdLevelCompressor);
     assertEquals(19, ((ZstdLevelCompressor) c.compressor).getLevel());
@@ -94,6 +93,6 @@ public class TestZstdCodec extends CompressionTestBase {
     assertEquals(-3, ((ZstdLevelCompressor) c.compressor).getLevel());
     conf.setInt(ZstdCodec.ZSTD_LEVEL_KEY, 3);
     c.reinit(conf);
-    assertTrue(c.compressor instanceof ZstdCompressor);
+    assertEquals(3, ((ZstdLevelCompressor) c.compressor).getLevel());
   }
 }

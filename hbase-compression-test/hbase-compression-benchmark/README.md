@@ -203,9 +203,8 @@ inputs the columns are spread over three families.
 
 - Results depend on the CPU, the JDK and the operating system. Numbers from a
   virtual machine are useful only relative to each other.
-- At the default Zstandard level, 3, JAVA measures the original aircompressor
-  compressor, as HBase's Java Zstandard codec uses it there. At every other
-  level, -5, 1 and 9 here, it measures the full level compressor.
+- For Zstandard, JAVA measures the level compressor at every level, as HBase's
+  Java Zstandard codec uses it.
 - Hadoop's Snappy and LZ4 codecs are built on snappy-java and lz4-java, not on
   libhadoop. Hadoop's Zstandard codec needs a libhadoop built with zstd
   support, and LZO is not part of Hadoop at all; when these do not load, the

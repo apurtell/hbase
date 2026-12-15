@@ -534,9 +534,8 @@ a level for one codec keeps that level when it changes to the other.
 
 Both codecs support every level of Zstandard: 1 to 22, where higher levels compress more and more
 slowly, the negative levels down to -131072, which compress less and faster, and 0, which selects
-the default level 3. Levels above 22 compress as level 22. At every level other than 3 the Java
-codec produces the same compressed blocks as version 1.5.7 of the Zstandard library. At level 3 it
-uses its original compressor, whose output is of about the same size.
+the default level 3. Levels above 22 compress as level 22. At every level the Java codec produces
+the same compressed blocks as version 1.5.7 of the Zstandard library.
 
 The data format does not depend on the level. Data written at one level is read without
 configuration at any other, so the level can be changed at any time; it applies to blocks written

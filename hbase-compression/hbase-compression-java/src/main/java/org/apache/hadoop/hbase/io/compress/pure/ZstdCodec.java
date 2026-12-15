@@ -32,7 +32,6 @@ import org.apache.hadoop.hbase.io.compress.Compression;
 import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdChunkedFrameCompressor;
-import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameOptions;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
@@ -63,12 +62,10 @@ import org.apache.yetus.audience.InterfaceAudience;
  * The compression level is read from {@value #ZSTD_LEVEL_KEY}, falling back to Hadoop's
  * {@code io.compression.codec.zstd.level}, as the native codec does. Every level of the reference
  * implementation is supported: 1 to 22, the negative (fast) levels, and 0, which selects the
- * default level 3. Level 3 uses the original aircompressor compressor, whose output on typical
- * HBase blocks is slightly smaller than that of the reference strategy for the level. Any other
- * level uses {@link ZstdLevelCompressor}, which follows the strategies and parameters of the
- * reference level tables and produces the same output as version 1.5.7 of the reference
- * implementation. Levels above 22 compress as level 22. Compressors keep their working memory from
- * one block to the next.
+ * default level 3. Every level uses {@link ZstdLevelCompressor}, which follows the strategies and
+ * parameters of the reference level tables and produces the same output as version 1.5.7 of the
+ * reference implementation. Levels above 22 compress as level 22. Compressors keep their working
+ * memory from one block to the next.
  * <p>
  * Every Zstandard frame the codec writes with data records its content size in a four byte field. A
  * frame carries a content checksum only when {@value #ZSTD_CHECKSUM_KEY} is true; it is false by
@@ -405,15 +402,11 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
   }
 
   /**
-   * The original aircompressor compressor for the default level (3, or 0 which means the default),
-   * the full level implementation for every other level, writing frames with the codec's frame
-   * options.
+   * The level compressor for the given level, where 0 means the default level 3, writing frames
+   * with the codec's frame options.
    */
   static Compressor createLevelCompressor(int level, boolean checksum) {
-    if (level == 0 || level == ZSTD_LEVEL_DEFAULT) {
-      return new ZstdCompressor(frameOptions(checksum));
-    }
-    return new ZstdLevelCompressor(level, frameOptions(checksum));
+    return new ZstdLevelCompressor(level == 0 ? ZSTD_LEVEL_DEFAULT : level, frameOptions(checksum));
   }
 
   static int getBufferSize(Configuration conf) {
