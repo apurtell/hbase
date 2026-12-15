@@ -17,15 +17,20 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.github.luben.zstd.Zstd;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.SplittableRandom;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.junit.jupiter.api.Tag;
@@ -88,6 +93,120 @@ public class TestZstdCorruptFrames {
     } catch (MalformedInputException expected) {
       assertMessage(expected, message, "input stream");
     }
+  }
+
+  /**
+   * A frame of one compressed block whose literals section holds {@code size} literals in four
+   * Huffman streams, taken from {@code streams}, and no sequences.
+   */
+  private static byte[] fourStreamFrame(int size, byte[] description, byte[] streams) {
+    int compressedSize = description.length + streams.length;
+    int blockSize = 3 + compressedSize + 1;
+    byte[] frame = new byte[4 + 2 + 3 + blockSize];
+    int p = 0;
+    for (byte b : new byte[] { 0x28, (byte) 0xb5, 0x2f, (byte) 0xfd }) {
+      frame[p++] = b;
+    }
+    // no content size, a window of 1 KiB
+    frame[p++] = 0;
+    frame[p++] = 0;
+    // the last block, compressed
+    int blockHeader = 1 | 2 << 1 | blockSize << 3;
+    frame[p++] = (byte) blockHeader;
+    frame[p++] = (byte) (blockHeader >>> 8);
+    frame[p++] = (byte) (blockHeader >>> 16);
+    // compressed literals in four streams, with a header of three bytes
+    int literalsHeader = 2 | 1 << 2 | size << 4 | compressedSize << 14;
+    frame[p++] = (byte) literalsHeader;
+    frame[p++] = (byte) (literalsHeader >>> 8);
+    frame[p++] = (byte) (literalsHeader >>> 16);
+    System.arraycopy(description, 0, frame, p, description.length);
+    p += description.length;
+    System.arraycopy(streams, 0, frame, p, streams.length);
+    p += streams.length;
+    // no sequences
+    frame[p++] = 0;
+    return frame;
+  }
+
+  /**
+   * Compressed literals in four streams that declare 0 to 5 literals, fewer than four streams may
+   * hold, with valid streams and with the jump table alone, and, for comparison, the frames with
+   * valid streams declaring 6 literals, which decode.
+   */
+  @Test
+  public void testFourStreamsOfTooFewLiterals() throws IOException {
+    SplittableRandom random = new SplittableRandom(0x466f7572L);
+    int cases = 0;
+    while (cases < 20) {
+      TestHuffmanDecoderMargins.Code code =
+        TestHuffmanDecoderMargins.randomCode(random, random.nextInt(1, 12));
+      int symbols = code.weights.length;
+      byte[] literals = new byte[Constants.MIN_LITERALS_FOR_4_STREAMS];
+      for (int i = 0; i < literals.length; i++) {
+        do {
+          literals[i] = (byte) random.nextInt(symbols);
+        } while (code.weights[literals[i] & 0xFF] == 0);
+      }
+      byte[] streams = TestHuffmanDecoderMargins.fourStreams(code, literals);
+      if (streams == null || streams.length < 10) {
+        continue;
+      }
+      byte[] description = code.description();
+      byte[] valid = fourStreamFrame(literals.length, description, streams);
+      byte[] output = new byte[64];
+      assertEquals(literals.length,
+        Zstd.decompressByteArray(output, 0, output.length, valid, 0, valid.length), "zstd-jni");
+      assertArrayEquals(literals, Arrays.copyOf(output, literals.length), "zstd-jni");
+      assertArrayEquals(literals, decompress(valid), "decoder");
+      for (int size = 0; size < Constants.MIN_LITERALS_FOR_4_STREAMS; size++) {
+        assertRejected(fourStreamFrame(size, description, streams),
+          "Not enough literals for four streams");
+        // with only the jump table, the literals header is rejected before the streams are read
+        assertRejected(fourStreamFrame(size, description, Arrays.copyOf(streams, 6)),
+          "Not enough literals for four streams");
+      }
+      cases++;
+    }
+  }
+
+  /** Decodes a frame by every way into the decoder, which must all give the same bytes. */
+  private static byte[] decompress(byte[] frame) throws IOException {
+    byte[] output = new byte[CAPACITY];
+    int n = new ZstdDecompressor().decompress(frame, 0, frame.length, output, 0, CAPACITY);
+    byte[] bytes = Arrays.copyOf(output, n);
+    ByteBuffer heap = ByteBuffer.allocate(CAPACITY);
+    new ZstdDecompressor().decompress(ByteBuffer.wrap(frame), heap);
+    heap.flip();
+    assertEquals(ByteBuffer.wrap(bytes), heap, "heap buffers");
+    ByteBuffer input = ByteBuffer.allocateDirect(frame.length);
+    input.put(frame);
+    input.flip();
+    ByteBuffer direct = ByteBuffer.allocateDirect(CAPACITY);
+    new ZstdDecompressor().decompress(input, direct);
+    direct.flip();
+    assertEquals(ByteBuffer.wrap(bytes), direct, "direct buffers");
+    try (InputStream in = new ZstdInputStream(new ByteArrayInputStream(frame))) {
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      byte[] buffer = new byte[4096];
+      for (int r = in.read(buffer); r >= 0; r = in.read(buffer)) {
+        out.write(buffer, 0, r);
+      }
+      assertArrayEquals(bytes, out.toByteArray(), "input stream");
+    }
+    return bytes;
+  }
+
+  /**
+   * A block whose compressed literals section declares 3 literals in four streams, fewer than four
+   * streams may hold.
+   */
+  @Test
+  public void testFourStreamsOfThreeLiterals() throws IOException {
+    assertRejected(
+      hex("28b52ffd805003000000dd010036c00dd1371171422311415151315513255554a172451"
+        + "4352535417511142526561116317155654849353651780200020002000808100109020100"),
+      "Not enough literals for four streams");
   }
 
   /**

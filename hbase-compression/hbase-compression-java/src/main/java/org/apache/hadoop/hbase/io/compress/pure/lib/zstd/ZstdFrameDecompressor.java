@@ -28,6 +28,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MAX_BL
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MAX_LITERALS_LENGTH_SYMBOL;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MAX_MATCH_LENGTH_SYMBOL;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MIN_BLOCK_SIZE;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MIN_LITERALS_FOR_4_STREAMS;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MIN_SEQUENCES_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MIN_WINDOW_LOG;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.OFFSET_TABLE_LOG;
@@ -871,6 +872,8 @@ class ZstdFrameDecompressor {
     }
 
     verify(uncompressedSize <= MAX_BLOCK_SIZE, input, "Block exceeds maximum size");
+    verify(singleStream || uncompressedSize >= MIN_LITERALS_FOR_4_STREAMS, input,
+      "Not enough literals for four streams");
     verify(headerSize + compressedSize <= blockSize, input, "Input is corrupted");
 
     input += headerSize;

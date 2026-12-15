@@ -17,6 +17,7 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MIN_LITERALS_FOR_4_STREAMS;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_INT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_LONG;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.verify;
@@ -123,10 +124,13 @@ final class HuffmanArrayDecoderReference implements HuffmanArrayDecoder {
     int inputLimit, byte[] output, int outputOffset, int outputLimit) {
     // jump table + 1 byte per stream
     verify(inputLimit - inputOffset >= 10, inputOffset, "Input is corrupted");
-    // the outputs of the first three streams are (size + 3) / 4 bytes each, so the fourth stream's
-    // output starts within the output only if three of them fit it
+    // four streams hold at least MIN_LITERALS_FOR_4_STREAMS literals, as the literals header is
+    // checked for; the layout of the streams relies on it: the outputs of the first three streams
+    // are (size + 3) / 4 bytes each, and for every size of at least 6 the three fit the output, so
+    // the output of the fourth stream starts within it
     int outputSize = outputLimit - outputOffset;
-    verify(3 * ((outputSize + 3) / 4) <= outputSize, inputOffset, "Input is corrupted");
+    verify(outputSize >= MIN_LITERALS_FOR_4_STREAMS, inputOffset,
+      "Not enough literals for four streams");
 
     int size1 = MEM.getShort(input, inputOffset) & 0xFFFF;
     int size2 = MEM.getShort(input, inputOffset + 2) & 0xFFFF;

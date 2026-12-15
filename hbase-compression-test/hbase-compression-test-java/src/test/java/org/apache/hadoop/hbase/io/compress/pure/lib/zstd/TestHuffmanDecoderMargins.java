@@ -192,11 +192,14 @@ public class TestHuffmanDecoderMargins {
     return stream;
   }
 
-  /** The four streams of the symbols, after their jump table, or null if they do not fit it. */
+  /**
+   * The four streams of the symbols, after their jump table, or null if they do not fit it or there
+   * are fewer symbols than four streams may hold.
+   */
   static byte[] fourStreams(Code code, byte[] symbols) {
     int[] codes = code.codes();
     int segment = (symbols.length + 3) / 4;
-    if (symbols.length < 3 * segment) {
+    if (symbols.length < Constants.MIN_LITERALS_FOR_4_STREAMS || symbols.length < 3 * segment) {
       return null;
     }
     byte[][] streams = new byte[4][];
@@ -495,22 +498,21 @@ public class TestHuffmanDecoderMargins {
   }
 
   /**
-   * Four streams decoded into an output of 1, 2 or 5 bytes, the sizes for which the fourth stream's
-   * output would start past the end of the output: every decoder, including the one for any kind of
-   * memory, rejects them as corrupt input, whatever the streams hold.
+   * Four streams decoded into an output of 0 to 5 bytes, fewer literals than four streams hold:
+   * every decoder, including the one for any kind of memory, rejects them as malformed input,
+   * whatever the streams hold.
    */
   @Test
-  public void testFourStreamSizesWithoutLayout() {
+  public void testFourStreamsOfTooFewLiterals() {
     SplittableRandom random = new SplittableRandom(0x4c61796f7574L);
     for (int c = 0; c < 200; c++) {
       int tableLog = random.nextInt(1, Huffman.MAX_TABLE_LOG + 1);
       Code code = randomCode(random, tableLog);
-      byte[] input = fourStreams(code, randomSymbols(random, code, random.nextInt(4, 200)));
+      byte[] input = fourStreams(code, randomSymbols(random, code, random.nextInt(6, 200)));
       if (input == null || input.length < 10) {
         continue;
       }
-      for (int outputSize : new int[] { 1, 2, 5 }) {
-        assertTrue(3 * ((outputSize + 3) / 4) > outputSize, "size " + outputSize);
+      for (int outputSize = 0; outputSize < Constants.MIN_LITERALS_FOR_4_STREAMS; outputSize++) {
         String what = "case " + c + ", output size " + outputSize;
         Huffman huffman = new Huffman();
         byte[] description = code.description();
@@ -523,12 +525,14 @@ public class TestHuffmanDecoderMargins {
           assertNull(outcome.bytes, what + ": " + outcome);
           assertTrue(outcome.error.startsWith(MalformedInputException.class.getName()),
             what + ": " + outcome);
-          assertTrue(outcome.error.contains("Input is corrupted"), what + ": " + outcome);
+          assertTrue(outcome.error.contains("Not enough literals for four streams"),
+            what + ": " + outcome);
         }
         byte[] output = new byte[outputSize + 16];
+        final int size = outputSize;
         MalformedInputException e = assertThrows(MalformedInputException.class,
-          () -> huffman.decode4Streams(input, 0, input.length, output, 0, outputSize), what);
-        assertTrue(e.getMessage().contains("Input is corrupted"), what);
+          () -> huffman.decode4Streams(input, 0, input.length, output, 0, size), what);
+        assertTrue(e.getMessage().contains("Not enough literals for four streams"), what);
       }
     }
   }

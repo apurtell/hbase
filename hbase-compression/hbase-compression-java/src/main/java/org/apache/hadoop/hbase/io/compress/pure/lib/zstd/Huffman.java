@@ -15,6 +15,7 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.BitInputStream.isEndOfStream;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.BitInputStream.peekBitsFast;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.MIN_LITERALS_FOR_4_STREAMS;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_INT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Constants.SIZE_OF_SHORT;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.Util.isPowerOf2;
@@ -210,10 +211,13 @@ class Huffman {
     final Object outputBase, final long outputAddress, final long outputLimit) {
     // jump table + 1 byte per stream
     verify(inputLimit - inputAddress >= 10, inputAddress, "Input is corrupted");
-    // the outputs of the first three streams are (size + 3) / 4 bytes each, so the fourth stream's
-    // output starts within the output only if three of them fit it
+    // four streams hold at least MIN_LITERALS_FOR_4_STREAMS literals, as the literals header is
+    // checked for; the layout of the streams relies on it: the outputs of the first three streams
+    // are (size + 3) / 4 bytes each, and for every size of at least 6 the three fit the output, so
+    // the output of the fourth stream starts within it
     long outputSize = outputLimit - outputAddress;
-    verify(3 * ((outputSize + 3) / 4) <= outputSize, inputAddress, "Input is corrupted");
+    verify(outputSize >= MIN_LITERALS_FOR_4_STREAMS, inputAddress,
+      "Not enough literals for four streams");
 
     long start1 = inputAddress + 3 * SIZE_OF_SHORT; // for the shorts we read below
     long start2 = start1 + (MEM.getShort(inputBase, inputAddress) & 0xFFFF);

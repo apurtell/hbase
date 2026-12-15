@@ -35,6 +35,9 @@ final class Constants {
     + MIN_SEQUENCES_SIZE;
   public static final int MAX_BLOCK_SIZE = 128 * 1024;
 
+  /** The fewest literals a compressed literals section may hold in four streams. */
+  public static final int MIN_LITERALS_FOR_4_STREAMS = 6;
+
   public static final int REPEATED_OFFSET_COUNT = 3;
 
   // block types
