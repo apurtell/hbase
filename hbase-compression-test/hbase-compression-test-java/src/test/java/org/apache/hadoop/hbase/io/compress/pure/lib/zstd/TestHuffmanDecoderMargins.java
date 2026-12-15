@@ -452,6 +452,42 @@ public class TestHuffmanDecoderMargins {
   }
 
   /**
+   * Four streams of one symbol whose code has the longest length of a table of
+   * {@link Huffman#FAST_TABLE_LOG}, 11 bits, so that every round of the fast loop consumes 44 bits
+   * of each stream and moves its loaded bytes back by the most a round can, for every output size
+   * from 24 to 1000 bytes: the streams then end at every distance from the loaded bytes at which
+   * the fast loop stops, and the rounds of each batch are bounded by the bytes left before them.
+   */
+  @Test
+  public void testFourStreamsOfLongestCodes() {
+    SplittableRandom random = new SplittableRandom(0x4c6f6e67L);
+    int cases = 0;
+    while (cases < 4) {
+      Code code = randomCode(random, Huffman.FAST_TABLE_LOG);
+      int longest = -1;
+      for (int s : code.symbols()) {
+        if (code.weights[s] == 1) {
+          longest = s;
+        }
+      }
+      if (longest < 0) {
+        continue;
+      }
+      for (int size = 24; size <= 1000; size++) {
+        byte[] symbols = new byte[size];
+        Arrays.fill(symbols, (byte) longest);
+        byte[] four = fourStreams(code, symbols);
+        if (four == null) {
+          continue;
+        }
+        check(code, four, true, size, (size & 1) == 0, symbols,
+          "size " + size + ", weights " + Arrays.toString(code.weights));
+      }
+      cases++;
+    }
+  }
+
+  /**
    * Valid literals corrupted: a random byte changed, the input cut short or extended, or an output
    * size off by a few bytes or much smaller, so that streams run out early or late, at every
    * alignment, and outputs end before the streams do. The result must be the same as that of the
