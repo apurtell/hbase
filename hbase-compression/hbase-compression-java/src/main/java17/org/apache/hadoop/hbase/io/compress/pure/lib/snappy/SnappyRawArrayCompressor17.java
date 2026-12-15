@@ -45,33 +45,14 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
   private static final int INPUT_MARGIN_BYTES = 15;
 
   /**
-   * Whether a copy of up to 64 bytes is written with one store: a two byte store for the two byte
-   * encoding (length 4 to 11, offset under 2048), else a four byte store for the three byte
-   * encoding, whose fourth byte the next item overwrites, if there is one. By default on every
-   * platform. The system property {@value Tier#SNAPPY_COPY_STORES_PROPERTY} sets it either way, for
-   * testing and diagnosis. Both variants write the same bytes.
-   * <p>
-   * The four byte store writes one byte past the copy's encoding, which stays within the output
-   * that {@link #compress0} requires, {@code maxCompressedLength(n) = 32 + n + n / 6} bytes for n
-   * bytes of input. Within a block every literal run is followed by a copy, and a copy of m >= 4
-   * bytes encodes in at most m - 1 bytes, which pays for the tag byte of the run. A run of more
-   * than 60 bytes costs at most two bytes more (its length bytes, as a block holds at most 2^16
-   * bytes), and the last run of a block, which no copy follows, at most three. So with c bytes of
-   * input consumed before a copy, over b finished blocks, at most 5 + c + 2c / 61 + 3b + 1 bytes
-   * have been written (5 for the varint header, 1 for the unpaid tag of the run before the copy), b
-   * <= c / 65536, and the store ends at most 4 bytes later. With the m >= 4 bytes of the copy still
-   * to consume, c + 4 <= n, and 10 + c + 2c / 61 + 3c / 65536 < 32 + n + n / 6.
-   */
-  private static final boolean COPY_STORES =
-    Tier.booleanProperty(Tier.SNAPPY_COPY_STORES_PROPERTY, true);
-
-  /**
    * Whether the search for a match starts with sixteen positions hashed from four eight byte loads,
    * a literal of up to 16 bytes is written with two eight byte moves, and the first eight bytes of
    * a match are compared in the main loop. By default on x86-64 only, where it is faster; on
    * aarch64 the loops are faster. The system property {@value Tier#SNAPPY_FAST_SEARCH_PROPERTY}
    * sets it either way, for testing and diagnosis. Both variants probe the same positions in the
-   * same order and write the same bytes.
+   * same order and write the same bytes. Each variant is a method of its own,
+   * {@link #compressBlock} and {@link #compressBlockFastSearch}, so that the JIT compiler compiles
+   * the chosen one with no trace of the other.
    * <p>
    * Margins, with ip <= fastInputLimit = blockLimit - INPUT_MARGIN_BYTES wherever a search, a
    * literal or a copy starts:
@@ -81,9 +62,9 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
    * read up to ip + 19 <= blockLimit - 12.</li>
    * <li>A literal of L <= 16 bytes, from nextEmit = ip - L, is read up to nextEmit + 15 <= ip + 14
    * <= blockLimit - 1, and written up to its tag plus 16 bytes, at most 15 bytes past its encoding.
-   * With W bytes written before the tag, W <= 5 + c + 2c / 61 + 3b as above for the c bytes of
-   * input consumed before the literal, and a copy of at least 4 bytes after it, c + L + 4 <= n, so
-   * the moves end at W + 17 <= 22 + c + 2c / 61 + 3c / 65536 < 32 + n + n / 6.</li>
+   * With W bytes written before the tag, W <= 5 + c + 2c / 61 + 3b as in {@link #compress0} for the
+   * c bytes of input consumed before the literal, and a copy of at least 4 bytes after it, c + L +
+   * 4 <= n, so the moves end at W + 17 <= 22 + c + 2c / 61 + 3c / 65536 < 32 + n + n / 6.</li>
    * <li>The first compare of a copy reads ip + 4 to ip + 11 <= blockLimit - 4, and its candidate is
    * before ip; it finds what {@code count} finds, since {@code count} compares eight bytes at ip +
    * 4 too when ip + 4 < blockLimit - 7.</li>
@@ -103,7 +84,23 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
     return compress0(input, inputOffset, inputLimit, output, outputOffset, outputLimit, table);
   }
 
-  /** The body of {@link #compress}; see {@link Tier} for why it is static. */
+  /**
+   * The body of {@link #compress}; see {@link Tier} for why it is static. A copy of up to 64 bytes
+   * is written with one store: a two byte store for the two byte encoding (length 4 to 11, offset
+   * under 2048), else a four byte store for the three byte encoding, whose fourth byte the next
+   * item overwrites, if there is one.
+   * <p>
+   * The four byte store writes one byte past the copy's encoding, which stays within the output
+   * that this method requires, {@code maxCompressedLength(n) = 32 + n + n / 6} bytes for n bytes of
+   * input. Within a block every literal run is followed by a copy, and a copy of m >= 4 bytes
+   * encodes in at most m - 1 bytes, which pays for the tag byte of the run. A run of more than 60
+   * bytes costs at most two bytes more (its length bytes, as a block holds at most 2^16 bytes), and
+   * the last run of a block, which no copy follows, at most three. So with c bytes of input
+   * consumed before a copy, over b finished blocks, at most 5 + c + 2c / 61 + 3b + 1 bytes have
+   * been written (5 for the varint header, 1 for the unpaid tag of the run before the copy), b <= c
+   * / 65536, and the store ends at most 4 bytes later. With the m >= 4 bytes of the copy still to
+   * consume, c + 4 <= n, and 10 + c + 2c / 61 + 3c / 65536 < 32 + n + n / 6.
+   */
   private static int compress0(byte[] input, int inputOffset, int inputLimit, byte[] output,
     int outputOffset, int outputLimit, short[] table) {
     // The encoder writes without checking against the end of the output, relying on this
@@ -118,12 +115,15 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
     int blockStart = inputOffset;
     while (blockStart < inputLimit) {
       final int blockLimit = blockStart + Math.min(BLOCK_SIZE, inputLimit - blockStart);
-      op = compressBlock(input, blockStart, blockLimit, output, op, table);
+      op = FAST_SEARCH
+        ? compressBlockFastSearch(input, blockStart, blockLimit, output, op, table)
+        : compressBlock(input, blockStart, blockLimit, output, op, table);
       blockStart = blockLimit;
     }
     return op - outputOffset;
   }
 
+  /** Compresses one block of at most 64 KiB, starting at {@code op}, and returns the end. */
   private static int compressBlock(byte[] input, final int blockStart, final int blockLimit,
     byte[] output, int op, short[] table) {
     int hashTableSize = SnappyRawCompressor.getHashTableSize(blockLimit - blockStart);
@@ -140,7 +140,101 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
       int candidate = 0;
       ip += 1;
       search: {
-        if (FAST_SEARCH && ip + 16 <= fastInputLimit) {
+        for (; ip + (skip >>> 5) <= fastInputLimit; ip += ((skip++) >>> 5)) {
+          int currentInt = MEM.getInt(input, ip);
+          int hash = SnappyRawCompressor.hashBytes(currentInt, shift);
+          candidate = blockStart + (table[hash] & 0xFFFF);
+          table[hash] = (short) (ip - blockStart);
+          if (currentInt == MEM.getInt(input, candidate)) {
+            break search;
+          }
+        }
+        // No match before the end of the block
+        break;
+      }
+
+      // Step 2: emit the bytes before the match as a literal. The copy may move up to seven bytes
+      // more than the literal on both sides: the input has INPUT_MARGIN_BYTES left, and the output
+      // has the spare room of maxCompressedLength.
+      int literalLength = ip - nextEmit;
+      op = emitLiteralLength(output, op, literalLength);
+      int literalEnd = op + literalLength;
+      int from = nextEmit;
+      do {
+        MEM.putLong(output, op, MEM.getLong(input, from));
+        from += 8;
+        op += 8;
+      } while (op < literalEnd);
+      op = literalEnd;
+
+      // Step 3: emit copies for as long as the bytes after a copy match again
+      int inputBytes;
+      do {
+        int matched = 4 + count(input, ip + 4, candidate + 4, blockLimit);
+        int offset = ip - candidate;
+        if (matched <= 64) {
+          if (matched < 12 && offset < 2048) {
+            // tag 0bOOOL_LL01 (length - 4, offset bits 8 to 10), then offset bits 0 to 7
+            MEM.putShort(output, op,
+              (short) ((COPY_1_BYTE_OFFSET + ((matched - 4) << 2) + ((offset >>> 8) << 5))
+                | ((offset & 0xFF) << 8)));
+            op += 2;
+          } else {
+            // tag 0bLLLL_LL10 (length - 1), then the offset in two bytes, and one byte that what
+            // follows, if anything, overwrites; see compress0 for the margin
+            MEM.putInt(output, op, (COPY_2_BYTE_OFFSET + ((matched - 1) << 2)) | (offset << 8));
+            op += 3;
+          }
+        } else {
+          op = emitCopy(output, op, offset, matched);
+        }
+        ip += matched;
+        if (ip >= fastInputLimit) {
+          break;
+        }
+        // Improve compression by also hashing the position before the current one
+        long longValue = MEM.getLong(input, ip - 1);
+        int prevInt = (int) longValue;
+        inputBytes = (int) (longValue >>> 8);
+        table[SnappyRawCompressor.hashBytes(prevInt, shift)] = (short) (ip - blockStart - 1);
+        int curHash = SnappyRawCompressor.hashBytes(inputBytes, shift);
+        candidate = blockStart + (table[curHash] & 0xFFFF);
+        table[curHash] = (short) (ip - blockStart);
+      } while (inputBytes == MEM.getInt(input, candidate));
+      nextEmit = ip;
+    }
+
+    // Emit the remaining bytes as a literal
+    if (nextEmit < blockLimit) {
+      int literalLength = blockLimit - nextEmit;
+      op = emitLiteralLength(output, op, literalLength);
+      System.arraycopy(input, nextEmit, output, op, literalLength);
+      op += literalLength;
+    }
+    return op;
+  }
+
+  /**
+   * {@link #compressBlock} with {@link #FAST_SEARCH}: the same steps, with the search started from
+   * eight byte loads, short literals moved without a loop and the first compare of a copy inline.
+   */
+  private static int compressBlockFastSearch(byte[] input, final int blockStart,
+    final int blockLimit, byte[] output, int op, short[] table) {
+    int hashTableSize = SnappyRawCompressor.getHashTableSize(blockLimit - blockStart);
+    Arrays.fill(table, 0, hashTableSize, (short) 0);
+    final int shift = 32 - Integer.numberOfTrailingZeros(hashTableSize);
+
+    // Bytes in [nextEmit, ip) will be emitted as literal bytes
+    int nextEmit = blockStart;
+    int ip = blockStart;
+    final int fastInputLimit = blockLimit - INPUT_MARGIN_BYTES;
+    while (ip <= fastInputLimit) {
+      // Step 1: look for a four byte match, looking at fewer positions the longer none is found
+      int skip = 32;
+      int candidate = 0;
+      ip += 1;
+      search: {
+        if (ip + 16 <= fastInputLimit) {
           // The first sixteen positions, which the loop below would probe one by one (skip >>> 5
           // stays 1 for 32 probes), with the four byte values taken from eight byte loads
           for (int j = 0; j < 16; j += 4) {
@@ -177,7 +271,7 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
       // more than the literal on both sides: the input has INPUT_MARGIN_BYTES left, and the output
       // has the spare room of maxCompressedLength.
       int literalLength = ip - nextEmit;
-      if (FAST_SEARCH && literalLength <= 16) {
+      if (literalLength <= 16) {
         // One tag byte, then the literal in two eight byte moves; see FAST_SEARCH for the margins
         output[op] = (byte) ((literalLength - 1) << 2);
         MEM.putLong(output, op + 1, MEM.getLong(input, nextEmit));
@@ -199,16 +293,12 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
       int inputBytes;
       do {
         int matched;
-        if (FAST_SEARCH) {
-          long diff = MEM.getLong(input, candidate + 4) ^ MEM.getLong(input, ip + 4);
-          matched = diff != 0
-            ? 4 + (Long.numberOfTrailingZeros(diff) >> 3)
-            : 12 + count(input, ip + 12, candidate + 12, blockLimit);
-        } else {
-          matched = 4 + count(input, ip + 4, candidate + 4, blockLimit);
-        }
+        long diff = MEM.getLong(input, candidate + 4) ^ MEM.getLong(input, ip + 4);
+        matched = diff != 0
+          ? 4 + (Long.numberOfTrailingZeros(diff) >> 3)
+          : 12 + count(input, ip + 12, candidate + 12, blockLimit);
         int offset = ip - candidate;
-        if (COPY_STORES && matched <= 64) {
+        if (matched <= 64) {
           if (matched < 12 && offset < 2048) {
             // tag 0bOOOL_LL01 (length - 4, offset bits 8 to 10), then offset bits 0 to 7
             MEM.putShort(output, op,
@@ -217,7 +307,7 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
             op += 2;
           } else {
             // tag 0bLLLL_LL10 (length - 1), then the offset in two bytes, and one byte that what
-            // follows, if anything, overwrites; see COPY_STORES for the margin
+            // follows, if anything, overwrites; see compress0 for the margin
             MEM.putInt(output, op, (COPY_2_BYTE_OFFSET + ((matched - 1) << 2)) | (offset << 8));
             op += 3;
           }

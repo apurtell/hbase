@@ -50,11 +50,6 @@ public class TestCompressorVariants {
   }
 
   @Test
-  public void testSnappyCopyStores() throws Exception {
-    check("snappy.SnappyRawArrayCompressor", "COPY_STORES", Tier.SNAPPY_COPY_STORES_PROPERTY, true);
-  }
-
-  @Test
   public void testSnappyFastSearch() throws Exception {
     check("snappy.SnappyRawArrayCompressor", "FAST_SEARCH", Tier.SNAPPY_FAST_SEARCH_PROPERTY,
       Tier.isX86_64());

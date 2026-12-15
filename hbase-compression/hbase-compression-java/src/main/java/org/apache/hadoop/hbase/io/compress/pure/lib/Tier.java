@@ -103,14 +103,6 @@ public final class Tier {
   public static final String LZO_SHORT_PATHS_PROPERTY = "hbase.io.compress.pure.lzo.shortPaths";
 
   /**
-   * System property that selects whether the Snappy byte array compressor at tiers 17 and 21 writes
-   * copies of up to 64 bytes with one store, {@code true} or {@code false}, for testing and
-   * diagnosis. Unset, the compressor does so on every platform.
-   */
-  public static final String SNAPPY_COPY_STORES_PROPERTY =
-    "hbase.io.compress.pure.snappy.copyStores";
-
-  /**
    * System property that selects whether the Snappy byte array compressor at tiers 17 and 21
    * searches sixteen positions from four eight byte loads and handles short literals and the first
    * eight bytes of a match without loops, {@code true} or {@code false}, for testing and diagnosis.
