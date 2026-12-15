@@ -88,6 +88,7 @@ public final class ZstdStreamDecoder {
    * read, such as the bytes it looked at to detect the format.
    */
   public void prepend(byte[] b, int off, int len) {
+    checkRange(b, off, len);
     if (inputBufferLimit - inputBufferOffset + len > inputBuffer.length) {
       inputBuffer = Arrays.copyOf(inputBuffer,
         max(MIN_BUFFER_SIZE, inputBufferLimit - inputBufferOffset + len));
@@ -106,6 +107,7 @@ public final class ZstdStreamDecoder {
    * @throws IOException  if the input is not a valid Zstandard stream, or reading fails
    */
   public int read(InputStream in, byte[] b, int off, int len) throws IOException {
+    checkRange(b, off, len);
     if (len == 0) {
       return 0;
     }
@@ -139,6 +141,14 @@ public final class ZstdStreamDecoder {
       used += decompressor.getOutputBufferUsed();
     }
     return used;
+  }
+
+  /** Fails unless {@code [off, off + len)} lies within the array. */
+  private static void checkRange(byte[] b, int off, int len) {
+    if ((off | len | (off + len) | (b.length - (off + len))) < 0) {
+      throw new IndexOutOfBoundsException(
+        "Range [" + off + ", " + off + " + " + len + ") out of bounds for length " + b.length);
+    }
   }
 
   /** The bytes held by the window and input buffers, which tests use to check memory use. */
