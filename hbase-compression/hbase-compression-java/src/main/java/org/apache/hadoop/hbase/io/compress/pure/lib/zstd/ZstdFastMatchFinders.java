@@ -75,7 +75,6 @@ final class ZstdFastMatchFinders {
     final int[] hashTable = ms.hashTable;
     final int hlog = cParams.hashLog;
     final int mls = Math.max(4, Math.min(cParams.minMatch, 7));
-    final int preShift = 64 - 8 * mls;
     final long multiplier = hashMultiplier(mls);
     final int postShift = 64 - hlog;
     final int stepSize = cParams.targetLength + (cParams.targetLength == 0 ? 1 : 0) + 1;
@@ -131,8 +130,8 @@ final class ZstdFastMatchFinders {
       if (ip3 >= ilimit) {
         break;
       }
-      hash0 = hashWord(readLE64(b, ip0), preShift, multiplier, postShift);
-      hash1 = hashWord(readLE64(b, ip1), preShift, multiplier, postShift);
+      hash0 = hashWord(readLE64(b, ip0), multiplier, postShift);
+      hash1 = hashWord(readLE64(b, ip1), multiplier, postShift);
       matchIdx = hashTable[hash0];
 
       boolean found = false;
@@ -163,7 +162,7 @@ final class ZstdFastMatchFinders {
         }
         matchIdx = hashTable[hash1];
         hash0 = hash1;
-        hash1 = hashWord(w2, preShift, multiplier, postShift);
+        hash1 = hashWord(w2, multiplier, postShift);
         ip0 = ip1;
         ip1 = ip2;
         ip2 = ip3;
@@ -178,7 +177,7 @@ final class ZstdFastMatchFinders {
         }
         matchIdx = hashTable[hash1];
         hash0 = hash1;
-        hash1 = hashWord(readLE64(b, ip2), preShift, multiplier, postShift);
+        hash1 = hashWord(readLE64(b, ip2), multiplier, postShift);
         ip0 = ip1;
         ip1 = ip2;
         ip2 = ip0 + step;
@@ -214,16 +213,15 @@ final class ZstdFastMatchFinders {
       anchor = ip0;
 
       if (ip0 <= ilimit) {
-        hashTable[hashWord(readLE64(b, base + current0 + 2), preShift, multiplier, postShift)] =
-          current0 + 2;
-        hashTable[hashWord(readLE64(b, ip0 - 2), preShift, multiplier, postShift)] = ip0 - 2 - base;
+        hashTable[hashWord(readLE64(b, base + current0 + 2), multiplier, postShift)] = current0 + 2;
+        hashTable[hashWord(readLE64(b, ip0 - 2), multiplier, postShift)] = ip0 - 2 - base;
         if (repOffset2 > 0) {
           while (ip0 <= ilimit && readLE32(b, ip0) == readLE32(b, ip0 - repOffset2)) {
             int rLength = count(b, ip0 + 4, ip0 + 4 - repOffset2, iend) + 4;
             int tmpOff = repOffset2;
             repOffset2 = repOffset1;
             repOffset1 = tmpOff;
-            hashTable[hashWord(readLE64(b, ip0), preShift, multiplier, postShift)] = ip0 - base;
+            hashTable[hashWord(readLE64(b, ip0), multiplier, postShift)] = ip0 - base;
             ip0 += rLength;
             seqStore.storeSeq(0, b, anchor, repcodeToOffBase(1), rLength);
             anchor = ip0;
@@ -270,7 +268,6 @@ final class ZstdFastMatchFinders {
     final int[] hashSmall = ms.chainTable;
     final int hBitsS = cParams.chainLog;
     final int mls = Math.max(4, Math.min(cParams.minMatch, 7));
-    final int preShiftS = 64 - 8 * mls;
     final long multiplierS = hashMultiplier(mls);
     final int postShiftS = 64 - hBitsS;
     final long multiplierL = hashMultiplier(8);
@@ -326,14 +323,14 @@ final class ZstdFastMatchFinders {
         break;
       }
       long w0 = readLE64(b, ip);
-      hl0 = hashWord(w0, 0, multiplierL, postShiftL);
+      hl0 = hashWord(w0, multiplierL, postShiftL);
       idxl0 = hashLong[hl0];
       matchl0 = base + idxl0;
 
       // 0: nothing found, 1: repcode stored, 2: long match at ip, 3: short match at ip
       int outcome = 0;
       do {
-        int hs0 = hashWord(w0, preShiftS, multiplierS, postShiftS);
+        int hs0 = hashWord(w0, multiplierS, postShiftS);
         int idxs0 = hashSmall[hs0];
         curr = ip - base;
         matchs0 = base + idxs0;
@@ -345,7 +342,7 @@ final class ZstdFastMatchFinders {
           break;
         }
         final long w1 = readLE64(b, ip1);
-        hl1 = hashWord(w1, 0, multiplierL, postShiftL);
+        hl1 = hashWord(w1, multiplierL, postShiftL);
         {
           // all ones when the entry is below the prefix; indexes are below 2^30
           final int invalid = (idxl0 - prefixLowestIndex) >> 31;
@@ -427,19 +424,18 @@ final class ZstdFastMatchFinders {
       if (ip <= ilimit) {
         int indexToInsert = curr + 2;
         final long wi = readLE64(b, base + indexToInsert);
-        hashLong[hashWord(wi, 0, multiplierL, postShiftL)] = indexToInsert;
-        hashLong[hashWord(readLE64(b, ip - 2), 0, multiplierL, postShiftL)] = ip - 2 - base;
-        hashSmall[hashWord(wi, preShiftS, multiplierS, postShiftS)] = indexToInsert;
-        hashSmall[hashWord(readLE64(b, ip - 1), preShiftS, multiplierS, postShiftS)] =
-          ip - 1 - base;
+        hashLong[hashWord(wi, multiplierL, postShiftL)] = indexToInsert;
+        hashLong[hashWord(readLE64(b, ip - 2), multiplierL, postShiftL)] = ip - 2 - base;
+        hashSmall[hashWord(wi, multiplierS, postShiftS)] = indexToInsert;
+        hashSmall[hashWord(readLE64(b, ip - 1), multiplierS, postShiftS)] = ip - 1 - base;
         while (ip <= ilimit && offset2 > 0 && readLE32(b, ip) == readLE32(b, ip - offset2)) {
           int rLength = count(b, ip + 4, ip + 4 - offset2, iend) + 4;
           int tmpOff = offset2;
           offset2 = offset1;
           offset1 = tmpOff;
           final long wr = readLE64(b, ip);
-          hashSmall[hashWord(wr, preShiftS, multiplierS, postShiftS)] = ip - base;
-          hashLong[hashWord(wr, 0, multiplierL, postShiftL)] = ip - base;
+          hashSmall[hashWord(wr, multiplierS, postShiftS)] = ip - base;
+          hashLong[hashWord(wr, multiplierL, postShiftL)] = ip - base;
           seqStore.storeSeq(0, b, anchor, repcodeToOffBase(1), rLength);
           ip += rLength;
           anchor = ip;

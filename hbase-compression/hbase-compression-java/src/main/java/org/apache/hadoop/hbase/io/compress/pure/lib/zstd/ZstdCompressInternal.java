@@ -299,32 +299,34 @@ final class ZstdCompressInternal {
   }
 
   /**
-   * The multiplier of {@link #hashWord} for a hash of mls bytes, mls in [4, 8]. For four bytes it
-   * is the 32 bit prime as an unsigned value: shifted to the top of the word, the low 32 bits of
-   * the product are those of the 32 bit hash, so the top bits are the same.
+   * The multiplier of {@link #hashWord} for a hash of mls bytes, mls in [4, 8]: the prime of the
+   * hash shifted left by 64 - 8 * mls bits, so that the product with the little-endian word of
+   * eight bytes is the product of the prime with the mls low bytes at the top of the word. For four
+   * bytes the prime is the 32 bit one as an unsigned value: the low 32 bits of its product with the
+   * bytes are those of the 32 bit hash, so the top bits are the same.
    */
   static long hashMultiplier(int mls) {
     switch (mls) {
       case 5:
-        return PRIME5BYTES;
+        return PRIME5BYTES << (64 - 40);
       case 6:
-        return PRIME6BYTES;
+        return PRIME6BYTES << (64 - 48);
       case 7:
-        return PRIME7BYTES;
+        return PRIME7BYTES << (64 - 56);
       case 8:
         return PRIME8BYTES;
       default:
-        return PRIME4BYTES & 0xFFFFFFFFL;
+        return (PRIME4BYTES & 0xFFFFFFFFL) << 32;
     }
   }
 
   /**
    * The unsalted hash of mls bytes read as the little-endian word w, in hBits bits: equal to
-   * {@link #hashPtr} of those bytes, given preShift = 64 - 8 * mls, multiplier =
-   * {@link #hashMultiplier}(mls) and postShift = 64 - hBits.
+   * {@link #hashPtr} of those bytes, given multiplier = {@link #hashMultiplier}(mls) and postShift
+   * = 64 - hBits.
    */
-  static int hashWord(long w, int preShift, long multiplier, int postShift) {
-    return (int) (((w << preShift) * multiplier) >>> postShift);
+  static int hashWord(long w, long multiplier, int postShift) {
+    return (int) ((w * multiplier) >>> postShift);
   }
 
   /** ZSTD_hashPtr */
