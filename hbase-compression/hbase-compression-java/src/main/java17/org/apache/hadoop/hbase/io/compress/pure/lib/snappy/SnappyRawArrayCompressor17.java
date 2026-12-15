@@ -74,6 +74,14 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
     Tier.booleanProperty(Tier.SNAPPY_FAST_SEARCH_PROPERTY, Tier.isX86_64());
 
   /**
+   * Without {@link #FAST_SEARCH}, blocks of at least this many bytes are compressed by
+   * {@link #compressBlockInlineCompare}, smaller ones by {@link #compressBlock}. The inline compare
+   * is faster on HFile blocks and cell blocks; on the small inputs of WAL value compression the
+   * loop of {@code count} is faster.
+   */
+  private static final int INLINE_COMPARE_MIN_LENGTH = 1024;
+
+  /**
    * Compresses {@code input[inputOffset, inputLimit)} into {@code output} from
    * {@code outputOffset}, and returns the compressed length. The caller has checked that both
    * ranges lie within their arrays.
@@ -115,8 +123,9 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
     int blockStart = inputOffset;
     while (blockStart < inputLimit) {
       final int blockLimit = blockStart + Math.min(BLOCK_SIZE, inputLimit - blockStart);
-      op = FAST_SEARCH
-        ? compressBlockFastSearch(input, blockStart, blockLimit, output, op, table)
+      op = FAST_SEARCH ? compressBlockFastSearch(input, blockStart, blockLimit, output, op, table)
+        : blockLimit - blockStart >= INLINE_COMPARE_MIN_LENGTH
+          ? compressBlockInlineCompare(input, blockStart, blockLimit, output, op, table)
         : compressBlock(input, blockStart, blockLimit, output, op, table);
       blockStart = blockLimit;
     }
@@ -171,6 +180,108 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
       int inputBytes;
       do {
         int matched = 4 + count(input, ip + 4, candidate + 4, blockLimit);
+        int offset = ip - candidate;
+        if (matched <= 64) {
+          if (matched < 12 && offset < 2048) {
+            // tag 0bOOOL_LL01 (length - 4, offset bits 8 to 10), then offset bits 0 to 7
+            MEM.putShort(output, op,
+              (short) ((COPY_1_BYTE_OFFSET + ((matched - 4) << 2) + ((offset >>> 8) << 5))
+                | ((offset & 0xFF) << 8)));
+            op += 2;
+          } else {
+            // tag 0bLLLL_LL10 (length - 1), then the offset in two bytes, and one byte that what
+            // follows, if anything, overwrites; see compress0 for the margin
+            MEM.putInt(output, op, (COPY_2_BYTE_OFFSET + ((matched - 1) << 2)) | (offset << 8));
+            op += 3;
+          }
+        } else {
+          op = emitCopy(output, op, offset, matched);
+        }
+        ip += matched;
+        if (ip >= fastInputLimit) {
+          break;
+        }
+        // Improve compression by also hashing the position before the current one
+        long longValue = MEM.getLong(input, ip - 1);
+        int prevInt = (int) longValue;
+        inputBytes = (int) (longValue >>> 8);
+        table[SnappyRawCompressor.hashBytes(prevInt, shift)] = (short) (ip - blockStart - 1);
+        int curHash = SnappyRawCompressor.hashBytes(inputBytes, shift);
+        candidate = blockStart + (table[curHash] & 0xFFFF);
+        table[curHash] = (short) (ip - blockStart);
+      } while (inputBytes == MEM.getInt(input, candidate));
+      nextEmit = ip;
+    }
+
+    // Emit the remaining bytes as a literal
+    if (nextEmit < blockLimit) {
+      int literalLength = blockLimit - nextEmit;
+      op = emitLiteralLength(output, op, literalLength);
+      System.arraycopy(input, nextEmit, output, op, literalLength);
+      op += literalLength;
+    }
+    return op;
+  }
+
+  /**
+   * {@link #compressBlock} with the first eight bytes of a match compared in the main loop, for
+   * blocks of at least {@link #INLINE_COMPARE_MIN_LENGTH} bytes: the same steps, which find the
+   * same matches and write the same bytes. The compare reads ip + 4 to ip + 11 <= blockLimit - 4,
+   * as ip < fastInputLimit = blockLimit - INPUT_MARGIN_BYTES wherever a copy starts, and its
+   * candidate is before ip; it finds what {@code count} finds, since {@code count} compares eight
+   * bytes at ip + 4 too when ip + 4 < blockLimit - 7.
+   */
+  private static int compressBlockInlineCompare(byte[] input, final int blockStart,
+    final int blockLimit, byte[] output, int op, short[] table) {
+    int hashTableSize = SnappyRawCompressor.getHashTableSize(blockLimit - blockStart);
+    Arrays.fill(table, 0, hashTableSize, (short) 0);
+    final int shift = 32 - Integer.numberOfTrailingZeros(hashTableSize);
+
+    // Bytes in [nextEmit, ip) will be emitted as literal bytes
+    int nextEmit = blockStart;
+    int ip = blockStart;
+    final int fastInputLimit = blockLimit - INPUT_MARGIN_BYTES;
+    while (ip <= fastInputLimit) {
+      // Step 1: look for a four byte match, looking at fewer positions the longer none is found
+      int skip = 32;
+      int candidate = 0;
+      ip += 1;
+      search: {
+        for (; ip + (skip >>> 5) <= fastInputLimit; ip += ((skip++) >>> 5)) {
+          int currentInt = MEM.getInt(input, ip);
+          int hash = SnappyRawCompressor.hashBytes(currentInt, shift);
+          candidate = blockStart + (table[hash] & 0xFFFF);
+          table[hash] = (short) (ip - blockStart);
+          if (currentInt == MEM.getInt(input, candidate)) {
+            break search;
+          }
+        }
+        // No match before the end of the block
+        break;
+      }
+
+      // Step 2: emit the bytes before the match as a literal. The copy may move up to seven bytes
+      // more than the literal on both sides: the input has INPUT_MARGIN_BYTES left, and the output
+      // has the spare room of maxCompressedLength.
+      int literalLength = ip - nextEmit;
+      op = emitLiteralLength(output, op, literalLength);
+      int literalEnd = op + literalLength;
+      int from = nextEmit;
+      do {
+        MEM.putLong(output, op, MEM.getLong(input, from));
+        from += 8;
+        op += 8;
+      } while (op < literalEnd);
+      op = literalEnd;
+
+      // Step 3: emit copies for as long as the bytes after a copy match again
+      int inputBytes;
+      do {
+        int matched;
+        long diff = MEM.getLong(input, candidate + 4) ^ MEM.getLong(input, ip + 4);
+        matched = diff != 0
+          ? 4 + (Long.numberOfTrailingZeros(diff) >> 3)
+          : 12 + count(input, ip + 12, candidate + 12, blockLimit);
         int offset = ip - candidate;
         if (matched <= 64) {
           if (matched < 12 && offset < 2048) {
