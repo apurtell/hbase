@@ -59,7 +59,10 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
    * distance of up to 2048 written as one two byte store. By default on x86-64 only, where it is
    * faster; on aarch64 the loops are faster. The system property
    * {@value Tier#LZO_SHORT_PATHS_PROPERTY} sets it either way, for testing and diagnosis. Both
-   * variants write the same bytes, to the same places.
+   * variants write the same bytes, to the same places. Each variant is a method of its own,
+   * {@link #compress0} and {@link #compressShortPaths}, so that the JIT compiler compiles the
+   * chosen one with no trace of the other: with both in one method, the loops measured 13 to 19%
+   * slower on aarch64 with the short paths off.
    */
   private static final boolean SHORT_PATHS =
     Tier.booleanProperty(Tier.LZO_SHORT_PATHS_PROPERTY, Tier.isX86_64());
@@ -72,7 +75,10 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
   @Override
   public int compress(final byte[] input, final int inputOffset, final int inputLength,
     final byte[] output, final int outputOffset, final int maxOutputLength, final int[] table) {
-    return compress0(input, inputOffset, inputLength, output, outputOffset, maxOutputLength, table);
+    return SHORT_PATHS
+      ? compressShortPaths(input, inputOffset, inputLength, output, outputOffset, maxOutputLength,
+        table)
+      : compress0(input, inputOffset, inputLength, output, outputOffset, maxOutputLength, table);
   }
 
   /** The body of {@link #compress}; see {@link Tier} for why it is static. */
@@ -149,8 +155,128 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
       int literalLength = ip - anchor;
       op = encodeLiteralLength(firstLiteral, output, op, literalLength);
       firstLiteral = false;
-      if (SHORT_PATHS && literalLength <= 2 * SIZE_OF_LONG) {
-        // the same moves as copyLiteral makes for these lengths
+      int literalEnd = op + literalLength;
+      int from = anchor;
+      do {
+        MEM.putLong(output, op, MEM.getLong(input, from));
+        from += SIZE_OF_LONG;
+        op += SIZE_OF_LONG;
+      } while (op < literalEnd);
+      op = literalEnd;
+
+      while (true) {
+        int offset = ip - match;
+
+        // match
+        ip += MIN_MATCH;
+        int matchLength = count(input, ip, match + MIN_MATCH, matchLimit);
+        ip += matchLength;
+        op = emitCopy(output, op, offset, matchLength + MIN_MATCH);
+        anchor = ip;
+        if (ip > matchFindLimit) {
+          return emitLastLiteral(false, output, op, input, anchor, inputLimit - anchor)
+            - outputOffset;
+        }
+
+        int position = ip - 2;
+        table[hash(MEM.getLong(input, position), mask)] = position;
+
+        // test the next position for an immediate match
+        value = MEM.getLong(input, ip);
+        int hash = hash(value, mask);
+        match = table[hash];
+        table[hash] = ip;
+        if (match + MAX_DISTANCE < ip || MEM.getInt(input, match) != (int) value) {
+          ip++;
+          nextValue = MEM.getLong(input, ip);
+          nextHash = hash(nextValue, mask);
+          break;
+        }
+        // another match with no literals before it
+      }
+    }
+  }
+
+  /**
+   * The body of {@link #compress} with {@link #SHORT_PATHS}: the same steps as {@link #compress0},
+   * with short literals, the length of most matches and short matches handled without loops or
+   * calls.
+   */
+  private static int compressShortPaths(final byte[] input, final int inputOffset,
+    final int inputLength, final byte[] output, final int outputOffset, final int maxOutputLength,
+    final int[] table) {
+    int tableSize = LzoRawCompressor.computeTableSize(inputLength);
+    // entries hold input indexes, all starting at the start of the input
+    Arrays.fill(table, 0, tableSize, inputOffset);
+    int mask = tableSize - 1;
+
+    if (inputLength > MAX_INPUT_SIZE) {
+      throw new IllegalArgumentException("Max input length exceeded");
+    }
+    if (maxOutputLength < LzoRawCompressor.maxCompressedLength(inputLength)) {
+      throw new IllegalArgumentException("Max output length must be larger than "
+        + LzoRawCompressor.maxCompressedLength(inputLength));
+    }
+
+    // nothing compresses to nothing
+    if (inputLength == 0) {
+      return 0;
+    }
+
+    int ip = inputOffset;
+    int op = outputOffset;
+    final int inputLimit = inputOffset + inputLength;
+    final int matchFindLimit = inputLimit - MATCH_FIND_LIMIT;
+    final int matchLimit = inputLimit - LAST_LITERAL_SIZE;
+
+    if (inputLength < MIN_LENGTH) {
+      return emitLastLiteral(true, output, op, input, ip, inputLimit - ip) - outputOffset;
+    }
+
+    int anchor = ip;
+    table[hash(MEM.getLong(input, ip), mask)] = ip;
+    ip++;
+    // the eight bytes at the next position to look at, and their hash
+    long nextValue = MEM.getLong(input, ip);
+    int nextHash = hash(nextValue, mask);
+
+    boolean firstLiteral = true;
+    while (true) {
+      int next = ip;
+      int findMatchAttempts = 1 << SKIP_TRIGGER;
+      int step = 1;
+
+      // find a four byte match, looking at fewer positions the longer none is found
+      int match;
+      long value;
+      do {
+        int hash = nextHash;
+        value = nextValue;
+        ip = next;
+        next += step;
+        step = (findMatchAttempts++) >>> SKIP_TRIGGER;
+        if (next > matchFindLimit) {
+          return emitLastLiteral(firstLiteral, output, op, input, anchor, inputLimit - anchor)
+            - outputOffset;
+        }
+        match = table[hash];
+        nextValue = MEM.getLong(input, next);
+        nextHash = hash(nextValue, mask);
+        table[hash] = ip;
+        // the low four bytes of value are the four bytes at ip
+      } while (MEM.getInt(input, match) != (int) value || match + MAX_DISTANCE < ip);
+
+      // extend the match backwards
+      while (ip > anchor && match > inputOffset && input[ip - 1] == input[match - 1]) {
+        --ip;
+        --match;
+      }
+
+      // literals; the output has room for whole eight byte moves after them
+      int literalLength = ip - anchor;
+      op = encodeLiteralLength(firstLiteral, output, op, literalLength);
+      firstLiteral = false;
+      if (literalLength <= 2 * SIZE_OF_LONG) {
         MEM.putLong(output, op, MEM.getLong(input, anchor));
         if (literalLength > SIZE_OF_LONG) {
           MEM.putLong(output, op + SIZE_OF_LONG, MEM.getLong(input, anchor + SIZE_OF_LONG));
@@ -163,27 +289,21 @@ class LzoRawArrayCompressor17 implements LzoRawArrayCompressor {
       while (true) {
         int offset = ip - match;
 
-        // match
+        // match: the first comparison decides most lengths; it reads ip + 4 to ip + 12, within
+        // the input since ip <= matchFindLimit = inputLimit - 12, and the same span before it at
+        // the candidate
         ip += MIN_MATCH;
+        long diff = MEM.getLong(input, match + MIN_MATCH) ^ MEM.getLong(input, ip);
         int matchLength;
-        if (SHORT_PATHS) {
-          // the first comparison decides most lengths; it reads ip to ip + 7, within the input
-          // since ip <= matchFindLimit + MIN_MATCH = inputLimit - 8, and the same span at the
-          // candidate, which is before ip
-          long diff = MEM.getLong(input, match + MIN_MATCH) ^ MEM.getLong(input, ip);
-          if (diff != 0) {
-            matchLength = Math.min(Long.numberOfTrailingZeros(diff) >> 3, matchLimit - ip);
-          } else {
-            matchLength = count(input, ip, match + MIN_MATCH, matchLimit);
-          }
+        if (diff != 0) {
+          matchLength = Math.min(Long.numberOfTrailingZeros(diff) >> 3, matchLimit - ip);
         } else {
           matchLength = count(input, ip, match + MIN_MATCH, matchLimit);
         }
         ip += matchLength;
         matchLength += MIN_MATCH;
-        if (SHORT_PATHS && matchLength <= 8 && offset <= 2048 && offset >= 1) {
-          // 0bMMMP_PPLL 0bPPPP_PPPP, with the match length and offset minus one, as emitCopy
-          // writes it
+        if (matchLength <= 8 && offset <= 2048 && offset >= 1) {
+          // 0bMMMP_PPLL 0bPPPP_PPPP, with the match length and offset minus one
           int m = offset - 1;
           MEM.putShort(output, op,
             (short) (((matchLength - 1) << 5) | ((m & 0b111) << 2) | ((m >>> 3) << 8)));
