@@ -67,6 +67,16 @@ final class Encode {
   private long lastInsertLen;
   private boolean isLastBlockEmitted;
 
+  // Backward reference search.
+  private final BackwardReferences br = new BackwardReferences();
+  private HashForgetfulChain forgetfulChain;
+  private HashLongestMatch longestMatch;
+  private HashLongestMatch64 longestMatch64;
+  /** Hasher of the current stream; null until the first input block is processed. */
+  private Hasher hasher;
+  private int extendedBytes;
+  private int extendedPos;
+
   private final BitStream bs = new BitStream();
   private final MetaBlockSplit mb = new MetaBlockSplit();
 
@@ -150,6 +160,7 @@ final class Encode {
     numLiterals = 0;
     lastInsertLen = 0;
     isLastBlockEmitted = false;
+    hasher = null;
     rbData = null;
     rbCurSize = 0;
     rbPos = 0;
@@ -296,6 +307,74 @@ final class Encode {
     outLen += len;
   }
 
+  /** Chooses the hasher for the stream, by window and size hint. */
+  private Hasher chooseHasher() {
+    if (lgwin <= 16) {
+      if (forgetfulChain == null) {
+        forgetfulChain = new HashForgetfulChain(quality);
+      }
+      return forgetfulChain;
+    } else if (sizeHint >= (1 << 20) && lgwin >= 19) {
+      if (longestMatch64 == null) {
+        longestMatch64 = new HashLongestMatch64(quality - 1, 4);
+      }
+      return longestMatch64;
+    } else {
+      if (longestMatch == null) {
+        longestMatch = new HashLongestMatch(quality < 7 ? 14 : 15, quality - 1, 4);
+      }
+      return longestMatch;
+    }
+  }
+
+  private void initOrStitchToPreviousBlock(byte[] data, int mask, int position, int inputSize,
+    boolean isLast) {
+    if (hasher == null) {
+      boolean oneShot = position == 0 && isLast;
+      hasher = chooseHasher();
+      hasher.resetDictionaryStatistics();
+      hasher.prepare(oneShot, inputSize, data);
+    }
+    hasher.stitchToPreviousBlock(inputSize, position, data, mask);
+  }
+
+  /**
+   * Extends the copy of the last command while the input continues to repeat at its distance. Sets
+   * {@link #extendedBytes} and {@link #extendedPos} to the input left after it.
+   */
+  private void extendLastCommand(byte[] data, int mask, int bytes, int wrappedLastProcessedPos) {
+    final int last = numCommands - 1;
+    final long maxBackwardDistance = (1L << lgwin) - WINDOW_GAP;
+    final long lastCopyLen = Commands.copyLen(commands, last);
+    final long lastProcessed = lastProcessedPos - lastCopyLen;
+    final long maxDistance = Math.min(lastProcessed, maxBackwardDistance);
+    final long cmdDist = distCache[0];
+    final int distanceCode = Commands.restoreDistanceCode(commands, last, 0, 0);
+    if (
+      distanceCode < Commands.NUM_DISTANCE_SHORT_CODES
+        || distanceCode - (Commands.NUM_DISTANCE_SHORT_CODES - 1) == cmdDist
+    ) {
+      if (cmdDist >= 0 && cmdDist <= maxDistance) {
+        final int base = last * Commands.STRIDE;
+        while (
+          bytes != 0 && data[wrappedLastProcessedPos & mask]
+              == data[(wrappedLastProcessedPos - (int) cmdDist) & mask]
+        ) {
+          commands[base + 1]++;
+          bytes--;
+          wrappedLastProcessedPos++;
+        }
+      }
+      // The copy length is at most the meta-block size, and thus expressible.
+      int raw = Commands.copyLenRaw(commands, last);
+      Commands.setCmdPrefix(commands, last,
+        Commands.getLengthCode(Commands.insertLen(commands, last), (raw & 0x1FFFFFF) + (raw >>> 25),
+          (Commands.distPrefix(commands, last) & 0x3FF) == 0));
+    }
+    extendedBytes = bytes;
+    extendedPos = wrappedLastProcessedPos;
+  }
+
   /** Processes the accumulated input data, writing a meta-block if one is complete. */
   private void encodeData(boolean isLast) {
     long delta = unprocessedInputSize();
@@ -332,8 +411,18 @@ final class Encode {
     }
     byte[] data = rbData;
     int mask = rbMask;
-    // All input of this block is held as one insert.
-    lastInsertLen += bytes;
+    initOrStitchToPreviousBlock(data, mask, wrappedLastProcessedPos, bytes, isLast);
+    if (numCommands > 0 && lastInsertLen == 0) {
+      extendLastCommand(data, mask, bytes, wrappedLastProcessedPos);
+      bytes = extendedBytes;
+      wrappedLastProcessedPos = extendedPos;
+    }
+    br.lastInsertLen = (int) lastInsertLen;
+    br.createBackwardReferences(bytes, wrappedLastProcessedPos, data, mask, lgwin, hasher,
+      distCache, commands, numCommands);
+    lastInsertLen = br.lastInsertLen;
+    numCommands += br.numCommandsAdded;
+    numLiterals += br.numLiteralsAdded;
     {
       final int maxLength = maxMetablockSize();
       final long maxLiterals = maxLength / 8;
