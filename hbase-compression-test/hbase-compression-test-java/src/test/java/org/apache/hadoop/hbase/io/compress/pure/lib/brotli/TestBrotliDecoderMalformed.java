@@ -21,8 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -33,8 +35,10 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Truncates and corrupts Brotli streams at every offset and checks that the Java decoder either
- * fails with an IOException or, for a corrupted stream that is still valid, decodes it, the same
- * way as a fresh decoder does; and that it never writes outside its output range.
+ * fails with an IOException that reports an error it found in the stream or, for a corrupted stream
+ * that is still valid, decodes it, the same way as a fresh decoder does; and that it never writes
+ * outside its output range. Crafted streams check the reason for each refusal, and that a stream
+ * declaring more output than the output range is refused before its window is allocated.
  * <p>
  * The streams are test vectors of the Brotli project that cover compressed, uncompressed and
  * metadata meta-blocks, the static dictionary, and long backward references. Where Brotli4j's
@@ -47,6 +51,10 @@ public class TestBrotliDecoderMalformed {
   private static final int MARGIN = 16;
   /** The output bound: room for every corrupted stream that still decodes to a small output. */
   private static final int MAX_OUT = 1 << 19;
+  /** A stream header that declares the large window extension, which is refused. */
+  private static final byte[] LARGE_WINDOW = { 0x11, (byte) 0x83, 0x01, 0x03 };
+  /** The reason for refusing a stream whose meta-blocks declare more than the output range. */
+  private static final String DECLARES_TOO_MUCH = "declares more output than the output space";
 
   private static List<byte[]> streams() throws IOException {
     List<byte[]> streams = new ArrayList<>();
@@ -77,6 +85,7 @@ public class TestBrotliDecoderMalformed {
           fail("A truncated stream decoded: " + len + " of " + s.length + " bytes");
         } catch (IOException expected) {
           // A stream cut short is never complete
+          BrotliTestData.assertDecoderError(expected);
         }
         assertSentinels(out);
         cases++;
@@ -105,6 +114,7 @@ public class TestBrotliDecoderMalformed {
             decoded++;
           } catch (IOException e) {
             assertTrue(expected == null, "Failed only with a reused decoder: " + e);
+            BrotliTestData.assertDecoderError(e);
             failed++;
           }
           assertSentinels(out);
@@ -133,29 +143,39 @@ public class TestBrotliDecoderMalformed {
   }
 
   @Test
-  public void testLargeWindowStreamsRefused() throws IOException {
+  public void testLargeWindowStreamsRefused() {
     // A stream header that declares the large window extension: WBITS bits 0x11 then 6 bits of size
-    byte[] c = { 0x11, (byte) 0x83, 0x01, 0x03 };
-    try {
-      new BrotliDecoder().decompress(c, 0, c.length, new byte[16], 0, 16);
-      fail("A large window stream was decoded");
-    } catch (IOException expected) {
-      // refused
-    }
+    assertRejected(LARGE_WINDOW, "invalid or unsupported window bits");
   }
 
   @Test
   public void testDeclaredLengthBeyondTheBound() throws IOException {
-    // 256 KiB of zeros from 13 bytes: refused when the output bound is smaller, before the
-    // window is allocated
+    // 256 KiB of zeros from 13 bytes, in one meta-block, with a window of 4 MiB. Into a smaller
+    // output range the stream is refused when its meta-block header is read, before the window is
+    // sized for the meta-block, which would take 256 KiB
     Vector v = BrotliTestData.upstream("zeros.compressed");
-    byte[] out = new byte[v.plainLength - 1];
-    try {
-      new BrotliDecoder().decompress(v.compressed, 0, v.compressed.length, out, 0, out.length);
-      fail("Decoded past the output bound");
-    } catch (IOException expected) {
-      assertTrue(expected.getMessage().contains("output"), expected.getMessage());
+    assertRejected(new BrotliDecoder(), v.compressed, new byte[v.plainLength - 1],
+      DECLARES_TOO_MUCH);
+    java.lang.management.ThreadMXBean bean = ManagementFactory.getThreadMXBean();
+    assumeTrue(bean instanceof com.sun.management.ThreadMXBean,
+      "thread allocation counters not available");
+    com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean) bean;
+    assumeTrue(mx.isThreadAllocatedMemorySupported(), "thread allocation counters not supported");
+    mx.setThreadAllocatedMemoryEnabled(true);
+    Vector empty = BrotliTestData.upstream("empty.compressed");
+    byte[] out = new byte[1024];
+    long tid = Thread.currentThread().getId();
+    long least = Long.MAX_VALUE;
+    for (int i = 0; i < 3; i++) {
+      // A decoder that has allocated its tables, and has refused a stream, but has no window
+      BrotliDecoder decoder = new BrotliDecoder();
+      decoder.decompress(empty.compressed, 0, empty.compressed.length, out, 0, out.length);
+      assertRejected(decoder, LARGE_WINDOW, out, "window bits");
+      long before = mx.getThreadAllocatedBytes(tid);
+      assertRejected(decoder, v.compressed, out, DECLARES_TOO_MUCH);
+      least = Math.min(least, mx.getThreadAllocatedBytes(tid) - before);
     }
+    assertTrue(least < 64 * 1024, "bytes allocated to refuse the stream: " + least);
   }
 
   @Test
@@ -186,23 +206,30 @@ public class TestBrotliDecoderMalformed {
   @Test
   public void testMetadataHeaderPaddingNotZero() {
     // A metadata block of one byte whose padding bit after the header is set: rejected
-    assertRejected(unhex("2c805c0000085803"));
+    assertRejected(unhex("2c805c0000085803"), "corrupted padding bits");
   }
 
   @Test
   public void testZeroDistanceRejected() {
     // A stream with a distance of zero computed from a short distance code: rejected
-    assertRejected(unhex("13100a00a0850002060ec0c15810894962803b6d4c83181d3f42ee0c3e38e75161e0"
-      + "98af01a3c900e3ebeb8d980747df0306817ec1604910d5c8bcded11b30"));
+    assertRejected(
+      unhex("13100a00a0850002060ec0c15810894962803b6d4c83181d3f42ee0c3e38e75161e0"
+        + "98af01a3c900e3ebeb8d980747df0306817ec1604910d5c8bcded11b30"),
+      "distance that is not positive");
   }
 
-  private static void assertRejected(byte[] c) {
-    byte[] out = new byte[1 << 16];
+  private static void assertRejected(byte[] c, String reason) {
+    assertRejected(new BrotliDecoder(), c, new byte[1 << 16], reason);
+  }
+
+  /** Checks that the decoder rejects the stream for the given reason, found by the decoder. */
+  private static void assertRejected(BrotliDecoder decoder, byte[] c, byte[] out, String reason) {
     try {
-      int n = new BrotliDecoder().decompress(c, 0, c.length, out, 0, out.length);
+      int n = decoder.decompress(c, 0, c.length, out, 0, out.length);
       fail("Decoded " + n + " bytes");
     } catch (IOException expected) {
-      // rejected
+      assertTrue(expected.getMessage().contains(reason), expected.getMessage());
+      BrotliTestData.assertDecoderError(expected);
     }
   }
 

@@ -228,7 +228,8 @@ public final class BrotliTestData {
 
   /**
    * Decodes with a new Java decoder into at most {@code maxOut} bytes; returns null if the input is
-   * rejected. Any exception other than an IOException propagates.
+   * rejected. Any exception other than an IOException propagates, and the IOException must report
+   * an error the decoder found (see {@link #assertDecoderError(IOException)}).
    */
   static byte[] decodeFresh(byte[] in, int maxOut) {
     byte[] out = new byte[maxOut];
@@ -236,7 +237,30 @@ public final class BrotliTestData {
       int n = new BrotliDecoder().decompress(in, 0, in.length, out, 0, maxOut);
       return java.util.Arrays.copyOf(out, n);
     } catch (IOException e) {
+      assertDecoderError(e);
       return null;
+    }
+  }
+
+  /**
+   * Checks that an IOException of the decoder reports an error the decoder found in the stream: its
+   * cause is the decoder's own exception, or it has no cause and reports that the stream does not
+   * fit the output range. An index out of bounds, or any other unchecked exception, turned into an
+   * IOException fails the check, so that it cannot pass for a rejected stream.
+   */
+  static void assertDecoderError(IOException e) {
+    assertDecoderError(e, "");
+  }
+
+  /** As {@link #assertDecoderError(IOException)}, with a description of the case for failures. */
+  static void assertDecoderError(IOException e, String what) {
+    Throwable cause = e.getCause();
+    if (cause == null) {
+      if (!e.getMessage().startsWith("Brotli stream decompresses to more than")) {
+        throw new AssertionError(what + "unexpected IOException: " + e, e);
+      }
+    } else if (cause.getClass() != BrotliRuntimeException.class) {
+      throw new AssertionError(what + "not an error found by the decoder: " + e, e);
     }
   }
 

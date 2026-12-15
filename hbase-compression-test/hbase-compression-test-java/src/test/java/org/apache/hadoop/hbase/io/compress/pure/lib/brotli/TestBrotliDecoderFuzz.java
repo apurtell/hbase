@@ -43,7 +43,9 @@ import org.slf4j.LoggerFactory;
  * that decodes every input of the run; where Brotli4j's native library loads, it must also be the
  * output of Brotli4j's decoder, and an input the Java decoder rejects must be one Brotli4j rejects,
  * or one that holds a complete stream followed by bytes after its end, which the Java decoder
- * rejects and Brotli4j does not report. Any other exception type fails the test.
+ * rejects and Brotli4j does not report. Every rejection must be an error the decoder found in the
+ * input: an unchecked exception of any other kind, such as an index out of bounds, fails the test,
+ * whether it is thrown or reported as the cause of an IOException.
  */
 @Tag(MediumTests.TAG)
 public class TestBrotliDecoderFuzz {
@@ -76,6 +78,7 @@ public class TestBrotliDecoderFuzz {
         int n = reused.decompress(in, 0, in.length, out, 0, MAX_OUT);
         got = Arrays.copyOf(out, n);
       } catch (IOException e) {
+        BrotliTestData.assertDecoderError(e, "case " + i + ": ");
         got = null;
       } catch (RuntimeException | Error e) {
         throw new AssertionError("case " + i + ": " + e, e);
@@ -123,6 +126,7 @@ public class TestBrotliDecoderFuzz {
       int n = new BrotliDecoder().decompress(in, 0, in.length, out, 0, out.length);
       return Arrays.copyOf(out, n);
     } catch (IOException e) {
+      BrotliTestData.assertDecoderError(e);
       return null;
     }
   }
