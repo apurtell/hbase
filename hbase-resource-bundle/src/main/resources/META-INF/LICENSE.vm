@@ -235,7 +235,12 @@ under the License.
 #if("$!{bundled_brotli}" == "true")
 #set($bundled_brotli_enabled = true)
 #end
-#if($bundled_jquery_enabled || $bundled_vega_enabled || $bundled_logo_enabled || $bundled_zstd_enabled || $bundled_brotli_enabled || $bundled_dependencies_enabled)
+## Only the modules that contain the LZ4 library set bundled_lz4, so it may be undefined here.
+#set($bundled_lz4_enabled = false)
+#if("$!{bundled_lz4}" == "true")
+#set($bundled_lz4_enabled = true)
+#end
+#if($bundled_jquery_enabled || $bundled_vega_enabled || $bundled_logo_enabled || $bundled_zstd_enabled || $bundled_brotli_enabled || $bundled_lz4_enabled || $bundled_dependencies_enabled)
 ====
 ${project.name} contained works
 
@@ -371,6 +376,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+#end
+#macro(lz4_license)
+----
+This project contains the LZ4 library version 1.11.1
+(https://github.com/lz4/lz4), the block format compressors and decompressor,
+compiled into the native library this module bundles, which is available
+under the following '2-clause BSD' license.
+
+LZ4 Library
+Copyright (c) 2011-2020, Yann Collet
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #end
 #macro(orca_logo_license)
 ----
@@ -714,6 +751,12 @@ Apache HBase - Server contained works
 Apache HBase - Compression - Java contained works
 #zstd_license()
 #brotli_license()
+#end
+## supplemental for o.a.hbase:hbase-compression-native
+#macro( hbase_compression_native_license )
+====
+Apache HBase - Compression - Native contained works
+#lz4_license()
 #end
 ## supplemental from httpcomponents:httpcore
 #macro (httpcomponents_httpcore_license)
@@ -1439,6 +1482,9 @@ You can redistribute it and/or modify it under either the terms of the
 #if(${bundled_brotli_enabled})
 #brotli_license()
 #end
+#if(${bundled_lz4_enabled})
+#lz4_license()
+#end
 ## when true, we're in a module that makes a binary dist with
 ## bundled works.
 #if(${bundled_dependencies_enabled})
@@ -1519,6 +1565,9 @@ ${dep.scm.url}
 #end
 #if($dep.artifactId.equals("hbase-compression-java"))
 #hbase_compression_java_license()
+#end
+#if($dep.artifactId.equals("hbase-compression-native"))
+#hbase_compression_native_license()
 #end
 #if($dep.artifactId.equals("httpcore") && $dep.groupId.equals("org.apache.httpcomponents"))
 ## Server includes httpcomponents:httpcore 4.1.2 (rather than 4.2.5 from client / assembly), and

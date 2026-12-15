@@ -1,0 +1,354 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <!--
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+-->
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.apache.hbase</groupId>
+    <artifactId>hbase-compression</artifactId>
+    <version>${revision}</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+  <artifactId>hbase-compression-native</artifactId>
+  <name>Apache HBase - Compression - Native</name>
+  <description>Native compression kernels built from vendored upstream sources, with every symbol
+    hidden except the JNI entry points, and the Java binding that loads them. Without the native
+    profile the jar holds only the Java classes and the library reports itself unavailable.</description>
+  <properties>
+    <!-- Executables driving the native build. Override to run them elsewhere, for example inside
+      the container of dev-support/native-compression (see README.md). -->
+    <native.cmake>cmake</native.cmake>
+    <native.ctest>ctest</native.ctest>
+    <!-- Highest GLIBC_ symbol version the Linux library may require; the export audit fails the
+      build above it. -->
+    <native.glibc.max>2.17</native.glibc.max>
+    <!-- Optional directory of libraries built elsewhere, laid out as
+      <dir>/<platform>/<library>, to bundle beside this build's library. Setting it on the command
+      line activates the native-prebuilt profile, which bundles them without a native build. -->
+    <native.prebuilt.dir/>
+    <!-- Set by the native and native-prebuilt profiles. -->
+    <native.package.skip>true</native.package.skip>
+    <native.package.require.built>false</native.package.require.built>
+    <!-- Read by the ctest executions; -DskipTests skips them with the Java tests. -->
+    <skipTests>false</skipTests>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-annotations</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+  <build>
+    <resources>
+      <resource>
+        <!-- build.properties carries the build id the loader requires the library to match -->
+        <filtering>true</filtering>
+        <directory>src/main/resources</directory>
+      </resource>
+    </resources>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>default-compile</id>
+            <configuration>
+              <!-- the same release as the base tier of hbase-compression-java -->
+              <release>8</release>
+              <!-- JNI headers for the native build, so the C compiler checks every JNI definition
+                against the Java declarations, and the ABI version has one definition. -->
+              <compilerArgs>
+                <arg>-h</arg>
+                <arg>${project.build.directory}/native/javah</arg>
+              </compilerArgs>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <!-- Bundles the libraries into the jar when the native or native-prebuilt profile is on.
+          Without them nothing is bundled and the loader reports the library unavailable. -->
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>${exec.maven.version}</version>
+        <executions>
+          <execution>
+            <id>native-package</id>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <phase>process-classes</phase>
+            <configuration>
+              <skip>${native.package.skip}</skip>
+              <executable>bash</executable>
+              <arguments>
+                <argument>${basedir}/src/main/native/package-libraries.sh</argument>
+                <argument>${project.build.outputDirectory}/META-INF/native/hbase-compression-native</argument>
+                <argument>${native.package.require.built}</argument>
+                <argument>${project.build.directory}/native/out</argument>
+                <argument>${native.prebuilt.dir}</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- licensing info for the LZ4 library compiled into the native library -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-remote-resources-plugin</artifactId>
+        <dependencies>
+          <!-- resource bundle only needed at build time -->
+          <dependency>
+            <groupId>org.apache.hbase</groupId>
+            <artifactId>hbase-resource-bundle</artifactId>
+            <version>${project.version}</version>
+          </dependency>
+        </dependencies>
+        <executions>
+          <execution>
+            <id>bundled-licenses</id>
+            <goals>
+              <goal>process</goal>
+            </goals>
+            <configuration>
+              <attachToTest>false</attachToTest>
+              <properties>
+                <copyright_end_year>${build.year}</copyright_end_year>
+                <debug_print_included_work_info>${license.debug.print.included}</debug_print_included_work_info>
+                <bundled_dependencies>${license.bundles.dependencies}</bundled_dependencies>
+                <bundled_jquery>${license.bundles.jquery}</bundled_jquery>
+                <bundled_vega>${license.bundles.vega}</bundled_vega>
+                <bundled_logo>${license.bundles.logo}</bundled_logo>
+                <bundled_bootstrap>${license.bundles.bootstrap}</bundled_bootstrap>
+                <bundled_lz4>true</bundled_lz4>
+              </properties>
+              <resourceBundles>
+                <resourceBundle>${project.groupId}:hbase-resource-bundle:${project.version}</resourceBundle>
+              </resourceBundles>
+              <supplementalModelArtifacts>
+                <supplementalModelArtifact>${project.groupId}:hbase-resource-bundle:${project.version}</supplementalModelArtifact>
+              </supplementalModelArtifacts>
+              <supplementalModels>
+                <supplementalModel>supplemental-models.xml</supplementalModel>
+              </supplementalModels>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>net.revelc.code</groupId>
+        <artifactId>warbucks-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+  <profiles>
+    <!--
+      Builds the native library for this platform with CMake and bundles it in the jar. Linux and
+      macOS only: the CMake configuration stops on any other system.
+        compile          javac writes the JNI headers; cmake configures target/native, which
+                         checks the vendored sources against their manifest and applies the patch
+                         series in src/main/patches/<lib>/, then builds; the export audit runs
+                         after the link
+        process-classes  copy the library (and any from native.prebuilt.dir) into
+                         META-INF/native/hbase-compression-native/<platform>/ with the SHA-256
+                         manifest
+        test             ctest: C unit tests and the export audit; the Java tests are required to
+                         find the library instead of being skipped
+    -->
+    <profile>
+      <id>native</id>
+      <properties>
+        <native.package.skip>false</native.package.skip>
+        <native.package.require.built>true</native.package.require.built>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>native-configure</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>compile</phase>
+                <configuration>
+                  <executable>${native.cmake}</executable>
+                  <arguments>
+                    <argument>-S</argument>
+                    <argument>${basedir}/src/main/native</argument>
+                    <argument>-B</argument>
+                    <argument>${project.build.directory}/native</argument>
+                    <argument>-DCMAKE_BUILD_TYPE=Release</argument>
+                    <argument>-DJAVA_HOME=${java.home}</argument>
+                    <argument>-DHBCN_JAVAH_DIR=${project.build.directory}/native/javah</argument>
+                    <argument>-DHBCN_BUILD_ID=${project.version}</argument>
+                    <argument>-DHBCN_GLIBC_MAX=${native.glibc.max}</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>native-build</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>compile</phase>
+                <configuration>
+                  <executable>${native.cmake}</executable>
+                  <arguments>
+                    <argument>--build</argument>
+                    <argument>${project.build.directory}/native</argument>
+                    <argument>--parallel</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>native-test</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${skipTests}</skip>
+                  <executable>${native.ctest}</executable>
+                  <arguments>
+                    <argument>--test-dir</argument>
+                    <argument>${project.build.directory}/native</argument>
+                    <argument>--output-on-failure</argument>
+                    <argument>--timeout</argument>
+                    <argument>600</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <systemPropertyVariables>
+                <!-- With the profile on, the library must load: fail instead of skipping. -->
+                <hbase.test.native.required>true</hbase.test.native.required>
+              </systemPropertyVariables>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <!--
+      Bundles libraries built elsewhere, from native.prebuilt.dir, without a native build, for
+      example a Linux library built in the container on another host. Activated by setting the
+      property on the command line.
+    -->
+    <profile>
+      <id>native-prebuilt</id>
+      <activation>
+        <property>
+          <name>native.prebuilt.dir</name>
+        </property>
+      </activation>
+      <properties>
+        <native.package.skip>false</native.package.skip>
+      </properties>
+    </profile>
+    <!--
+      Sanitizer build of the C core and its unit tests (AddressSanitizer and
+      UndefinedBehaviorSanitizer), configured, built and run with ctest in target/native-sanitize
+      during the test phase. It builds no JNI library, and can be used alone or with the native
+      profile.
+    -->
+    <profile>
+      <id>native-sanitize</id>
+      <properties>
+        <native.sanitize.cmake>cmake</native.sanitize.cmake>
+        <native.sanitize.ctest>ctest</native.sanitize.ctest>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>native-sanitize-configure</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${skipTests}</skip>
+                  <executable>${native.sanitize.cmake}</executable>
+                  <arguments>
+                    <argument>-S</argument>
+                    <argument>${basedir}/src/main/native</argument>
+                    <argument>-B</argument>
+                    <argument>${project.build.directory}/native-sanitize</argument>
+                    <argument>-DCMAKE_BUILD_TYPE=RelWithDebInfo</argument>
+                    <argument>-DHBCN_SANITIZE=ON</argument>
+                    <argument>-DHBCN_BUILD_ID=${project.version}</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>native-sanitize-build</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${skipTests}</skip>
+                  <executable>${native.sanitize.cmake}</executable>
+                  <arguments>
+                    <argument>--build</argument>
+                    <argument>${project.build.directory}/native-sanitize</argument>
+                    <argument>--parallel</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>native-sanitize-test</id>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <phase>test</phase>
+                <configuration>
+                  <skip>${skipTests}</skip>
+                  <executable>${native.sanitize.ctest}</executable>
+                  <arguments>
+                    <argument>--test-dir</argument>
+                    <argument>${project.build.directory}/native-sanitize</argument>
+                    <argument>--output-on-failure</argument>
+                    <argument>-V</argument>
+                    <argument>--timeout</argument>
+                    <argument>1800</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

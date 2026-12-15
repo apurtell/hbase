@@ -1,0 +1,56 @@
+Subject: Enforce the LZ4 block format rules in the block decoder
+
+The block format requires a nonzero match offset, and requires a block
+that contains a match to end with at least five literals. Reject blocks
+that break either rule, in the fast and the safe decoding loops. The offset
+test shares one unsigned comparison with the existing test of offsets that
+reach before the history, and the end of block test runs once per block,
+when the last literals are decoded.
+
+Decompression, cycles per byte, Graviton, GCC 14, median of three
+alternating runs of best of 80, before and after:
+  64 KiB HFile blocks of key values      1.055   1.055
+  64 KiB blocks, FAST_DIFF encoded       1.414   1.410
+  RPC cell block                         1.097   1.101
+  WAL values, one block per value        1.372   1.394
+  128 byte blocks of short matches       1.276   1.332
+The added cost is a few cycles per block, which shows only on the shortest
+blocks.
+---
+--- a/lz4.c
++++ b/lz4.c
+@@ -2375,7 +2375,10 @@
+             /* match ends far from oend : no end-of-block condition to check */
+             assert(op + ml < oend - FASTLOOP_SAFE_DISTANCE);
+ 
+-            if ( checkOffset && (unlikely(match + dictSize < lowPrefix)) ) {
++            /* offset 0 is invalid; with checkOffset, one unsigned comparison covers it and
++             * offsets reaching before the history (offset-1 wraps around when offset==0) */
++            if ( checkOffset ? unlikely((size_t)(offset-1) >= (size_t)(op-lowPrefix) + dictSize)
++                             : unlikely(offset == 0) ) {
+                 DEBUGLOG(5, "Error : pos=%zi, offset=%zi => outside buffers", op-lowPrefix, op-match);
+                 goto _offset_error;
+             }
+@@ -2481,6 +2484,11 @@
+                         /* last literals must end exactly at input end, within output */
+                         DEBUGLOG(5, "invalid last literals : they end at iend%+zi and oend%+zi", (ip+ll)-iend, cpy-oend);
+                         if ((ip+ll <= iend) && (cpy > oend-MFLIMIT)) goto _dst_too_small;   /* output full, input left */
++                        goto _output_error;
++                    } else if (unlikely(ll < LASTLITERALS) && (op != (BYTE*)dst)) {
++                        /* a block with a match ends with at least LASTLITERALS literals
++                         * (output before the last literals means an earlier sequence had a match) */
++                        DEBUGLOG(5, "invalid last literals : %u after a match", (unsigned)ll);
+                         goto _output_error;
+                     }
+                     LZ4_memmove(op, ip, ll);  /* supports overlapping memory regions, for in-place decompression scenarios */
+@@ -2518,7 +2526,9 @@
+         safe_match_copy:
+ #endif
+             /* literals copied, match fully decoded (ml includes MINMATCH), offset not validated yet */
+-            if ((checkOffset) && (unlikely(match + dictSize < lowPrefix))) goto _offset_error;   /* Error : offset outside buffers */
++            /* Error : offset 0, or offset outside buffers (see the fast loop) */
++            if ( checkOffset ? unlikely((size_t)(offset-1) >= (size_t)(op-lowPrefix) + dictSize)
++                             : unlikely(offset == 0) ) goto _offset_error;
+ 
+             /* end of block : the last LASTLITERALS bytes must be literals */
+             assert(op <= oend);

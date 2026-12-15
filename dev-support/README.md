@@ -64,6 +64,9 @@ configurations in this directory:
   tests using Docker and Python
 - `adhoc_run_tests/` -- Scripts for running test suites outside CI
 - `integration-test/` -- Integration test support
+- `native-compression/` -- Builds the native library of
+  `hbase-compression-native` in a pinned manylinux container, so the Linux
+  library has the same toolchain and glibc baseline whatever the host
 
 ## Utility Scripts
 
