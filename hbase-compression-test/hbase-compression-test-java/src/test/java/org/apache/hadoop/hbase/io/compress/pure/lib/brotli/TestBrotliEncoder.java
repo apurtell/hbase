@@ -189,8 +189,9 @@ public class TestBrotliEncoder {
     assertThrows(IllegalArgumentException.class,
       () -> encoder.compress(ByteBuffer.wrap(b), ByteBuffer.allocate(10).asReadOnlyBuffer()));
     assertEquals(2, BrotliEncoder.maxCompressedLength(0));
-    // The window size and an empty last meta-block fit one byte for a window of 22 bits
-    assertArrayEquals(new byte[] { 0x3B }, compress(encoder, new byte[0]));
-    assertEquals(2, compress(new BrotliEncoder(6, 10), new byte[0]).length);
+    // An empty stream is one byte, whatever the window: a 16-bit window and an empty last
+    // meta-block
+    assertArrayEquals(new byte[] { 0x06 }, compress(encoder, new byte[0]));
+    assertArrayEquals(new byte[] { 0x06 }, compress(new BrotliEncoder(6, 10), new byte[0]));
   }
 }
