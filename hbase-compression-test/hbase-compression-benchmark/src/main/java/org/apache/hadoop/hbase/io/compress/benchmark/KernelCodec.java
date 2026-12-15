@@ -38,6 +38,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliDecompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliEncoder;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lz4.Lz4Decompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoCompressor;
@@ -155,10 +156,45 @@ public abstract class KernelCodec {
           ? new ZstdCompressor()
           : new ZstdLevelCompressor(algo.getLevel()), new ZstdDecompressor(), true);
       case BROTLI:
-        // The Java Brotli code only decompresses
-        return new JavaKernel(null, new BrotliDecompressor(), false);
+        // The Java Brotli encoder compresses at qualities 5 and 6, with the window HBase's codecs
+        // and Brotli4j use by default
+        return HBasePath.javaBrotliCompresses(algo)
+          ? new JavaKernel(new BrotliKernelCompressor(algo.getLevel()), new BrotliDecompressor(),
+            true)
+          : new JavaKernel(null, new BrotliDecompressor(), false);
       default:
         return null;
+    }
+  }
+
+  /** The Java Brotli encoder, with a window of 22 bits, as the Java Brotli codec uses it. */
+  static final class BrotliKernelCompressor implements Compressor {
+    private final BrotliEncoder encoder;
+
+    BrotliKernelCompressor(int quality) {
+      this.encoder = new BrotliEncoder(quality, 22);
+    }
+
+    @Override
+    public int maxCompressedLength(int uncompressedSize) {
+      return BrotliEncoder.maxCompressedLength(uncompressedSize);
+    }
+
+    @Override
+    public int compress(byte[] input, int inputOffset, int inputLength, byte[] output,
+      int outputOffset, int maxOutputLength) {
+      return encoder.compress(input, inputOffset, inputLength, output, outputOffset,
+        maxOutputLength);
+    }
+
+    @Override
+    public void compress(ByteBuffer input, ByteBuffer output) {
+      encoder.compress(input, output);
+    }
+
+    @Override
+    public String toString() {
+      return "BrotliEncoder quality " + encoder.quality();
     }
   }
 
@@ -205,6 +241,9 @@ public abstract class KernelCodec {
       String name = compressor.getClass().getSimpleName();
       if (compressor instanceof ZstdLevelCompressor) {
         name += " level " + ((ZstdLevelCompressor) compressor).getLevel();
+      }
+      if (compressor instanceof BrotliKernelCompressor) {
+        name = compressor.toString();
       }
       return name + "/" + decompressor.getClass().getSimpleName()
         + (canCompress ? "" : " (decompression only at this level)");

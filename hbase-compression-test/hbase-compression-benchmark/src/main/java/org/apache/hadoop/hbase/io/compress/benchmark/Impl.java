@@ -105,7 +105,6 @@ public enum Impl {
           case BZIP2:
             return "org.apache.hadoop.hbase.io.compress.pure.BZip2Codec";
           case BROTLI:
-            // Decompression only
             return "org.apache.hadoop.hbase.io.compress.pure.BrotliCodec";
           default:
             break;

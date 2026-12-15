@@ -52,7 +52,7 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * <ul>
  * <li>--suites: KERNEL, HBASE (default both)</li>
  * <li>--algorithms: SNAPPY, LZ4, LZO, ZSTD_NEG5, ZSTD_1, ZSTD_3, ZSTD_5, ZSTD_6, ZSTD_7, ZSTD_9,
- * ZSTD_16, BZIP2, BROTLI_1, BROTLI_6 (default all)</li>
+ * ZSTD_16, BZIP2, BROTLI_1, BROTLI_5, BROTLI_6 (default all)</li>
  * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM, JAVA_DIRECT, JAVA_MIXED, JAVA_STREAM, JAVA_FRAMES,
  * JAVA_FRAMES_STREAM, JAVA_FROM_HADOOP, JAVA_FROM_HADOOP_STREAM (default all)</li>
  * <li>--inputs: the {@link InputClass} names (default all)</li>

@@ -33,6 +33,7 @@ import org.apache.hadoop.hbase.io.ByteBuffInputStream;
 import org.apache.hadoop.hbase.io.ByteBufferOutputStream;
 import org.apache.hadoop.hbase.io.compress.CodecPool;
 import org.apache.hadoop.hbase.io.compress.Compression;
+import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliEncoder;
 import org.apache.hadoop.hbase.io.encoding.DataBlockEncoding;
 import org.apache.hadoop.hbase.io.encoding.HFileBlockDefaultDecodingContext;
 import org.apache.hadoop.hbase.io.encoding.HFileBlockDefaultEncodingContext;
@@ -151,8 +152,14 @@ public abstract class HBasePath {
   /** Whether the implementation's codec compresses at the algorithm's level. */
   static boolean canCompress(Algo algo, Impl impl) {
     // Every implementation compresses at every level the benchmarks use, except the Java Brotli
-    // codec, which only decompresses
-    return !(algo.isBrotli() && impl.isJava());
+    // codec, which compresses at qualities 5 and 6 only
+    return !(algo.isBrotli() && impl.isJava() && !javaBrotliCompresses(algo));
+  }
+
+  /** Whether the Java Brotli encoder compresses at the algorithm's quality. */
+  static boolean javaBrotliCompresses(Algo algo) {
+    return algo.getLevel() >= BrotliEncoder.MIN_QUALITY
+      && algo.getLevel() <= BrotliEncoder.MAX_QUALITY;
   }
 
   /**

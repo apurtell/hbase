@@ -27,7 +27,7 @@ import org.apache.yetus.audience.InterfaceAudience;
  * table selects them for sources of up to 128 KiB, such as 64 KiB HFile blocks: levels 5 (greedy),
  * 6 (lazy), 7 (lazy2) and 16 (btultra). Smaller sources select other rows of the table, so at the
  * same levels WAL values and RPC cell blocks of a few KiB use lazy, lazy2 and lazy2 (and btultra2).
- * Brotli is measured at quality 1 and at HBase's default quality, 6.
+ * Brotli is measured at quality 1, at quality 5 and at HBase's default quality, 6.
  */
 @InterfaceAudience.Private
 public enum Algo {
@@ -44,6 +44,7 @@ public enum Algo {
   ZSTD_16(Compression.Algorithm.ZSTD, 16),
   BZIP2(Compression.Algorithm.BZIP2, 0),
   BROTLI_1(Compression.Algorithm.BROTLI, 1),
+  BROTLI_5(Compression.Algorithm.BROTLI, 5),
   BROTLI_6(Compression.Algorithm.BROTLI, 6);
 
   /** The level HBase's and Hadoop's Zstandard codecs use when none is configured. */
