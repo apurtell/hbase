@@ -38,7 +38,9 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.HASH_READ_SIZE;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.K_SEARCH_STRENGTH;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.count;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.hashMultiplier;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.hashPtr;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.hashWord;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.offsetToOffBase;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.readLE32;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.readLE64;
@@ -58,7 +60,14 @@ final class ZstdFastMatchFinders {
   private ZstdFastMatchFinders() {
   }
 
-  /** ZSTD_compressBlock_fast_noDict_generic */
+  /**
+   * ZSTD_compressBlock_fast_noDict_generic. Every hash reads the eight bytes at its position (at
+   * most ilimit, so within the block) and is computed as {@link ZstdCompressInternal#hashWord}
+   * without a dispatch on the hash length; the word read at ip2 also serves the repeat check there.
+   * A table entry below the prefix is never followed: the candidate position is replaced by ip0 +
+   * 1, which is within the block, and the result of the comparison is discarded with the entry's
+   * validity in the same test, without a branch.
+   */
   @SuppressWarnings("checkstyle:MethodLength")
   static int compressBlockFast(ZstdMatchState ms, ZstdSeqStore seqStore, int[] rep, int istart,
     int srcSize) {
@@ -67,6 +76,9 @@ final class ZstdFastMatchFinders {
     final int[] hashTable = ms.hashTable;
     final int hlog = cParams.hashLog;
     final int mls = Math.max(4, Math.min(cParams.minMatch, 7));
+    final int preShift = 64 - 8 * mls;
+    final long multiplier = hashMultiplier(mls);
+    final int postShift = 64 - hlog;
     final int stepSize = cParams.targetLength + (cParams.targetLength == 0 ? 1 : 0) + 1;
     final int base = ms.base;
     final int endIndex = istart - base + srcSize;
@@ -120,18 +132,19 @@ final class ZstdFastMatchFinders {
       if (ip3 >= ilimit) {
         break;
       }
-      hash0 = hashPtr(b, ip0, hlog, mls);
-      hash1 = hashPtr(b, ip1, hlog, mls);
+      hash0 = hashWord(readLE64(b, ip0), preShift, multiplier, postShift);
+      hash1 = hashWord(readLE64(b, ip1), preShift, multiplier, postShift);
       matchIdx = hashTable[hash0];
 
       boolean found = false;
       boolean isRep = false;
       do {
+        final long w2 = readLE64(b, ip2);
         int rval = readLE32(b, ip2 - repOffset1);
         current0 = ip0 - base;
         hashTable[hash0] = current0;
         // repcode at ip2
-        if (readLE32(b, ip2) == rval && repOffset1 > 0) {
+        if (((int) w2 == rval) & (repOffset1 > 0)) {
           ip0 = ip2;
           match0 = ip0 - repOffset1;
           mLength = (b[ip0 - 1] == b[match0 - 1]) ? 1 : 0;
@@ -144,20 +157,20 @@ final class ZstdFastMatchFinders {
           isRep = true;
           break;
         }
-        if (match4Found(b, ip0, base + matchIdx, matchIdx, prefixStartIndex)) {
+        if (match4Found(b, ip0, base, matchIdx, prefixStartIndex)) {
           hashTable[hash1] = ip1 - base;
           found = true;
           break;
         }
         matchIdx = hashTable[hash1];
         hash0 = hash1;
-        hash1 = hashPtr(b, ip2, hlog, mls);
+        hash1 = hashWord(w2, preShift, multiplier, postShift);
         ip0 = ip1;
         ip1 = ip2;
         ip2 = ip3;
         current0 = ip0 - base;
         hashTable[hash0] = current0;
-        if (match4Found(b, ip0, base + matchIdx, matchIdx, prefixStartIndex)) {
+        if (match4Found(b, ip0, base, matchIdx, prefixStartIndex)) {
           if (step <= 4) {
             hashTable[hash1] = ip1 - base;
           }
@@ -166,7 +179,7 @@ final class ZstdFastMatchFinders {
         }
         matchIdx = hashTable[hash1];
         hash0 = hash1;
-        hash1 = hashPtr(b, ip2, hlog, mls);
+        hash1 = hashWord(readLE64(b, ip2), preShift, multiplier, postShift);
         ip0 = ip1;
         ip1 = ip2;
         ip2 = ip0 + step;
@@ -202,15 +215,16 @@ final class ZstdFastMatchFinders {
       anchor = ip0;
 
       if (ip0 <= ilimit) {
-        hashTable[hashPtr(b, base + current0 + 2, hlog, mls)] = current0 + 2;
-        hashTable[hashPtr(b, ip0 - 2, hlog, mls)] = ip0 - 2 - base;
+        hashTable[hashWord(readLE64(b, base + current0 + 2), preShift, multiplier, postShift)] =
+          current0 + 2;
+        hashTable[hashWord(readLE64(b, ip0 - 2), preShift, multiplier, postShift)] = ip0 - 2 - base;
         if (repOffset2 > 0) {
           while (ip0 <= ilimit && readLE32(b, ip0) == readLE32(b, ip0 - repOffset2)) {
             int rLength = count(b, ip0 + 4, ip0 + 4 - repOffset2, iend) + 4;
             int tmpOff = repOffset2;
             repOffset2 = repOffset1;
             repOffset1 = tmpOff;
-            hashTable[hashPtr(b, ip0, hlog, mls)] = ip0 - base;
+            hashTable[hashWord(readLE64(b, ip0), preShift, multiplier, postShift)] = ip0 - base;
             ip0 += rLength;
             seqStore.storeSeq(0, b, anchor, repcodeToOffBase(1), rLength);
             anchor = ip0;
@@ -227,9 +241,17 @@ final class ZstdFastMatchFinders {
     return iend - anchor;
   }
 
-  private static boolean match4Found(byte[] b, int currentPtr, int matchAddress, int matchIdx,
+  /**
+   * ZSTD_match4Found_cmov: whether matchIdx is at least idxLowLimit and the four bytes there equal
+   * those at currentPtr. An index below the limit is replaced by the position currentPtr + 1, so
+   * nothing outside the block is read, and is rejected in the same test as the comparison.
+   */
+  private static boolean match4Found(byte[] b, int currentPtr, int base, int matchIdx,
     int idxLowLimit) {
-    return matchIdx >= idxLowLimit && readLE32(b, currentPtr) == readLE32(b, matchAddress);
+    // all ones when matchIdx < idxLowLimit; indexes are below 2^30, so the difference cannot wrap
+    final int invalid = (matchIdx - idxLowLimit) >> 31;
+    final int address = ((base + matchIdx) & ~invalid) | ((currentPtr + 1) & invalid);
+    return ((readLE32(b, currentPtr) ^ readLE32(b, address)) | invalid) == 0;
   }
 
   /** ZSTD_compressBlock_doubleFast_noDict_generic */

@@ -298,6 +298,35 @@ final class ZstdCompressInternal {
     return (int) (((u * PRIME8BYTES) ^ s) >>> (64 - h));
   }
 
+  /**
+   * The multiplier of {@link #hashWord} for a hash of mls bytes, mls in [4, 8]. For four bytes it
+   * is the 32 bit prime as an unsigned value: shifted to the top of the word, the low 32 bits of
+   * the product are those of the 32 bit hash, so the top bits are the same.
+   */
+  static long hashMultiplier(int mls) {
+    switch (mls) {
+      case 5:
+        return PRIME5BYTES;
+      case 6:
+        return PRIME6BYTES;
+      case 7:
+        return PRIME7BYTES;
+      case 8:
+        return PRIME8BYTES;
+      default:
+        return PRIME4BYTES & 0xFFFFFFFFL;
+    }
+  }
+
+  /**
+   * The unsalted hash of mls bytes read as the little-endian word w, in hBits bits: equal to
+   * {@link #hashPtr} of those bytes, given preShift = 64 - 8 * mls, multiplier =
+   * {@link #hashMultiplier}(mls) and postShift = 64 - hBits.
+   */
+  static int hashWord(long w, int preShift, long multiplier, int postShift) {
+    return (int) (((w << preShift) * multiplier) >>> postShift);
+  }
+
   /** ZSTD_hashPtr */
   static int hashPtr(byte[] b, int p, int hBits, int mls) {
     return hashPtrSalted(b, p, hBits, mls, 0);
