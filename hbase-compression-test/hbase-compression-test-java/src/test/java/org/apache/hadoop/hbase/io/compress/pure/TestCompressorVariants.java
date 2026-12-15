@@ -45,7 +45,7 @@ public class TestCompressorVariants {
   @Test
   public void testLz4CarryWindow() throws Exception {
     check("lz4.Lz4RawArrayCompressor", "CARRY_WINDOW", Tier.LZ4_CARRY_WINDOW_PROPERTY,
-      !Tier.isX86_64());
+      !Tier.isX86_64() || Tier.selected() >= 21);
   }
 
   @Test
@@ -65,26 +65,26 @@ public class TestCompressorVariants {
       Tier.isX86_64());
   }
 
-  private static void check(String type, String field, String property, boolean platformDefault)
+  private static void check(String type, String field, String property, boolean defaultValue)
     throws Exception {
     Class<?> kernel = instance(LIB + type).getClass();
     if (Tier.selected() == 8) {
       assertFalse(hasField(kernel, field), kernel + " has no variants");
       return;
     }
-    assertEquals(expected(property, platformDefault), staticField(kernel, field),
+    assertEquals(expected(property, defaultValue), staticField(kernel, field),
       kernel.getSimpleName() + "." + field + " at tier " + Tier.selected());
   }
 
   /**
-   * The variant a run should get: the system property if it is set, otherwise the platform default.
-   * Fails on a value that is neither true nor false, which the kernel would ignore, so that a
-   * misconfigured run is not mistaken for one of the variants.
+   * The variant a run should get: the system property if it is set, otherwise the default for the
+   * platform and tier. Fails on a value that is neither true nor false, which the kernel would
+   * ignore, so that a misconfigured run is not mistaken for one of the variants.
    */
-  static boolean expected(String property, boolean platformDefault) {
+  static boolean expected(String property, boolean defaultValue) {
     String value = System.getProperty(property);
     if (value == null || value.trim().isEmpty()) {
-      return platformDefault;
+      return defaultValue;
     }
     if ("true".equalsIgnoreCase(value.trim())) {
       return true;

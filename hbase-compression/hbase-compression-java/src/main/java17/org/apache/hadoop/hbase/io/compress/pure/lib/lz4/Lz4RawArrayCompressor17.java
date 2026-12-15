@@ -67,13 +67,14 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
    * position; after a match, the load at the position two back, which is hashed into the table,
    * also gives the hash and the four bytes of the position after the match, shifted down by two
    * bytes (the hash reads only the low five bytes of the value). No load is made that the other
-   * variant does not make, so the margins are the same. By default on aarch64 only, where it is
-   * faster with {@link #INDEX_TABLE}; on x86-64 it is not. The system property
-   * {@value Tier#LZ4_CARRY_WINDOW_PROPERTY} sets it either way, for testing and diagnosis. Both
-   * variants find the same candidates and write the same bytes.
+   * variant does not make, so the margins are the same. By default on aarch64, and on x86-64 when
+   * the selected tier is 21, where it is faster with {@link #INDEX_TABLE}; on x86-64 at tier 17 it
+   * is not. The tier 21 class shares this field, so the choice follows the selected tier, not the
+   * class. The system property {@value Tier#LZ4_CARRY_WINDOW_PROPERTY} sets it either way, for
+   * testing and diagnosis. Both variants find the same candidates and write the same bytes.
    */
   private static final boolean CARRY_WINDOW =
-    Tier.booleanProperty(Tier.LZ4_CARRY_WINDOW_PROPERTY, !Tier.isX86_64());
+    Tier.booleanProperty(Tier.LZ4_CARRY_WINDOW_PROPERTY, !Tier.isX86_64() || Tier.selected() >= 21);
 
   /**
    * Compresses {@code input[inputOffset, inputOffset + inputLength)} into {@code output} from

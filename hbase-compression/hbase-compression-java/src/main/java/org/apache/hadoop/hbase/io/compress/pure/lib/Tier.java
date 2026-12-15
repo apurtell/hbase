@@ -97,7 +97,8 @@ public final class Tier {
   /**
    * System property that selects whether the LZ4 byte array compressor at tiers 17 and 21 takes the
    * bytes at a position from the eight byte load made for its hash, {@code true} or {@code false},
-   * for testing and diagnosis. Unset, the compressor chooses by platform (on aarch64 only).
+   * for testing and diagnosis. Unset, the compressor chooses by platform and tier (on aarch64, and
+   * on x86-64 at tier 21).
    */
   public static final String LZ4_CARRY_WINDOW_PROPERTY = "hbase.io.compress.pure.lz4.carryWindow";
 
