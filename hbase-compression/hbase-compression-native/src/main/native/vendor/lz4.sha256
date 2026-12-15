@@ -1,0 +1,9 @@
+# LZ4 v1.11.1, lib/ subset, unmodified.
+# Source: https://github.com/lz4/lz4/releases/download/v1.11.1/lz4-1.11.1.tar.gz
+# Archive SHA-256: 683fed08a844ad012196381e40badf80c0bbe4962959761416d41c9e67d77ec7
+# Licence: BSD-2-Clause (lib/LICENSE). Files: lib/<name> in the archive.
+8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c  LICENSE
+2e58f124f1032f15aecc99772b7de624c4289245729fa5403506f00b06a54937  lz4.c
+c204caad0638a12c9ce80831094ec8fffb34aa57e74307067b08fc9452fc2611  lz4.h
+44344dc172a6b8f6e4b915d0e792f32911b966d1df1d39731674327ffaec40f3  lz4hc.c
+8b55bd835048b399ab451dad77d40227fcbcce5d2db7b622a79d92f36dc563e1  lz4hc.h

@@ -2163,6 +2163,10 @@
               <exclude>**/pure/lib/brotli/Hasher.java</exclude>
               <exclude>**/pure/lib/brotli/MetaBlockGreedy.java</exclude>
               <exclude>**/pure/lib/brotli/MetaBlockSplit.java</exclude>
+              <!-- BSD 2-clause: the LZ4 library, vendored unmodified with its checksum manifest,
+                and the patch series applied to it at build time -->
+              <exclude>**/hbase-compression-native/src/main/native/vendor/**</exclude>
+              <exclude>**/hbase-compression-native/src/main/patches/**</exclude>
               <!-- MIT: https://github.com/rubychan/coderay/blob/master/MIT-LICENSE -->
               <exclude>**/public/old-book-static-files/coderay-asciidoctor.css</exclude>
               <!-- MIT: Asciidoctor default stylesheet https://github.com/asciidoctor/asciidoctor/blob/HEAD/LICENSE -->
