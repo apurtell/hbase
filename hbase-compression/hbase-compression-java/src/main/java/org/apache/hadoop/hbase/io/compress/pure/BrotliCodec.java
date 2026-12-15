@@ -116,7 +116,7 @@ public class BrotliCodec implements Configurable, CompressionCodec, ByteBuffDeco
   @Override
   public CompressionInputStream createInputStream(InputStream in, Decompressor d)
     throws IOException {
-    return BlockDecompressorStreams.create(in, d, bufferSize);
+    return BlockDecompressorStreams.create(in, d, bufferSize, BROTLI_BUFFER_SIZE_KEY);
   }
 
   @Override

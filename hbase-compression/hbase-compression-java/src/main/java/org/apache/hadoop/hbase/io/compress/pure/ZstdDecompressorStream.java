@@ -20,7 +20,6 @@ package org.apache.hadoop.hbase.io.compress.pure;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.Arrays;
 import java.util.Objects;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdStreamDecoder;
 import org.apache.hadoop.io.compress.CompressionInputStream;
@@ -72,6 +71,11 @@ final class ZstdDecompressorStream extends CompressionInputStream {
    * to which the chunk buffer grows at once.
    */
   private final long chunkLimit;
+  /**
+   * The largest compressed chunk accepted: {@link #MAX_CHUNK_LENGTH}, or the limit of
+   * {@link ChunkLimits} for the codec's buffer size if that is less.
+   */
+  private final int maxChunkLength;
   private final byte[] header = new byte[HEADER_SIZE];
   private final byte[] oneByte = new byte[1];
   /** Whether the data was detected as the block format. */
@@ -107,6 +111,7 @@ final class ZstdDecompressorStream extends CompressionInputStream {
     }
     this.bufferSize = bufferSize;
     this.chunkLimit = (long) bufferSize + (bufferSize >>> 8) + (128 << 10);
+    this.maxChunkLength = Math.min(MAX_CHUNK_LENGTH, ChunkLimits.maxCompressedLength(bufferSize));
   }
 
   @Override
@@ -246,8 +251,11 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   /** Block format: reads the next chunk into the buffer and returns its length. */
   private int readChunk() throws IOException {
     int len = rawReadInt();
-    if (len < 0 || len > MAX_CHUNK_LENGTH) {
-      throw new IOException("Invalid Zstandard compressed chunk length " + len);
+    if (len < 0 || len > maxChunkLength) {
+      throw new IOException("Invalid Zstandard compressed chunk length " + len
+        + (len > 0 && maxChunkLength < MAX_CHUNK_LENGTH
+          ? ": more than " + ChunkLimits.describe(maxChunkLength, ZstdCodec.ZSTD_BUFFER_SIZE_KEY)
+          : ""));
     }
     if (buffer == null || len > buffer.length) {
       // Starts small, as BlockDecompressorStreams does, and grows to the largest chunk, at once up
@@ -258,25 +266,9 @@ final class ZstdDecompressorStream extends CompressionInputStream {
         buffer = new byte[size];
       }
     }
-    int n = 0;
-    int emptyReads = 0;
-    while (n < len) {
-      if (n == buffer.length) {
-        // Beyond that, grows with the data that arrives, not with the length the chunk declares,
-        // so that a chunk length larger than the data costs at most twice the data read
-        buffer = Arrays.copyOf(buffer, (int) Math.min(len, 2L * n));
-      }
-      int count = in.read(buffer, n, Math.min(len, buffer.length) - n);
-      if (count < 0) {
-        throw new EOFException("Unexpected end of block in input stream");
-      }
-      if (count == 0) {
-        ZstdStreamDecoder.checkEmptyReads(++emptyReads);
-        continue;
-      }
-      emptyReads = 0;
-      n += count;
-    }
+    // Beyond that, grows with the data that arrives, not with the length the chunk declares, so
+    // that a chunk length larger than the data costs at most twice the data read
+    buffer = ChunkLimits.read(in, buffer, len);
     return len;
   }
 

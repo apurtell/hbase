@@ -85,7 +85,7 @@ public class SnappyCodec implements Configurable, CompressionCodec, ByteBuffDeco
   @Override
   public CompressionInputStream createInputStream(InputStream in, Decompressor d)
     throws IOException {
-    return BlockDecompressorStreams.create(in, d, bufferSize);
+    return BlockDecompressorStreams.create(in, d, bufferSize, SNAPPY_BUFFER_SIZE_KEY);
   }
 
   @Override
@@ -160,7 +160,7 @@ public class SnappyCodec implements Configurable, CompressionCodec, ByteBuffDeco
   public class HadoopSnappyDecompressor extends HadoopDecompressor<SnappyDecompressor> {
 
     HadoopSnappyDecompressor(SnappyDecompressor decompressor) {
-      super(decompressor, getBufferSize(conf));
+      super(decompressor, getBufferSize(conf), SNAPPY_BUFFER_SIZE_KEY);
     }
 
     HadoopSnappyDecompressor() {
@@ -170,6 +170,11 @@ public class SnappyCodec implements Configurable, CompressionCodec, ByteBuffDeco
     @Override
     int getDecompressedLength(ByteBuffer input) throws IOException {
       return DecompressedLength.snappy(input);
+    }
+
+    @Override
+    boolean isDecompressedLengthRecorded(ByteBuffer input) {
+      return true;
     }
 
   }

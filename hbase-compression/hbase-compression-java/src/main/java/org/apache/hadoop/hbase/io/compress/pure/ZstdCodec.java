@@ -347,7 +347,7 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
     private ZstdStreamDecoder streamDecoder;
 
     HadoopZstdDecompressor(ZstdDecompressor decompressor) {
-      super(decompressor, getBufferSize(conf));
+      super(decompressor, getBufferSize(conf), ZSTD_BUFFER_SIZE_KEY);
     }
 
     HadoopZstdDecompressor() {
@@ -359,13 +359,22 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
       return DecompressedLength.zstd(input);
     }
 
+    @Override
+    boolean isDecompressedLengthRecorded(ByteBuffer input) throws IOException {
+      boolean[] recorded = new boolean[1];
+      DecompressedLength.zstd(input, recorded);
+      return recorded[0];
+    }
+
     /**
      * Decompresses a chunk larger than the output buffer with the frame decoder, into a buffer that
      * grows with the data decoded. The length is the chunk's content size when its frames record
      * one, and otherwise counts each compressed block as the largest a block may be, so it can be
-     * far more than the chunk decompresses to; the buffer is never sized by it alone. The frame
-     * decoder applies the window limit, the content size and the checksum as it does for the frame
-     * format, and holds a window no larger than the limit.
+     * far more than the chunk decompresses to; the buffer is never sized by it alone, and never
+     * grows beyond the limit on a chunk, see {@link ChunkLimits}: decoding fails when the data
+     * decoded reaches the limit and more follows. The frame decoder applies the window limit, the
+     * content size and the checksum as it does for the frame format, and holds a window no larger
+     * than the limit.
      */
     @Override
     void decompressLarge(int length) throws IOException {
@@ -374,11 +383,12 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
       try {
         InputStream in = new ByteArrayInputStream(inBuf.array(),
           inBuf.arrayOffset() + inBuf.position(), inBuf.remaining());
-        byte[] out = new byte[(int) Math.min(length, 2L * outBuf.capacity())];
+        final int bound = Math.min(length, maxChunkLength());
+        byte[] out = new byte[(int) Math.min(bound, 2L * outBuf.capacity())];
         int pos = 0;
         while (true) {
-          if (pos == out.length && pos < length) {
-            out = Arrays.copyOf(out, (int) Math.min(length, 2L * pos));
+          if (pos == out.length && pos < bound) {
+            out = Arrays.copyOf(out, (int) Math.min(bound, 2L * pos));
           }
           int n = pos < out.length
             ? decoder.read(in, out, pos, out.length - pos)
@@ -387,6 +397,9 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
             break;
           }
           if (pos == out.length) {
+            if (length > bound) {
+              throw chunkTooLarge(null);
+            }
             throw new IOException(
               "Malformed compressed input: decompresses to more than " + length + " bytes");
           }

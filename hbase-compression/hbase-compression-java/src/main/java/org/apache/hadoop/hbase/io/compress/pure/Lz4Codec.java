@@ -85,7 +85,7 @@ public class Lz4Codec implements Configurable, CompressionCodec, ByteBuffDecompr
   @Override
   public CompressionInputStream createInputStream(InputStream in, Decompressor d)
     throws IOException {
-    return BlockDecompressorStreams.create(in, d, bufferSize);
+    return BlockDecompressorStreams.create(in, d, bufferSize, LZ4_BUFFER_SIZE_KEY);
   }
 
   @Override
@@ -160,7 +160,7 @@ public class Lz4Codec implements Configurable, CompressionCodec, ByteBuffDecompr
   public class HadoopLz4Decompressor extends HadoopDecompressor<Lz4Decompressor> {
 
     HadoopLz4Decompressor(Lz4Decompressor decompressor) {
-      super(decompressor, getBufferSize(conf));
+      super(decompressor, getBufferSize(conf), LZ4_BUFFER_SIZE_KEY);
     }
 
     HadoopLz4Decompressor() {

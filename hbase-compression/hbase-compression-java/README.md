@@ -170,6 +170,33 @@ values, RPC cell blocks, incompressible and repetitive data) against the referen
 Levels 1 and 2 have no throughput settings: the fastest settings found within the same size
 increase were only 1.04 and 1.05 to 1.07 times as fast as the level's own.
 
+## Limits on chunks
+
+The codecs write Hadoop's block stream framing: each write to a codec's output stream becomes one
+or more chunks, and a chunk holds at most the buffer size of the writing codec of data
+(`hbase.io.compress.<codec>.buffersize`, 256 KiB by default), whatever the size of the HFile block,
+WAL value or cell block written. A reader holds one compressed chunk in memory, and decompresses a
+chunk that does not fit its own buffer into a larger one, so it limits both, with a limit derived
+from its own buffer size, in `ChunkLimits`:
+
+| Limit | Value |
+|-------|-------|
+| What one chunk may decompress to | 256 times the buffer size, and at least 64 MiB |
+| The length of one compressed chunk | That, a quarter more, and 1 KiB |
+
+With the default buffer size a chunk may decompress to 64 MiB, 256 times the largest chunk a writer
+with default settings produces. A lower buffer size does not lower the limits. To read data whose
+writer used a buffer size above 64 MiB, raise the reader's buffer size: at 1 MiB the limit is 256
+MiB, which is also the largest buffer size the Zstandard codec accepts.
+
+A chunk beyond a limit fails with an IOException that names the limit and the buffer size key. A
+compressed chunk length above the limit fails before any of the chunk is read. A chunk whose format
+records its decompressed length (Snappy, and Zstandard frames with a content size, as HBase's
+Zstandard codecs write them) fails before anything is allocated for it; any other fails when its
+output reaches the limit. The Brotli decompressor and the reader of the Zstandard frame format
+decode as a stream and hold no chunk's data, and ByteBuff decompression of HFile blocks writes into
+the caller's buffer, whose size bounds it.
+
 ## Brotli
 
 `BrotliCodec` reads and writes the Brotli data of HBase's Brotli codec in

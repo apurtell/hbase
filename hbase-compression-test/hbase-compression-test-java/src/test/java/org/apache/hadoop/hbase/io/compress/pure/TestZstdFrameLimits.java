@@ -459,8 +459,9 @@ public class TestZstdFrameLimits {
     ZstdCodec codec = ZstdFormatTestUtil.blockCodec();
     long chunkLimit =
       ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT + (ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT >>> 8) + (128 << 10);
-    int[][] cases = { { ZstdDecompressorStream.MAX_CHUNK_LENGTH, 100 }, { 10 << 20, 100 },
-      { 10 << 20, 3 << 20 } };
+    // The longest chunk the default buffer size allows, and shorter ones
+    int[][] cases = { { ChunkLimits.maxCompressedLength(ZstdCodec.ZSTD_BUFFER_SIZE_DEFAULT), 100 },
+      { 10 << 20, 100 }, { 10 << 20, 3 << 20 } };
     for (int[] c : cases) {
       int chunkLength = c[0];
       int present = c[1];

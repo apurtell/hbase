@@ -607,6 +607,17 @@ writes and reads the block stream framing with the dictionary, and reads plain f
 The Java codec ignores the setting: it writes frames that need no dictionary, and fails to read
 frames that need one.
 
+#### Chunk Size Limits of the Java Codecs
+
+The Java codecs in `hbase-compression-java` write data in chunks of at most their buffer
+size, `hbase.io.compress.<codec>.buffersize`, 256 KiB by default, whatever the size of the HFile
+block, WAL value or RPC cell block. When reading, they accept a chunk that decompresses to at most
+256 times their own buffer size, and at least 64 MiB, and a compressed chunk of at most a quarter
+more than that. A chunk beyond these limits fails with an `IOException` that names the limit and the
+buffer size key. With default settings the limit is 64 MiB. To read data that was written with a
+buffer size above 64 MiB, raise the buffer size of the reader: every 4 KiB of buffer size allows
+1 MiB more.
+
 #### CompressionTest
 
 You can use the CompressionTest tool to verify that your compressor is available to HBase:

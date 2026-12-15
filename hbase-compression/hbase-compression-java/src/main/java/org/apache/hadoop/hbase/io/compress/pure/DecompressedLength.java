@@ -255,6 +255,16 @@ final class DecompressedLength {
    * largest size a block may have, so the result is never less than what the frame decompresses to.
    */
   static int zstd(ByteBuffer in) throws IOException {
+    return zstd(in, null);
+  }
+
+  /**
+   * As {@link #zstd(ByteBuffer)}, and sets the first element of the given array, if there is one,
+   * to whether every frame of the chunk records its content size, so that the result is the length
+   * the chunk must decompress to and not a bound.
+   */
+  static int zstd(ByteBuffer in, boolean[] recorded) throws IOException {
+    boolean allRecorded = true;
     int pos = in.position();
     final int limit = in.limit();
     if (pos >= limit) {
@@ -354,8 +364,12 @@ final class DecompressedLength {
         frameSize = contentSize;
       } else {
         frameSize = blocksSize;
+        allRecorded = false;
       }
       total = add(total, frameSize, "Zstandard");
+    }
+    if (recorded != null && recorded.length > 0) {
+      recorded[0] = allRecorded;
     }
     return (int) total;
   }

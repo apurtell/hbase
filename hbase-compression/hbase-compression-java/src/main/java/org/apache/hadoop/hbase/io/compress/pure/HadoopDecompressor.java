@@ -36,10 +36,16 @@ public class HadoopDecompressor<T extends Decompressor>
   protected boolean finished;
   /** The configured buffer size, to which buffers grown for a large chunk return on reset. */
   private final int bufferSize;
+  /** The configuration key of the buffer size, for error messages. */
+  private final String bufferSizeKey;
+  /** The most bytes one chunk may decompress to, see {@link ChunkLimits}. */
+  private final int maxChunkLength;
 
-  HadoopDecompressor(T decompressor, int bufferSize) {
+  HadoopDecompressor(T decompressor, int bufferSize, String bufferSizeKey) {
     this.decompressor = decompressor;
     this.bufferSize = bufferSize;
+    this.bufferSizeKey = bufferSizeKey;
+    this.maxChunkLength = ChunkLimits.maxDecompressedLength(bufferSize);
     this.inBuf = ByteBuffer.allocate(bufferSize);
     this.outBuf = ByteBuffer.allocate(bufferSize);
     this.outBuf.position(bufferSize);
@@ -79,6 +85,11 @@ public class HadoopDecompressor<T extends Decompressor>
    * {@link #decompressLarge(int)}). The larger buffer is kept for later chunks of the same stream
    * and returns to the configured size on {@link #reset()}, so the memory a pooled decompressor
    * holds stays in proportion to the input it is given. Malformed input fails with an IOException.
+   * <p>
+   * The output buffer never grows beyond the limit of {@link ChunkLimits}. A chunk whose format
+   * records a decompressed length above the limit fails before anything is allocated for it, and
+   * any other chunk that decompresses to more than the limit fails when its output reaches the
+   * limit.
    */
   private void decompressInput() throws IOException {
     outBuf.clear();
@@ -92,6 +103,10 @@ public class HadoopDecompressor<T extends Decompressor>
       if (length <= outBuf.capacity()) {
         throw new IOException("Malformed compressed input", e);
       }
+      if (length > maxChunkLength && isDecompressedLengthRecorded(inBuf)) {
+        throw new IOException("Compressed chunk decompresses to " + length + " bytes, more than "
+          + ChunkLimits.describe(maxChunkLength, bufferSizeKey), e);
+      }
       decompressLarge(length);
     }
   }
@@ -100,15 +115,43 @@ public class HadoopDecompressor<T extends Decompressor>
    * Decompresses the accumulated input, a chunk that decompresses to at most {@code length} bytes,
    * more than the output buffer holds, into a larger output buffer. Leaves the output buffer's
    * position at the end of the output. The length is exact for formats that record it, and for
-   * others a bound computed from the input's size.
+   * others a bound computed from the input's size. The buffer holds the length or the limit on a
+   * chunk, whichever is less.
    */
   void decompressLarge(int length) throws IOException {
-    outBuf = ByteBuffer.allocate(length < (1 << 30) ? CompressionUtil.roundInt2(length) : length);
+    int size = Math.min(length, maxChunkLength);
+    outBuf = ByteBuffer.allocate(
+      size < (1 << 30) ? Math.min(CompressionUtil.roundInt2(size), maxChunkLength) : size);
     try {
       decompressor.decompress(inBuf, outBuf);
     } catch (RuntimeException e) {
+      if (length > maxChunkLength) {
+        throw chunkTooLarge(e);
+      }
       throw new IOException("Malformed compressed input", e);
     }
+  }
+
+  /** The most bytes one chunk may decompress to. */
+  int maxChunkLength() {
+    return maxChunkLength;
+  }
+
+  /**
+   * The failure of a chunk whose decompressed length is not known and whose output did not fit the
+   * limit.
+   */
+  IOException chunkTooLarge(Throwable cause) {
+    return new IOException("Malformed compressed input, or a chunk that decompresses to more than "
+      + ChunkLimits.describe(maxChunkLength, bufferSizeKey), cause);
+  }
+
+  /**
+   * Whether {@link #getDecompressedLength(ByteBuffer)} of the given chunk is the length the chunk
+   * records, to which it must decompress exactly, rather than a bound.
+   */
+  boolean isDecompressedLengthRecorded(ByteBuffer input) throws IOException {
+    return false;
   }
 
   /** The capacity of the output buffer, which tests use to check memory use. */

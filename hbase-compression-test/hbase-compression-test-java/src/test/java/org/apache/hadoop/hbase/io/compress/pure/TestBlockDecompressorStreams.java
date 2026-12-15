@@ -83,10 +83,11 @@ public class TestBlockDecompressorStreams {
     CompressionCodec codec = configured(supplier);
     String name = codec.getClass().getSimpleName();
 
-    // a chunk that declares far more bytes than the input holds
+    // a chunk that declares far more bytes than the input holds, the most a chunk may declare
+    int most = ChunkLimits.maxCompressedLength(256 * 1024);
     for (int chunkBytes : new int[] { 0, 10, 100000 }) {
-      try (CompressionInputStream in = codec.createInputStream(
-        new ByteArrayInputStream(stream(1000, Integer.MAX_VALUE - 16, chunkBytes)))) {
+      try (CompressionInputStream in =
+        codec.createInputStream(new ByteArrayInputStream(stream(1000, most, chunkBytes)))) {
         assertEquals(-1, in.read(new byte[1000], 0, 1000), name + ": the input ends in the chunk");
         int capacity = ((byte[]) BUFFER.get(in)).length;
         assertTrue(

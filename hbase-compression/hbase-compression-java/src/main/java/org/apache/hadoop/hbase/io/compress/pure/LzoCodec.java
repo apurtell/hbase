@@ -85,7 +85,7 @@ public class LzoCodec implements Configurable, CompressionCodec, ByteBuffDecompr
   @Override
   public CompressionInputStream createInputStream(InputStream in, Decompressor d)
     throws IOException {
-    return BlockDecompressorStreams.create(in, d, bufferSize);
+    return BlockDecompressorStreams.create(in, d, bufferSize, LZO_BUFFER_SIZE_KEY);
   }
 
   @Override
@@ -160,7 +160,7 @@ public class LzoCodec implements Configurable, CompressionCodec, ByteBuffDecompr
   public class HadoopLzoDecompressor extends HadoopDecompressor<LzoDecompressor> {
 
     HadoopLzoDecompressor(LzoDecompressor decompressor) {
-      super(decompressor, getBufferSize(conf));
+      super(decompressor, getBufferSize(conf), LZO_BUFFER_SIZE_KEY);
     }
 
     HadoopLzoDecompressor() {
