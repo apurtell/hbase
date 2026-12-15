@@ -20,9 +20,6 @@ final class State {
   byte[] distExtraBits;
   byte[] output;
   byte[] byteBuffer; // BitReader
-
-  short[] shortBuffer; // BitReader
-
   int[] intBuffer; // BitReader
   int[] rings;
   int[] blockTrees;
@@ -35,9 +32,8 @@ final class State {
 
   int runningState; // Default value is 0 == Decode.UNINITIALIZED
   int nextRunningState;
-  int accumulator32; // BitReader: pre-fetched bits.
   int bitOffset; // BitReader: bit-reading position in accumulator.
-  int halfOffset; // BitReader: offset of next item in intBuffer/shortBuffer.
+  int halfOffset; // BitReader: offset of next item in intBuffer.
   int tailBytes; // BitReader: number of bytes in unfinished half.
   int endOfStreamReached; // BitReader: input stream is finished.
   int metaBlockLength;
@@ -152,7 +148,6 @@ final class State {
     accumulator64 = 0;
     runningState = 0;
     nextRunningState = 0;
-    accumulator32 = 0;
     bitOffset = 0;
     halfOffset = 0;
     tailBytes = 0;

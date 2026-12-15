@@ -28,9 +28,6 @@ final class BitReader {
   // 6: the accumulator is a long, and the input is read into it 32 bits at a time.
   private static final int LOG_BITNESS = 6;
 
-  // Code under "if (BIT_READER_DEBUG != 0)" is pruned by the compiler.
-  private static final int BIT_READER_DEBUG = 0;
-
   static final int BITNESS = 1 << LOG_BITNESS;
 
   private static final int BYTENESS = BITNESS / 8;
@@ -42,8 +39,7 @@ final class BitReader {
   private static final int SAFEGUARD = 36;
   private static final int WATERLINE = CAPACITY - SAFEGUARD;
 
-  // "Half" refers to "half of native integer type", i.e. on 64-bit machines it is 32-bit type,
-  // on 32-bit machines it is 16-bit.
+  // "Half" refers to half of the accumulator: the input is read 32 bits, an int, at a time.
   private static final int HALF_BITNESS = BITNESS / 2;
   private static final int HALF_SIZE = BYTENESS / 2;
   private static final int HALVES_CAPACITY = CAPACITY / HALF_SIZE;
@@ -125,49 +121,23 @@ final class BitReader {
     return BROTLI_OK;
   }
 
-  static void assertAccumulatorHealthy(State s) {
-    if (s.bitOffset > BITNESS) {
-      throw new IllegalStateException("Accumulator underloaded: " + s.bitOffset);
-    }
-  }
-
   static void fillBitWindow(State s) {
-    if (BIT_READER_DEBUG != 0) {
-      assertAccumulatorHealthy(s);
-    }
     if (s.bitOffset >= HALF_BITNESS) {
       // Same as doFillBitWindow. JVM fails to inline it.
-      if (BITNESS == 64) {
-        s.accumulator64 = ((long) s.intBuffer[s.halfOffset++] << HALF_BITNESS)
-          | Utils.shr64(s.accumulator64, HALF_BITNESS);
-      } else {
-        s.accumulator32 = ((int) s.shortBuffer[s.halfOffset++] << HALF_BITNESS)
-          | Utils.shr32(s.accumulator32, HALF_BITNESS);
-      }
+      s.accumulator64 = ((long) s.intBuffer[s.halfOffset++] << HALF_BITNESS)
+        | Utils.shr64(s.accumulator64, HALF_BITNESS);
       s.bitOffset -= HALF_BITNESS;
     }
   }
 
   static void doFillBitWindow(State s) {
-    if (BIT_READER_DEBUG != 0) {
-      assertAccumulatorHealthy(s);
-    }
-    if (BITNESS == 64) {
-      s.accumulator64 = ((long) s.intBuffer[s.halfOffset++] << HALF_BITNESS)
-        | Utils.shr64(s.accumulator64, HALF_BITNESS);
-    } else {
-      s.accumulator32 = ((int) s.shortBuffer[s.halfOffset++] << HALF_BITNESS)
-        | Utils.shr32(s.accumulator32, HALF_BITNESS);
-    }
+    s.accumulator64 = ((long) s.intBuffer[s.halfOffset++] << HALF_BITNESS)
+      | Utils.shr64(s.accumulator64, HALF_BITNESS);
     s.bitOffset -= HALF_BITNESS;
   }
 
   static int peekBits(State s) {
-    if (BITNESS == 64) {
-      return (int) Utils.shr64(s.accumulator64, s.bitOffset);
-    } else {
-      return Utils.shr32(s.accumulator32, s.bitOffset);
-    }
+    return (int) Utils.shr64(s.accumulator64, s.bitOffset);
   }
 
   /**
@@ -180,18 +150,9 @@ final class BitReader {
     return v;
   }
 
+  /** As {@link #readFewBits(State, int)}. */
   static int readBits(State s, int n) {
-    if (HALF_BITNESS >= 24) {
-      return readFewBits(s, n);
-    } else {
-      return (n <= 16) ? readFewBits(s, n) : readManyBits(s, n);
-    }
-  }
-
-  private static int readManyBits(State s, int n) {
-    final int low = readFewBits(s, 16);
-    doFillBitWindow(s);
-    return low | (readFewBits(s, n - 16) << 16);
+    return readFewBits(s, n);
   }
 
   static int initBitReader(State s) {
@@ -202,16 +163,11 @@ final class BitReader {
     } else {
       Utils.fillBytesWithZeroes(s.byteBuffer, 0, BUFFER_SIZE);
     }
-    if (BITNESS == 64) {
-      s.accumulator64 = 0;
-      if (s.intBuffer == null) {
-        s.intBuffer = new int[HALF_BUFFER_SIZE];
-      } else {
-        Utils.fillIntsWithZeroes(s.intBuffer, 0, HALF_BUFFER_SIZE);
-      }
+    s.accumulator64 = 0;
+    if (s.intBuffer == null) {
+      s.intBuffer = new int[HALF_BUFFER_SIZE];
     } else {
-      s.accumulator32 = 0;
-      s.shortBuffer = new short[HALF_BUFFER_SIZE];
+      Utils.fillIntsWithZeroes(s.intBuffer, 0, HALF_BUFFER_SIZE);
     }
     s.bitOffset = BITNESS;
     s.halfOffset = HALVES_CAPACITY;
@@ -321,25 +277,17 @@ final class BitReader {
   }
 
   /**
-   * Translates bytes to halves (int/short).
+   * Translates bytes to halves, little-endian ints.
    */
   static void bytesToNibbles(State s, int byteLen) {
     final byte[] byteBuffer = s.byteBuffer;
     final int halfLen = byteLen >> LOG_HALF_SIZE;
-    if (BITNESS == 64) {
-      final int[] intBuffer = s.intBuffer;
-      for (int i = 0; i < halfLen; ++i) {
-        intBuffer[i] =
-          ((int) byteBuffer[i * 4] & 0xFF) | (((int) byteBuffer[(i * 4) + 1] & 0xFF) << 8)
-            | (((int) byteBuffer[(i * 4) + 2] & 0xFF) << 16)
-            | (((int) byteBuffer[(i * 4) + 3] & 0xFF) << 24);
-      }
-    } else {
-      final short[] shortBuffer = s.shortBuffer;
-      for (int i = 0; i < halfLen; ++i) {
-        shortBuffer[i] = (short) (((int) byteBuffer[i * 2] & 0xFF)
-          | (((int) byteBuffer[(i * 2) + 1] & 0xFF) << 8));
-      }
+    final int[] intBuffer = s.intBuffer;
+    for (int i = 0; i < halfLen; ++i) {
+      intBuffer[i] =
+        ((int) byteBuffer[i * 4] & 0xFF) | (((int) byteBuffer[(i * 4) + 1] & 0xFF) << 8)
+          | (((int) byteBuffer[(i * 4) + 2] & 0xFF) << 16)
+          | (((int) byteBuffer[(i * 4) + 3] & 0xFF) << 24);
     }
   }
 

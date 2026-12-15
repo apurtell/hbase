@@ -406,7 +406,8 @@ final class Decode {
     /* Speculative single entry table group. */
     final int[] table = s.codeLengthTable;
     final int tableIdx = table.length - 1;
-    table[tableIdx] = 0;
+    // The offset slot, the last entry, stays 0: every code length of the code length code is at
+    // most 5, the root bits, so the table is written only in its 32 root entries
     Huffman.buildHuffmanTable(table, tableIdx, 5, codeLengthCodeLengths, CODE_LENGTH_CODES, s);
 
     while (symbol < numSymbols && space > 0) {
