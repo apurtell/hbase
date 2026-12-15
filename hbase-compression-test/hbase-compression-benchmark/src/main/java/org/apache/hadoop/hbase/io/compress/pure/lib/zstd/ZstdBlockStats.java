@@ -57,6 +57,24 @@ public final class ZstdBlockStats {
     long longBits; // sequences with more extra bits than the reload threshold
     long literalBytes;
     long matchBytes;
+    long[][] fseLog = new long[3][10]; // literal length, offset, match length table logs
+    long[] worstBits = new long[64]; // per block, the most bits one sequence may take
+    long blocksTwoFit; // blocks whose tables allow two sequences in 56 bits
+    long[] sequenceBits = new long[64]; // per sequence, values and state updates
+    long pairsFit; // consecutive pairs of a block taking at most 56 bits
+    long pairs;
+    long[] offsetBits = new long[32]; // per sequence, extra bits of the offset
+  }
+
+  /** The most extra bits, and the most state bits, of the first 2^log entries of a table. */
+  static int[] worst(long[] decode, int log) {
+    int extra = 0;
+    int state = 0;
+    for (int i = 0; i < 1 << log; i++) {
+      extra = Math.max(extra, (int) (decode[i] >>> 32) & 0xFF);
+      state = Math.max(state, (int) (decode[i] >>> 40) & 0xFF);
+    }
+    return new int[] { extra, state };
   }
 
   /** Records the sequences of each call, then decodes with the tier's decoder. */
@@ -84,6 +102,18 @@ public final class ZstdBlockStats {
     private void record(byte[] in, int start, int limit, int count, long[] llDecode, int llLog,
       long[] ofDecode, int ofLog, long[] mlDecode, int mlLog, int[] history) {
       s.calls++;
+      s.fseLog[0][llLog]++;
+      s.fseLog[1][ofLog]++;
+      s.fseLog[2][mlLog]++;
+      int[] wl = worst(llDecode, llLog);
+      int[] wo = worst(ofDecode, ofLog);
+      int[] wm = worst(mlDecode, mlLog);
+      int worstBits = wl[0] + wl[1] + wo[0] + wo[1] + wm[0] + wm[1];
+      s.worstBits[Math.min(worstBits, 63)]++;
+      if (2 * worstBits <= 56) {
+        s.blocksTwoFit++;
+      }
+      long previousBits = -1;
       // backward bit stream: bit i of the stream is bit (i & 7) of byte start + (i >> 3); reading
       // starts below the end mark, most significant bit first
       int last = in[limit - 1] & 0xFF;
@@ -141,6 +171,18 @@ public final class ZstdBlockStats {
           ofState = (int) (of >>> 48) + (int) read(in, start, pos, (int) (of >>> 40) & 0xFF);
         }
         s.bits += before - pos[0];
+        int sequenceBits = (int) (before - pos[0]);
+        s.sequenceBits[Math.min(sequenceBits, 63)]++;
+        s.offsetBits[ofBits]++;
+        if (previousBits >= 0) {
+          s.pairs++;
+          if (previousBits + sequenceBits <= 56) {
+            s.pairsFit++;
+          }
+          previousBits = -1;
+        } else {
+          previousBits = sequenceBits;
+        }
         s.sequences++;
         s.literalLength[literalLength == 0 ? 0
           : literalLength <= 16 ? 1
@@ -360,6 +402,36 @@ public final class ZstdBlockStats {
       "bits per sequence %.1f (extra bits %.1f); value fields without extra bits %.1f of 3;"
         + " sequences above the reload threshold %.2f %%%n",
       s.bits / seq, s.extraBits / seq, s.zeroExtraFields / seq, pct(s.longBits, seq));
+    System.out.printf(Locale.ROOT,
+      "fse logs ll %s of %s ml %s; worst bits per sequence by tables, per block %s;"
+        + " blocks allowing two sequences in 56 bits %d of %d%n",
+      histogram(s.fseLog[0]), histogram(s.fseLog[1]), histogram(s.fseLog[2]),
+      histogram(s.worstBits), s.blocksTwoFit, s.calls);
+    long upTo28 = 0;
+    long upTo32 = 0;
+    for (int i = 0; i < 64; i++) {
+      upTo28 += i <= 28 ? s.sequenceBits[i] : 0;
+      upTo32 += i <= 32 ? s.sequenceBits[i] : 0;
+    }
+    long offsetOver16 = 0;
+    for (int i = 17; i < 32; i++) {
+      offsetOver16 += s.offsetBits[i];
+    }
+    System.out.printf(Locale.ROOT,
+      "bits per sequence <=28 / <=32: %.1f / %.1f %%; max %d; pairs in 56 bits %.1f %%;"
+        + " offset extra bits %s (over 16: %.2f %%)%n",
+      pct(upTo28, seq), pct(upTo32, seq), maxIndex(s.sequenceBits), pct(s.pairsFit, s.pairs),
+      histogram(s.offsetBits), pct(offsetOver16, seq));
+  }
+
+  private static int maxIndex(long[] h) {
+    int m = -1;
+    for (int i = 0; i < h.length; i++) {
+      if (h[i] != 0) {
+        m = i;
+      }
+    }
+    return m;
   }
 
   private static double pct(long n, double d) {
