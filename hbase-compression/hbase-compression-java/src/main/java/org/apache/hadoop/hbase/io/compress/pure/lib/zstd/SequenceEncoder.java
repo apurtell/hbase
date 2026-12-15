@@ -154,9 +154,9 @@ final class SequenceEncoder {
         offsetCodeTable = DEFAULT_OFFSETS_TABLE;
         break;
       case SEQUENCE_ENCODING_COMPRESSED:
-        output += buildCompressionTable(workspace.offsetCodeTable, outputBase, output,
-          output + outputSize, sequenceCount, OFFSET_TABLE_LOG, sequences.offsetCodes,
-          workspace.counts, maxSymbol, workspace.normalizedCounts);
+        output += buildCompressionTable(workspace.offsetCodeTable, outputBase, output, outputLimit,
+          sequenceCount, OFFSET_TABLE_LOG, sequences.offsetCodes, workspace.counts, maxSymbol,
+          workspace.normalizedCounts);
         offsetCodeTable = workspace.offsetCodeTable;
         break;
       default:
