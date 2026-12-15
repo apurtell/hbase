@@ -46,6 +46,7 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.lzo.LzoDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyCompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.snappy.SnappyDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdDecompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameOptions;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
 import org.apache.hadoop.io.IOUtils;
 import org.apache.hadoop.io.compress.CompressionCodec;
@@ -149,9 +150,11 @@ public abstract class KernelCodec {
       case LZO:
         return new JavaKernel(new LzoCompressor(), new LzoDecompressor(), true);
       case ZSTD:
-        // the level compressor, as HBase's Java Zstandard codec uses at every level
-        return new JavaKernel(new ZstdLevelCompressor(algo.getLevel()), new ZstdDecompressor(),
-          true);
+        // the level compressor, as HBase's Java Zstandard codec uses at every level, writing frames
+        // as the zstd-jni kernel does: no checksum, the content size in the smallest field
+        return new JavaKernel(
+          new ZstdLevelCompressor(algo.getLevel(), ZstdFrameOptions.of(false, false)),
+          new ZstdDecompressor(), true);
       case BROTLI:
         // The Java Brotli encoder compresses at qualities 5 and 6, with the window HBase's codecs
         // and Brotli4j use by default
