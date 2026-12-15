@@ -29,8 +29,9 @@
   <artifactId>hbase-compression-native</artifactId>
   <name>Apache HBase - Compression - Native</name>
   <description>Native compression kernels built from vendored upstream sources, with every symbol
-    hidden except the JNI entry points, and the Java binding that loads them. Without the native
-    profile the jar holds only the Java classes and the library reports itself unavailable.</description>
+    hidden except the JNI entry points, the Java binding that loads them, and the codecs that use
+    them. Without the native profile the jar holds only the Java classes, the library reports
+    itself unavailable, and the codecs use the Java kernels of hbase-compression-java.</description>
   <properties>
     <!-- Executables driving the native build. Override to run them elsewhere, for example inside
       the container of dev-support/native-compression (see README.md). -->
@@ -50,10 +51,61 @@
     <skipTests>false</skipTests>
   </properties>
   <dependencies>
+    <!-- Intra-project dependencies -->
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-common</artifactId>
+    </dependency>
+    <!-- the Java codecs the native codecs extend, and their Java kernels -->
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-compression-java</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+    </dependency>
+    <!--Test-->
     <dependency>
       <groupId>org.apache.hbase</groupId>
       <artifactId>hbase-annotations</artifactId>
       <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-logging</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>jcl-over-slf4j</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>jul-to-slf4j</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-api</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-slf4j-impl</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-1.2-api</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

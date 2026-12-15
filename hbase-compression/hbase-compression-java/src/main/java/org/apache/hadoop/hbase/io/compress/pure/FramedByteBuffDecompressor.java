@@ -217,6 +217,13 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
    */
   private int decompressChunk(ByteBuff input, int inOffset, int inLength, ByteBuff output,
     int outOffset, int maxOutput) throws IOException {
+    if (decompressesDirectBuffers()) {
+      ByteBuffer in = singleBuffer(input);
+      ByteBuffer out = singleBuffer(output);
+      if (in != null && out != null && in.isDirect() && out.isDirect()) {
+        return decompressDirectChunk(in, inOffset, inLength, out, outOffset, maxOutput);
+      }
+    }
     // The input, in place in a heap buffer, or copied to scratch
     final byte[] inArray;
     final int inArrayOffset;
@@ -256,6 +263,31 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
       output.put(outOffset, outputScratchBuff, 0, n);
     }
     return n;
+  }
+
+  /**
+   * Whether chunks between two direct single buffer ByteBuffs go to the kernel ByteBuffer method,
+   * in place, rather than through byte arrays. False here, so the Java kernels always take the
+   * array path; a kernel whose ByteBuffer method works on direct memory without copying, such as a
+   * native kernel, returns true.
+   */
+  protected boolean decompressesDirectBuffers() {
+    return false;
+  }
+
+  /** Decompresses one chunk in place between direct buffers, by absolute index. */
+  private int decompressDirectChunk(ByteBuffer in, int inOffset, int inLength, ByteBuffer out,
+    int outOffset, int maxOutput) throws IOException {
+    ByteBuffer src = in.duplicate();
+    src.limit(inOffset + inLength).position(inOffset);
+    ByteBuffer dst = out.duplicate();
+    dst.limit(outOffset + maxOutput).position(outOffset);
+    try {
+      decompressor.decompress(src, dst);
+    } catch (RuntimeException e) {
+      throw new IOException("Malformed compressed chunk of " + inLength + " bytes", e);
+    }
+    return dst.position() - outOffset;
   }
 
   /** Returns the backing buffer of a single buffer ByteBuff, or null for any other ByteBuff. */
