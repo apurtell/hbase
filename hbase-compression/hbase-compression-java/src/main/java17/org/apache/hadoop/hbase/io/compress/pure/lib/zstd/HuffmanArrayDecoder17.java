@@ -50,12 +50,28 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
   private static final int FAST_SHIFT = 64 - Huffman.FAST_TABLE_LOG;
 
   /**
-   * How far a stream's loaded bytes move back, at most, in a round of the fast loop of
-   * {@link #decode4Streams}: a round starts with at most 7 bits consumed and decodes four symbols
-   * of at most {@link Huffman#FAST_TABLE_LOG} bits, 51 bits in all, below the 53 bits under the top
-   * 11 bits an index reads.
+   * The most bits of a stream consumed at the end of a round of the fast loop of
+   * {@link #decode4Streams}. A stream enters its first round with at most 8 bits consumed, 8 when
+   * its last byte holds only the end mark, and later rounds with at most 7, left over from the
+   * reload; a round decodes four symbols of at most {@link Huffman#FAST_TABLE_LOG} bits. So a round
+   * ends with at most 8 + 4 * 11 = 52 bits consumed, which must be below {@link #FAST_SHIFT}: every
+   * index of the round then reads bits of the stream only, above the marker bit, and the marker
+   * stays in the word.
    */
-  private static final int FAST_ROUND_BYTES = (7 + 4 * Huffman.FAST_TABLE_LOG) / 8;
+  private static final int FAST_ROUND_BITS = 8 + 4 * Huffman.FAST_TABLE_LOG;
+
+  /**
+   * How far a stream's loaded bytes move back, at most, in the reload at the end of a round of the
+   * fast loop: {@link #FAST_ROUND_BITS} / 8 = 6 bytes, which leaves at most 7 bits consumed.
+   */
+  private static final int FAST_ROUND_BYTES = FAST_ROUND_BITS / 8;
+
+  static {
+    // the fast loop relies on this; see FAST_ROUND_BITS
+    if (FAST_ROUND_BITS >= FAST_SHIFT) {
+      throw new AssertionError("FAST_ROUND_BITS");
+    }
+  }
 
   /** Decodes {@code input[inputOffset, inputLimit)}, one stream, into the whole output range. */
   @Override
@@ -234,11 +250,13 @@ class HuffmanArrayDecoder17 implements HuffmanArrayDecoder {
     // decode at the top, with bit 0 of the loaded bits set as a marker, so that the number of bits
     // consumed is the number of trailing zeros and consuming a code takes one shift.
     // It runs only if every stream has at least eight bytes: the loaded bytes of each are then a
-    // full eight bytes of the stream with at most 7 bits consumed. A round decodes four symbols
-    // from each stream, at most 4 * FAST_TABLE_LOG = 44 bits, so after it at most 7 + 44 = 51 bits
-    // are consumed: the marker, which moves up by the bits consumed, stays below the top 11 bits
-    // that an index reads, and the reload at the end of the round moves the loaded bytes back by
-    // at most 51 / 8 = 6 = FAST_ROUND_BYTES bytes, leaving at most 7 bits consumed again.
+    // full eight bytes of the stream with at most 8 bits consumed, 8 when the stream's last byte
+    // holds only the end mark. A round decodes four symbols from each stream, at most
+    // 4 * FAST_TABLE_LOG = 44 bits, so the first round ends with at most 8 + 44 = 52 bits consumed,
+    // FAST_ROUND_BITS, and later rounds, which start with at most 7, with at most 51: the marker,
+    // which moves up by the bits consumed, stays below the top 11 bits that an index reads, and
+    // the reload at the end of the round moves the loaded bytes back by at most 52 / 8 = 6 =
+    // FAST_ROUND_BYTES bytes, leaving at most 7 bits consumed.
     // Margins, from the caller's limits: a reload stays at or after the start of its stream if the
     // loaded bytes are at least FAST_ROUND_BYTES after it, so with them current - start bytes
     // after it, (current - start) / FAST_ROUND_BYTES rounds can run; the stores of a round end at

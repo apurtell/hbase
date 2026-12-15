@@ -322,6 +322,70 @@ public class TestHuffmanDecoderMargins {
   }
 
   /**
+   * Random symbols of the code whose codes fill whole bytes, so that a stream of them ends with a
+   * byte holding only the end mark, or null if none is found in a few tries.
+   */
+  private static byte[] symbolsFillingBytes(SplittableRandom random, Code code, int count) {
+    for (int tries = 0; tries < 200; tries++) {
+      byte[] symbols = randomSymbols(random, code, count);
+      int bits = 0;
+      for (byte symbol : symbols) {
+        bits += code.tableLog + 1 - code.weights[symbol & 0xFF];
+      }
+      if (bits % 8 == 0) {
+        return symbols;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Four streams whose codes fill whole bytes, so that the last byte of each holds only the end
+   * mark and each stream starts with 8 bits consumed, the most a stream can start the first round
+   * of the fast loop with, for codes of every log, with streams from the eight bytes the fast loop
+   * needs to many rounds' worth.
+   */
+  @Test
+  public void testFourStreamsEndingWithEndMarkAlone() {
+    SplittableRandom random = new SplittableRandom(0x456e644d61726bL);
+    int cases = 0;
+    for (int tableLog = 1; tableLog <= Huffman.MAX_TABLE_LOG; tableLog++) {
+      for (int k = 0; k < 20; k++) {
+        Code code = randomCode(random, tableLog);
+        // at least 64 symbols in each stream, so that each has at least eight bytes
+        int size = 256 + random.nextInt(k < 10 ? 64 : 2000);
+        int segment = (size + 3) / 4;
+        byte[] symbols = new byte[size];
+        boolean found = true;
+        for (int s = 0; s < 4 && found; s++) {
+          int count = s == 3 ? size - 3 * segment : segment;
+          byte[] part = symbolsFillingBytes(random, code, count);
+          if (part == null) {
+            found = false;
+          } else {
+            System.arraycopy(part, 0, symbols, s * segment, count);
+          }
+        }
+        byte[] input = found ? fourStreams(code, symbols) : null;
+        if (input == null) {
+          continue;
+        }
+        int start1 = 6;
+        int start2 = start1 + ((input[0] & 0xFF) | (input[1] & 0xFF) << 8);
+        int start3 = start2 + ((input[2] & 0xFF) | (input[3] & 0xFF) << 8);
+        int start4 = start3 + ((input[4] & 0xFF) | (input[5] & 0xFF) << 8);
+        for (int end : new int[] { start2, start3, start4, input.length }) {
+          assertEquals(1, input[end - 1], "last byte of a stream");
+        }
+        check(code, input, true, size, random.nextBoolean(), symbols,
+          "log " + tableLog + ", size " + size + ", weights " + Arrays.toString(code.weights));
+        cases++;
+      }
+    }
+    assertTrue(cases > 100, cases + " cases");
+  }
+
+  /**
    * Valid literals of every size up to 300 bytes, and some larger, in one stream and in four, for
    * codes of every log, so that the streams end at every alignment around the eight bytes the
    * decoders need to reload without a test, and the outputs end at every alignment around the four
