@@ -62,6 +62,20 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
     Tier.booleanProperty(Tier.LZ4_INDEX_TABLE_PROPERTY, Tier.isX86_64());
 
   /**
+   * Whether the bytes at a position are taken from the eight byte load already made for its hash:
+   * in the search, the four bytes compared with the candidate come from the load that hashed the
+   * position; after a match, the load at the position two back, which is hashed into the table,
+   * also gives the hash and the four bytes of the position after the match, shifted down by two
+   * bytes (the hash reads only the low five bytes of the value). No load is made that the other
+   * variant does not make, so the margins are the same. By default on aarch64 only, where it is
+   * faster; on x86-64 it is not, with {@link #INDEX_TABLE}. The system property
+   * {@value Tier#LZ4_CARRY_WINDOW_PROPERTY} sets it either way, for testing and diagnosis. Both
+   * variants find the same candidates and write the same bytes.
+   */
+  private static final boolean CARRY_WINDOW =
+    Tier.booleanProperty(Tier.LZ4_CARRY_WINDOW_PROPERTY, !Tier.isX86_64());
+
+  /**
    * Compresses {@code input[inputOffset, inputOffset + inputLength)} into {@code output} from
    * {@code outputOffset}, and returns the compressed length. The caller has checked that both
    * ranges lie within their arrays.
@@ -102,7 +116,8 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
     int anchor = ip;
     table[hash(MEM.getLong(input, ip), mask)] = ip - base;
     ip++;
-    int nextHash = hash(MEM.getLong(input, ip), mask);
+    long nextValue = MEM.getLong(input, ip);
+    int nextHash = hash(nextValue, mask);
 
     while (true) {
       int next = ip;
@@ -111,8 +126,10 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
 
       // find a four byte match, looking at fewer positions the longer none is found
       int match;
+      int value;
       do {
         int hash = nextHash;
+        value = (int) nextValue;
         ip = next;
         next += step;
         step = (findMatchAttempts++) >>> SKIP_TRIGGER;
@@ -120,9 +137,13 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
           return emitLastLiteral(output, op, input, anchor, inputLimit - anchor) - outputOffset;
         }
         match = base + table[hash];
-        nextHash = hash(MEM.getLong(input, next), mask);
+        nextValue = MEM.getLong(input, next);
+        nextHash = hash(nextValue, mask);
         table[hash] = ip - base;
-      } while (MEM.getInt(input, match) != MEM.getInt(input, ip) || match + MAX_DISTANCE < ip);
+      } while (
+        MEM.getInt(input, match) != (CARRY_WINDOW ? value : MEM.getInt(input, ip))
+          || match + MAX_DISTANCE < ip
+      );
 
       // extend the match backwards
       while (ip > anchor && match > inputOffset && input[ip - 1] == input[match - 1]) {
@@ -154,15 +175,18 @@ class Lz4RawArrayCompressor17 implements Lz4RawArrayCompressor {
         }
 
         int position = ip - 2;
-        table[hash(MEM.getLong(input, position), mask)] = position - base;
+        long window = MEM.getLong(input, position);
+        table[hash(window, mask)] = position - base;
 
         // test the next position for an immediate match
-        int hash = hash(MEM.getLong(input, ip), mask);
+        long current = CARRY_WINDOW ? window >>> 16 : MEM.getLong(input, ip);
+        int hash = hash(current, mask);
         match = base + table[hash];
         table[hash] = ip - base;
-        if (match + MAX_DISTANCE < ip || MEM.getInt(input, match) != MEM.getInt(input, ip)) {
+        if (match + MAX_DISTANCE < ip || MEM.getInt(input, match) != (int) current) {
           ip++;
-          nextHash = hash(MEM.getLong(input, ip), mask);
+          nextValue = MEM.getLong(input, ip);
+          nextHash = hash(nextValue, mask);
           break;
         }
         // another match with no literals before it

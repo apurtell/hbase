@@ -314,6 +314,7 @@
               <reportNameSuffix>cvon</reportNameSuffix>
               <systemPropertyVariables>
                 <hbase.io.compress.pure.lz4.indexTable>true</hbase.io.compress.pure.lz4.indexTable>
+                <hbase.io.compress.pure.lz4.carryWindow>true</hbase.io.compress.pure.lz4.carryWindow>
                 <hbase.io.compress.pure.lzo.shortPaths>true</hbase.io.compress.pure.lzo.shortPaths>
                 <hbase.io.compress.pure.snappy.copyStores>true</hbase.io.compress.pure.snappy.copyStores>
                 <hbase.io.compress.pure.snappy.fastSearch>true</hbase.io.compress.pure.snappy.fastSearch>
@@ -333,6 +334,7 @@
               <reportNameSuffix>cvoff</reportNameSuffix>
               <systemPropertyVariables>
                 <hbase.io.compress.pure.lz4.indexTable>false</hbase.io.compress.pure.lz4.indexTable>
+                <hbase.io.compress.pure.lz4.carryWindow>false</hbase.io.compress.pure.lz4.carryWindow>
                 <hbase.io.compress.pure.lzo.shortPaths>false</hbase.io.compress.pure.lzo.shortPaths>
                 <hbase.io.compress.pure.snappy.copyStores>false</hbase.io.compress.pure.snappy.copyStores>
                 <hbase.io.compress.pure.snappy.fastSearch>false</hbase.io.compress.pure.snappy.fastSearch>
@@ -437,6 +439,7 @@
                   <systemPropertyVariables>
                     <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
                     <hbase.io.compress.pure.lz4.indexTable>true</hbase.io.compress.pure.lz4.indexTable>
+                    <hbase.io.compress.pure.lz4.carryWindow>true</hbase.io.compress.pure.lz4.carryWindow>
                     <hbase.io.compress.pure.lzo.shortPaths>true</hbase.io.compress.pure.lzo.shortPaths>
                     <hbase.io.compress.pure.snappy.copyStores>true</hbase.io.compress.pure.snappy.copyStores>
                     <hbase.io.compress.pure.snappy.fastSearch>true</hbase.io.compress.pure.snappy.fastSearch>
@@ -457,6 +460,7 @@
                   <systemPropertyVariables>
                     <hbase.io.compress.pure.tier>17</hbase.io.compress.pure.tier>
                     <hbase.io.compress.pure.lz4.indexTable>false</hbase.io.compress.pure.lz4.indexTable>
+                    <hbase.io.compress.pure.lz4.carryWindow>false</hbase.io.compress.pure.lz4.carryWindow>
                     <hbase.io.compress.pure.lzo.shortPaths>false</hbase.io.compress.pure.lzo.shortPaths>
                     <hbase.io.compress.pure.snappy.copyStores>false</hbase.io.compress.pure.snappy.copyStores>
                     <hbase.io.compress.pure.snappy.fastSearch>false</hbase.io.compress.pure.snappy.fastSearch>

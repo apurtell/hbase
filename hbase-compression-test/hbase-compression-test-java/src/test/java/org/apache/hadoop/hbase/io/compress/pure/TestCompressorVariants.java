@@ -44,6 +44,12 @@ public class TestCompressorVariants {
   }
 
   @Test
+  public void testLz4CarryWindow() throws Exception {
+    check("lz4.Lz4RawArrayCompressor", "CARRY_WINDOW", Tier.LZ4_CARRY_WINDOW_PROPERTY,
+      !Tier.isX86_64());
+  }
+
+  @Test
   public void testLzoShortPaths() throws Exception {
     check("lzo.LzoRawArrayCompressor", "SHORT_PATHS", Tier.LZO_SHORT_PATHS_PROPERTY,
       Tier.isX86_64());
