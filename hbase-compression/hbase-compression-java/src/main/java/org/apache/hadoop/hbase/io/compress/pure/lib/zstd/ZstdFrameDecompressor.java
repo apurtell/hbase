@@ -103,6 +103,13 @@ class ZstdFrameDecompressor {
   private static final int[] OFFSET_CODES_BITS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
     15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28 };
 
+  private static final long[] LITERALS_LENGTH_CODES =
+    FseTableReader.packCodes(LITERALS_LENGTH_BASE, LITERALS_LENGTH_BITS);
+  private static final long[] MATCH_LENGTH_CODES =
+    FseTableReader.packCodes(MATCH_LENGTH_BASE, MATCH_LENGTH_BITS);
+  private static final long[] OFFSET_CODES_CODES =
+    FseTableReader.packCodes(OFFSET_CODES_BASE, OFFSET_CODES_BITS);
+
   private static final FiniteStateEntropy.Table DEFAULT_LITERALS_LENGTH_TABLE =
     new FiniteStateEntropy.Table(6,
       new int[] { 0, 16, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 32, 0, 0, 32,
@@ -409,14 +416,15 @@ class ZstdFrameDecompressor {
       int offsetCodesType = (type >>> 4) & 0b11;
       int matchLengthType = (type >>> 2) & 0b11;
 
-      input = computeLiteralsTable(literalsLengthType, inputBase, input, inputLimit);
-      input = computeOffsetsTable(offsetCodesType, inputBase, input, inputLimit);
-      input = computeMatchLengthTable(matchLengthType, inputBase, input, inputLimit);
+      // the array kernels decode with tables of their own, which a table read from the input is
+      // written to as it is read
+      final boolean arrays = inputBase instanceof byte[] && outputBase instanceof byte[]
+        && literalsBase instanceof byte[];
+      input = computeLiteralsTable(literalsLengthType, inputBase, input, inputLimit, arrays);
+      input = computeOffsetsTable(offsetCodesType, inputBase, input, inputLimit, arrays);
+      input = computeMatchLengthTable(matchLengthType, inputBase, input, inputLimit, arrays);
 
-      if (
-        inputBase instanceof byte[] && outputBase instanceof byte[]
-          && literalsBase instanceof byte[]
-      ) {
+      if (arrays) {
         if (literalsLengthDecodeSource != currentLiteralsLengthTable) {
           sequenceDecoder.buildDecodeTable(currentLiteralsLengthTable, LITERALS_LENGTH_BASE,
             LITERALS_LENGTH_BITS, literalsLengthDecode);
@@ -704,7 +712,7 @@ class ZstdFrameDecompressor {
   }
 
   private long computeMatchLengthTable(int matchLengthType, Object inputBase, long input,
-    long inputLimit) {
+    long inputLimit, boolean arrays) {
     switch (matchLengthType) {
       case SEQUENCE_ENCODING_RLE:
         verify(input < inputLimit, input, "Not enough input bytes");
@@ -724,9 +732,15 @@ class ZstdFrameDecompressor {
         verify(currentMatchLengthTable != null, input, "Expected match length table to be present");
         break;
       case SEQUENCE_ENCODING_COMPRESSED:
-        input += fse.readFseTable(matchLengthTable, inputBase, input, inputLimit,
-          MAX_MATCH_LENGTH_SYMBOL, MATCH_LENGTH_TABLE_LOG);
-        matchLengthDecodeSource = null;
+        if (arrays) {
+          input += fse.readFseTable(matchLengthTable, inputBase, input, inputLimit,
+            MAX_MATCH_LENGTH_SYMBOL, MATCH_LENGTH_TABLE_LOG, MATCH_LENGTH_CODES, matchLengthDecode);
+          matchLengthDecodeSource = matchLengthTable;
+        } else {
+          input += fse.readFseTable(matchLengthTable, inputBase, input, inputLimit,
+            MAX_MATCH_LENGTH_SYMBOL, MATCH_LENGTH_TABLE_LOG);
+          matchLengthDecodeSource = null;
+        }
         currentMatchLengthTable = matchLengthTable;
         break;
       default:
@@ -736,7 +750,7 @@ class ZstdFrameDecompressor {
   }
 
   private long computeOffsetsTable(int offsetCodesType, Object inputBase, long input,
-    long inputLimit) {
+    long inputLimit, boolean arrays) {
     switch (offsetCodesType) {
       case SEQUENCE_ENCODING_RLE:
         verify(input < inputLimit, input, "Not enough input bytes");
@@ -756,9 +770,16 @@ class ZstdFrameDecompressor {
         verify(currentOffsetCodesTable != null, input, "Expected match length table to be present");
         break;
       case SEQUENCE_ENCODING_COMPRESSED:
-        input += fse.readFseTable(offsetCodesTable, inputBase, input, inputLimit,
-          DEFAULT_MAX_OFFSET_CODE_SYMBOL, OFFSET_TABLE_LOG);
-        offsetCodesDecodeSource = null;
+        if (arrays) {
+          input += fse.readFseTable(offsetCodesTable, inputBase, input, inputLimit,
+            DEFAULT_MAX_OFFSET_CODE_SYMBOL, OFFSET_TABLE_LOG, OFFSET_CODES_CODES,
+            offsetCodesDecode);
+          offsetCodesDecodeSource = offsetCodesTable;
+        } else {
+          input += fse.readFseTable(offsetCodesTable, inputBase, input, inputLimit,
+            DEFAULT_MAX_OFFSET_CODE_SYMBOL, OFFSET_TABLE_LOG);
+          offsetCodesDecodeSource = null;
+        }
         currentOffsetCodesTable = offsetCodesTable;
         break;
       default:
@@ -768,7 +789,7 @@ class ZstdFrameDecompressor {
   }
 
   private long computeLiteralsTable(int literalsLengthType, Object inputBase, long input,
-    long inputLimit) {
+    long inputLimit, boolean arrays) {
     switch (literalsLengthType) {
       case SEQUENCE_ENCODING_RLE:
         verify(input < inputLimit, input, "Not enough input bytes");
@@ -789,9 +810,16 @@ class ZstdFrameDecompressor {
           "Expected match length table to be present");
         break;
       case SEQUENCE_ENCODING_COMPRESSED:
-        input += fse.readFseTable(literalsLengthTable, inputBase, input, inputLimit,
-          MAX_LITERALS_LENGTH_SYMBOL, LITERAL_LENGTH_TABLE_LOG);
-        literalsLengthDecodeSource = null;
+        if (arrays) {
+          input += fse.readFseTable(literalsLengthTable, inputBase, input, inputLimit,
+            MAX_LITERALS_LENGTH_SYMBOL, LITERAL_LENGTH_TABLE_LOG, LITERALS_LENGTH_CODES,
+            literalsLengthDecode);
+          literalsLengthDecodeSource = literalsLengthTable;
+        } else {
+          input += fse.readFseTable(literalsLengthTable, inputBase, input, inputLimit,
+            MAX_LITERALS_LENGTH_SYMBOL, LITERAL_LENGTH_TABLE_LOG);
+          literalsLengthDecodeSource = null;
+        }
         currentLiteralsLengthTable = literalsLengthTable;
         break;
       default:

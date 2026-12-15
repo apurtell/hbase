@@ -32,6 +32,19 @@ class FseTableReader {
 
   public int readFseTable(FiniteStateEntropy.Table table, Object inputBase, long inputAddress,
     long inputLimit, int maxSymbol, int maxTableLog) {
+    return readFseTable(table, inputBase, inputAddress, inputLimit, maxSymbol, maxTableLog, null,
+      null);
+  }
+
+  /**
+   * Reads a table as {@link #readFseTable(FiniteStateEntropy.Table, Object, long, long, int, int)}
+   * does and, if {@code decode} is not null, also writes the sequence decoding table of the array
+   * kernels that {@link ZstdArraySequenceDecoder#buildDecodeTable} would build from it, given the
+   * base value and extra bits of each code packed as {@link #packCodes} packs them. The decoding
+   * table holds at least {@code 1 << maxTableLog} entries.
+   */
+  public int readFseTable(FiniteStateEntropy.Table table, Object inputBase, long inputAddress,
+    long inputLimit, int maxSymbol, int maxTableLog, long[] codes, long[] decode) {
     // read table headers
     long input = inputAddress;
     verify(inputLimit - inputAddress >= 4, input, "Not enough input bytes");
@@ -151,14 +164,40 @@ class FseTableReader {
     // position must reach all cells once, otherwise normalizedCounter is incorrect
     verify(position == 0, input, "Input is corrupted");
 
-    for (int i = 0; i < tableSize; i++) {
-      byte symbol = table.symbol[i];
-      short nextState = nextSymbol[symbol]++;
-      table.numberOfBits[i] = (byte) (tableLog - highestBit(nextState));
-      table.newState[i] = (short) ((nextState << table.numberOfBits[i]) - tableSize);
+    if (decode == null) {
+      for (int i = 0; i < tableSize; i++) {
+        byte symbol = table.symbol[i];
+        short nextState = nextSymbol[symbol]++;
+        table.numberOfBits[i] = (byte) (tableLog - highestBit(nextState));
+        table.newState[i] = (short) ((nextState << table.numberOfBits[i]) - tableSize);
+      }
+    } else {
+      // the same, and each entry of the decoding table as buildDecodeTable packs it
+      for (int i = 0; i < tableSize; i++) {
+        byte symbol = table.symbol[i];
+        short nextState = nextSymbol[symbol]++;
+        byte stateBits = (byte) (tableLog - highestBit(nextState));
+        int newState = (short) ((nextState << stateBits) - tableSize);
+        table.numberOfBits[i] = stateBits;
+        table.newState[i] = newState;
+        decode[i] =
+          codes[symbol & 0xFF] | ((long) (stateBits & 0xFF) << 40) | ((long) newState << 48);
+      }
     }
 
     return (int) (input - inputAddress);
+  }
+
+  /**
+   * The base value of each code in the low 32 bits and its number of extra bits above them, as the
+   * entries of the sequence decoding tables of the array kernels hold them.
+   */
+  static long[] packCodes(int[] base, int[] extraBits) {
+    long[] codes = new long[base.length];
+    for (int code = 0; code < codes.length; code++) {
+      codes[code] = (base[code] & 0xFFFF_FFFFL) | ((long) extraBits[code] << 32);
+    }
+    return codes;
   }
 
   public static void initializeRleTable(FiniteStateEntropy.Table table, byte value) {
