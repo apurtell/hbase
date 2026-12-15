@@ -93,18 +93,41 @@ final class ChunkLimits {
   }
 
   /**
+   * Returns the longest compressed chunk a writer with the given buffer size produces, or more: the
+   * buffer size, a quarter more, and 1 KiB. A reader with the same buffer size as the writer of its
+   * data, the usual case, meets no longer chunk.
+   */
+  static int expectedCompressedLength(int bufferSize) {
+    long size = Math.max(bufferSize, 0);
+    return (int) Math.min(MAX_ARRAY_LENGTH, size + (size >>> 2) + 1024);
+  }
+
+  /**
    * Reads a compressed chunk of the given length into the buffer, or into a larger one if it does
-   * not fit, and returns the buffer that holds it. The buffer grows with the bytes read, at most
-   * doubling for each part of the chunk that arrived, so that it is never larger than twice the
-   * data the input supplied, whatever length the chunk declares.
+   * not fit, and returns the buffer that holds it.
+   * <p>
+   * A chunk of at most {@link #expectedCompressedLength(int)} for the buffer size gets a buffer of
+   * its length, or of {@link BlockDecompressorStreams#INITIAL_BUFFER_SIZE} if that is more, with
+   * one allocation, before any of it is read. Only for a longer chunk, from a writer with a larger
+   * buffer size, does the buffer start at that length and grow with the bytes read, at most
+   * doubling for each part of the chunk that arrived. So the buffer is never larger than the
+   * expected length or twice the data the input supplied, whatever length the chunk declares.
+   * @param bufferSize the codec's buffer size
    * @throws EOFException if the input ends within the chunk
    */
-  static byte[] read(InputStream in, byte[] buffer, int length) throws IOException {
+  static byte[] read(InputStream in, byte[] buffer, int length, int bufferSize) throws IOException {
+    if (length > buffer.length) {
+      int size = Math.max(Math.min(length, expectedCompressedLength(bufferSize)),
+        BlockDecompressorStreams.INITIAL_BUFFER_SIZE);
+      if (size > buffer.length) {
+        buffer = new byte[size];
+      }
+    }
     int n = 0;
     int emptyReads = 0;
     while (n < length) {
       if (n == buffer.length) {
-        buffer = Arrays.copyOf(buffer, (int) Math.min(length, Math.max(2L * n, 1024)));
+        buffer = Arrays.copyOf(buffer, (int) Math.min(length, 2L * n));
       }
       int count = in.read(buffer, n, Math.min(length, buffer.length) - n);
       if (count < 0) {

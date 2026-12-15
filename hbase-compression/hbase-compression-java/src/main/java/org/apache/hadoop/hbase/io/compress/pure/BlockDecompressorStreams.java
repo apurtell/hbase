@@ -45,32 +45,34 @@ final class BlockDecompressorStreams {
 
   /**
    * Returns a block decompressor stream over the given input, whose buffer starts at the smaller of
-   * the codec's buffer size and {@link #INITIAL_BUFFER_SIZE} and grows with the data of a chunk as
-   * it is read. A chunk may be as long as {@link ChunkLimits} allows for the buffer size.
+   * the codec's buffer size and {@link #INITIAL_BUFFER_SIZE} and is replaced by one of the length
+   * of the first longer chunk. A chunk may be as long as {@link ChunkLimits} allows for the buffer
+   * size.
    * @param bufferSizeKey the configuration key of the codec's buffer size, for error messages
    */
   static CompressionInputStream create(InputStream in, Decompressor decompressor, int bufferSize,
     String bufferSizeKey) throws IOException {
-    return new Stream(in, decompressor, Math.min(bufferSize, INITIAL_BUFFER_SIZE),
-      ChunkLimits.maxCompressedLength(bufferSize), bufferSizeKey);
+    return new Stream(in, decompressor, bufferSize, bufferSizeKey);
   }
 
   /**
-   * A block decompressor stream that reads a compressed chunk into a buffer that grows with the
-   * bytes read, at most doubling for each part of the chunk that arrived, so that the buffer is
-   * never larger than twice the data the input supplied, whatever length the chunk declares. A
-   * chunk length that is negative, or more than the limit on a compressed chunk, is rejected with
-   * an IOException before any of the chunk is read.
+   * A block decompressor stream that reads a compressed chunk as {@link ChunkLimits} reads it: a
+   * chunk no longer than a writer with the codec's buffer size produces into a buffer of its
+   * length, allocated once and kept for the chunks that follow, and a longer one into a buffer that
+   * grows with the bytes read. A chunk length that is negative, or more than the limit on a
+   * compressed chunk, is rejected with an IOException before any of the chunk is read.
    */
   static final class Stream extends BlockDecompressorStream {
 
+    private final int codecBufferSize;
     private final int maxChunkLength;
     private final String bufferSizeKey;
 
-    Stream(InputStream in, Decompressor decompressor, int bufferSize, int maxChunkLength,
-      String bufferSizeKey) throws IOException {
-      super(in, decompressor, bufferSize);
-      this.maxChunkLength = maxChunkLength;
+    Stream(InputStream in, Decompressor decompressor, int bufferSize, String bufferSizeKey)
+      throws IOException {
+      super(in, decompressor, Math.min(bufferSize, INITIAL_BUFFER_SIZE));
+      this.codecBufferSize = bufferSize;
+      this.maxChunkLength = ChunkLimits.maxCompressedLength(bufferSize);
       this.bufferSizeKey = bufferSizeKey;
     }
 
@@ -86,7 +88,7 @@ final class BlockDecompressorStreams {
       }
       final int len = (b1 << 24) | (b2 << 16) | (b3 << 8) | b4;
       ChunkLimits.checkCompressedLength(len, maxChunkLength, bufferSizeKey);
-      buffer = ChunkLimits.read(in, buffer, len);
+      buffer = ChunkLimits.read(in, buffer, len, codecBufferSize);
       return len;
     }
   }

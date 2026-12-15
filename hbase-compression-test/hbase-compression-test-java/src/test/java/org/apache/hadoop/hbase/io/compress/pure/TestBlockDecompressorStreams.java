@@ -91,7 +91,7 @@ public class TestBlockDecompressorStreams {
         assertEquals(-1, in.read(new byte[1000], 0, 1000), name + ": the input ends in the chunk");
         int capacity = ((byte[]) BUFFER.get(in)).length;
         assertTrue(
-          capacity <= Math.max(BlockDecompressorStreams.INITIAL_BUFFER_SIZE, 2 * chunkBytes),
+          capacity <= Math.max(ChunkLimits.expectedCompressedLength(256 * 1024), 2 * chunkBytes),
           name + ": a buffer of " + capacity + " bytes for " + chunkBytes + " bytes of input");
       }
     }
@@ -134,5 +134,61 @@ public class TestBlockDecompressorStreams {
   @Test
   public void testLzo() throws Exception {
     check(LzoCodec::new);
+  }
+
+  /** Counts the arrays a stream is read into. */
+  private static final class CountingInput extends ByteArrayInputStream {
+    private final java.util.IdentityHashMap<byte[], Boolean> arrays =
+      new java.util.IdentityHashMap<>();
+
+    CountingInput(byte[] data) {
+      super(data);
+    }
+
+    @Override
+    public synchronized int read(byte[] b, int off, int len) {
+      arrays.put(b, Boolean.TRUE);
+      // a part of what is asked for, as a slow input gives
+      return super.read(b, off, Math.min(len, 1000));
+    }
+  }
+
+  /**
+   * Chunks no longer than a writer with the codec's buffer size produces are read into one buffer,
+   * allocated at the length of the first that does not fit the initial buffer, and kept for the
+   * chunks that follow.
+   */
+  @Test
+  public void testOneBufferForChunksOfTheBufferSize() throws Exception {
+    java.util.Map<Supplier<CompressionCodec>, String> codecs = new java.util.LinkedHashMap<>();
+    codecs.put(SnappyCodec::new, "SnappyCodec");
+    codecs.put(Lz4Codec::new, "Lz4Codec");
+    codecs.put(LzoCodec::new, "LzoCodec");
+    codecs.put(ZstdCodec::new, "ZstdCodec");
+    for (java.util.Map.Entry<Supplier<CompressionCodec>, String> entry : codecs.entrySet()) {
+      CompressionCodec codec = configured(entry.getKey());
+      String name = entry.getValue();
+      // data that does not compress, written three times, each time as chunks of the same lengths
+      byte[] block = new byte[200000];
+      new java.util.Random(7).nextBytes(block);
+      byte[] data = new byte[3 * block.length];
+      ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+      try (CompressionOutputStream out = codec.createOutputStream(compressed)) {
+        for (int i = 0; i < 3; i++) {
+          System.arraycopy(block, 0, data, i * block.length, block.length);
+          out.write(block, 0, block.length);
+        }
+      }
+      CountingInput input = new CountingInput(compressed.toByteArray());
+      try (CompressionInputStream in = codec.createInputStream(input)) {
+        byte[] read = new byte[data.length];
+        IOUtils.readFully(in, read, 0, read.length);
+        assertArrayEquals(data, read, name);
+      }
+      // the initial buffer, if the stream has one, and the buffer of the first chunk
+      assertTrue(input.arrays.size() <= 2, name + ": read into " + input.arrays.size() + " arrays");
+      long large = input.arrays.keySet().stream().filter(b -> b.length >= 32768).count();
+      assertEquals(1, large, name + ": buffers of a chunk's length");
+    }
   }
 }

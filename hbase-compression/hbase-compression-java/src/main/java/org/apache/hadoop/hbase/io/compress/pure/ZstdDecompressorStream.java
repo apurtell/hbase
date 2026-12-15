@@ -63,14 +63,10 @@ final class ZstdDecompressorStream extends CompressionInputStream {
     ZstdFormat.MAX_BLOCK_LENGTH + (ZstdFormat.MAX_BLOCK_LENGTH >>> 7);
 
   private static final int HEADER_SIZE = 4;
+  private static final byte[] EMPTY = new byte[0];
 
   private final Decompressor decompressor;
   private final int bufferSize;
-  /**
-   * The largest compressed chunk the codec's buffer size gives, by the reference library's bound,
-   * to which the chunk buffer grows at once.
-   */
-  private final long chunkLimit;
   /**
    * The largest compressed chunk accepted: {@link #MAX_CHUNK_LENGTH}, or the limit of
    * {@link ChunkLimits} for the codec's buffer size if that is less.
@@ -110,7 +106,6 @@ final class ZstdDecompressorStream extends CompressionInputStream {
       throw new IllegalArgumentException("Illegal buffer size " + bufferSize);
     }
     this.bufferSize = bufferSize;
-    this.chunkLimit = (long) bufferSize + (bufferSize >>> 8) + (128 << 10);
     this.maxChunkLength = Math.min(MAX_CHUNK_LENGTH, ChunkLimits.maxCompressedLength(bufferSize));
   }
 
@@ -257,18 +252,9 @@ final class ZstdDecompressorStream extends CompressionInputStream {
           ? ": more than " + ChunkLimits.describe(maxChunkLength, ZstdCodec.ZSTD_BUFFER_SIZE_KEY)
           : ""));
     }
-    if (buffer == null || len > buffer.length) {
-      // Starts small, as BlockDecompressorStreams does, and grows to the largest chunk, at once up
-      // to the largest chunk the codec's buffer size gives
-      int size = (int) Math.max(Math.min(bufferSize, BlockDecompressorStreams.INITIAL_BUFFER_SIZE),
-        Math.min(len, chunkLimit));
-      if (buffer == null || size > buffer.length) {
-        buffer = new byte[size];
-      }
-    }
-    // Beyond that, grows with the data that arrives, not with the length the chunk declares, so
-    // that a chunk length larger than the data costs at most twice the data read
-    buffer = ChunkLimits.read(in, buffer, len);
+    // A buffer of the chunk's length, allocated once and kept for the chunks that follow; for a
+    // chunk longer than the codec's buffer size gives, one that grows with the data that arrives
+    buffer = ChunkLimits.read(in, buffer == null ? EMPTY : buffer, len, bufferSize);
     return len;
   }
 
