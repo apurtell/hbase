@@ -44,7 +44,7 @@ import org.junit.jupiter.api.Test;
  * and corrupted blocks.
  * <p>
  * The array decoder decodes most sequences in a fast loop that runs only while a sequence starts at
- * least 23 bytes before the end of the input and at least 66 bytes before the end of the output,
+ * least 24 bytes before the end of the input and at least 66 bytes before the end of the output,
  * and every other sequence with every check. Matches of 19 to 40 bytes take the fast loop in one
  * variant of the decoder and not in the other, selected by platform or by the system property
  * {@value Tier#LZ4_LONG_FAST_MATCHES_PROPERTY}; the test checks which variant it runs with, and the

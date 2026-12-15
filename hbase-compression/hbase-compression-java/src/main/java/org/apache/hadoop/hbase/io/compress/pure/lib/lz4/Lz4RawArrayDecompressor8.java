@@ -113,25 +113,25 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
    * <ul>
    * <li>Not the last literals. decodeSequence treats the literals as the last when L &gt;
    * outputLimit - OUTPUT_MARGIN - op or L &gt; inputLimit - INPUT_MARGIN - (ip + 1). Here
-   * outputLimit - 12 - op &gt;= 54 &gt; 14 &gt;= L and inputLimit - 8 - (ip + 1) &gt;= 23 - 9 = 14
-   * &gt;= L, so neither holds, and the literals are followed by an offset.</li>
+   * outputLimit - 12 - op &gt;= 54 &gt; 14 &gt;= L and inputLimit - 8 - (ip + 1) &gt;= 24 - 9 = 15
+   * &gt; L, so neither holds, and the literals are followed by an offset.</li>
    * <li>Literal copy. Eight bytes are copied, and eight more when L &gt; 8 or with
    * {@link #WIDE_FAST_COPIES}: at most sixteen bytes read from [ip + 1, ip + 17), and ip + 17 &lt;=
-   * inputLimit - 6, and at most sixteen written to [op, op + 16), and op + 16 &lt;= outputLimit -
+   * inputLimit - 7, and at most sixteen written to [op, op + 16), and op + 16 &lt;= outputLimit -
    * 50. The first L of them are the literals; the rest are overwritten by the match or by later
    * sequences before anything reads them, since no match reads output at or past the current output
    * index.</li>
    * <li>Offset. It is read from [ip + 1 + L, ip + 3 + L), within [ip + 1, ip + 17).
    * {@link #decompressWide} reads it with the two bytes after it, [ip + 1 + L, ip + 5 + L), and ip
-   * + 5 + L &lt;= ip + 19 &lt;= inputLimit - 4, and takes the match length byte and the next token
+   * + 5 + L &lt;= ip + 19 &lt;= inputLimit - 5, and takes the match length byte and the next token
    * from those bytes, where decodeSequence reads them. Let mo = op + L &lt;= outputLimit - 52 be
    * the match's output index. A sequence whose offset is below 8 (including 0) or whose match would
    * start before outputOffset is left to decodeSequence, which decides about it as it does for any
    * sequence, with the same exception.</li>
    * <li>Match length. With a match nibble of 15 the length byte is read from ip + 3 + L &lt;= ip +
-   * 17 &lt;= inputLimit - 6, where decodeSequence, which requires each length byte to lie at or
-   * before inputLimit - 5, reads it too. A byte above 21 (M &gt; 40), including 255, leaves the
-   * sequence to decodeSequence.</li>
+   * 17 &lt;= inputLimit - 7, where decodeSequence, which requires each length byte to lie at or
+   * before inputLimit - 7 (a token and the last literals follow it), reads it too. A byte above 21
+   * (M &gt; 40), including 255, leaves the sequence to decodeSequence.</li>
    * <li>Match. decodeSequence copies a match with eight byte moves and no further check when offset
    * &gt;= 8 and M &lt;= outputLimit - OUTPUT_MARGIN - mo. Here outputLimit - 12 - mo &gt;= 40 &gt;=
    * M, so that is its path. The fast loop makes one eight byte move and one more for each further
@@ -145,7 +145,7 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
    * before it. So the moves in order give the same bytes as a byte-by-byte copy, and the first M
    * bytes written are the match.</li>
    * <li>Next sequence. The sequence consumed 1 + L + 2 &lt;= 17 bytes of input, and one more for a
-   * length byte, so the next token index is at most inputLimit - 5: the fast loop never runs off
+   * length byte, so the next token index is at most inputLimit - 6: the fast loop never runs off
    * the end of the input, and the input cannot end inside it (the last sequence holds only
    * literals, which the margin test sends to decodeSequence). Both margins are tested again before
    * each sequence.</li>
@@ -153,7 +153,7 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
    * A sequence left to decodeSequence after the fast loop has written some of its bytes is decoded
    * again from the same ip and op; those bytes lie at or past op, so nothing has read them.
    */
-  private static final int FAST_INPUT_MARGIN = TOKEN_SIZE + MAX_SHORT_LITERAL + INPUT_MARGIN;
+  private static final int FAST_INPUT_MARGIN = TOKEN_SIZE + MAX_SHORT_LITERAL + INPUT_MARGIN + 1;
   /**
    * The output margin of the fast loop; see {@link #FAST_INPUT_MARGIN}. It covers at most 14
    * literal bytes, then the longest match the fast loop takes, then the 12 bytes of room
@@ -280,7 +280,7 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
         ip = offsetIndex + OFFSET_SIZE;
         op = matchOutput + matchNibble + MIN_MATCH;
       }
-      // After a fast sequence ip is at most inputLimit - 5, so there is a token here
+      // After a fast sequence ip is at most inputLimit - 6, so there is a token here
       final long next =
         decodeSequence(input, ip, inputOffset, inputLimit, output, op, outputOffset, outputLimit);
       ip = (int) (next >>> 32);
@@ -430,7 +430,7 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
           }
         }
       }
-      // After a fast sequence ip is at most inputLimit - 5, so there is a token here
+      // After a fast sequence ip is at most inputLimit - 6, so there is a token here
       final long next =
         decodeSequence(input, ip, inputOffset, inputLimit, output, op, outputOffset, outputLimit);
       ip = (int) (next >>> 32);
@@ -508,7 +508,8 @@ final class Lz4RawArrayDecompressor8 implements Lz4RawArrayDecompressor {
     if (matchLength == 0xF) {
       int value;
       do {
-        if (ip > inputLimit - LAST_LITERAL_SIZE) {
+        // a block with a match ends with a token and at least the last literals
+        if (ip >= inputLimit - (TOKEN_SIZE + LAST_LITERAL_SIZE)) {
           throw new MalformedInputException(ip - inputOffset);
         }
         value = input[ip++] & 0xFF;

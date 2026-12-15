@@ -134,7 +134,8 @@ public final class Lz4RawDecompressor {
       if (matchLength == 0xF) {
         int value;
         do {
-          if (input > inputLimit - LAST_LITERAL_SIZE) {
+          // a block with a match ends with a token and at least the last literals
+          if (input >= inputLimit - (TOKEN_SIZE + LAST_LITERAL_SIZE)) {
             throw new MalformedInputException(input - inputAddress);
           }
 

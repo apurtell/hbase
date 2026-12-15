@@ -154,7 +154,8 @@ final class Lz4LoopArrayDecompressor implements Lz4RawArrayDecompressor {
       if (matchLength == 0xF) {
         int value;
         do {
-          if (ip > inputLimit - LAST_LITERAL_SIZE) {
+          // a block with a match ends with a token and at least the last literals
+          if (ip >= inputLimit - (TOKEN_SIZE + LAST_LITERAL_SIZE)) {
             throw new MalformedInputException(ip - inputOffset);
           }
           value = input[ip++] & 0xFF;

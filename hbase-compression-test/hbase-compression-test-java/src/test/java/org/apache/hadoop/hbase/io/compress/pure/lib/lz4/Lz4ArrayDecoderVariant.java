@@ -30,7 +30,7 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 public final class Lz4ArrayDecoderVariant {
 
   /** The fast loop's input margin, the same in both variants. */
-  public static final int FAST_INPUT_MARGIN = 23;
+  public static final int FAST_INPUT_MARGIN = 24;
   /**
    * The fast loop's output margin: 14 literal bytes, a match of up to 40, then 12 bytes of room.
    */
