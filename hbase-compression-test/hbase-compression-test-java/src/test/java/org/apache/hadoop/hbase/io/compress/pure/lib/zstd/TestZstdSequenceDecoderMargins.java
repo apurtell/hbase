@@ -386,14 +386,16 @@ public class TestZstdSequenceDecoderMargins {
 
   /**
    * As {@link #testSequenceAtEveryMargin}, with extra bits the fast sequence loop takes, after one
-   * lead sequence or six: with the filler bits of {@link #FAST} the sequence under test is decoded
-   * by the fast loop, and the output of the sequences is compared before the decode fails, and
-   * without them, near the start of the stream, by the general loop.
+   * lead sequence or six and before a last sequence of three match bytes, which the general loop
+   * decodes: with the filler bits of {@link #FAST} the sequence under test is decoded by the fast
+   * loop, and the output of the sequences is compared before the decode fails, and without them,
+   * near the start of the stream, by the general loop.
    */
   @Test
   public void testSequenceAtEveryMarginInFastLoop() {
     long seed = 1;
     Sequence lead = new Sequence(5, 6, 3);
+    Sequence last = new Sequence(0, 3, 1);
     int[] nearStart = Arrays.copyOf(FAST, 6);
     for (int[] widths : new int[][] { FAST, nearStart }) {
       for (int leads : new int[] { 1, 6 }) {
@@ -401,14 +403,15 @@ public class TestZstdSequenceDecoderMargins {
           for (int matchLength : MATCH_LENGTHS) {
             for (int offset : OFFSETS) {
               Sequence s = new Sequence(literalsLength, matchLength, offset);
-              Sequence[] sequences = new Sequence[leads + 1];
+              Sequence[] sequences = new Sequence[leads + 2];
               Arrays.fill(sequences, lead);
               sequences[leads] = s;
+              sequences[leads + 1] = last;
               int leadOutput = leads * (lead.literalsLength + lead.matchLength);
               int history = Math.max(0, offset - literalsLength - leadOutput);
               for (int left : LITERALS_LEFT) {
                 int literalsCount = leads * lead.literalsLength + literalsLength + left;
-                int needed = literalsLength + matchLength + Math.max(0, left);
+                int needed = literalsLength + matchLength + last.matchLength + Math.max(0, left);
                 TreeSet<Integer> rooms = new TreeSet<>();
                 // every room from one byte short to one past what the copies of eight bytes need
                 for (int d = -1; d <= 9; d++) {
