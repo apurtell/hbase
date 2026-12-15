@@ -48,7 +48,12 @@ public enum InputClass {
   /** 64 KiB of uniformly random bytes. */
   INCOMPRESSIBLE(Path.HFILE_BLOCK),
   /** 64 KiB made of one short record repeated. */
-  REPETITIVE(Path.HFILE_BLOCK);
+  REPETITIVE(Path.HFILE_BLOCK),
+  /**
+   * 128 bytes of cell values, compressed as one buffer, for measuring the fixed cost of a call
+   * rather than the kernel.
+   */
+  TINY(Path.HFILE_BLOCK);
 
   /** The HBase call path that handles this kind of input. */
   public enum Path {

@@ -31,10 +31,16 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Locale;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.hbase.io.compress.Compression;
+import org.apache.hadoop.hbase.io.compress.natives.lib.BlockKernel;
+import org.apache.hadoop.hbase.io.compress.natives.lib.NativeCompressionLibrary;
+import org.apache.hadoop.hbase.io.compress.natives.lz4.Lz4NativeCompressor;
+import org.apache.hadoop.hbase.io.compress.natives.lz4.Lz4NativeDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliDecompressor;
@@ -119,6 +125,27 @@ public abstract class KernelCodec {
             return new Brotli4jKernel(algo.getLevel());
           default:
             break;
+        }
+        break;
+      case NATIVE:
+      case NATIVE_REGION_COPY:
+      case NATIVE_DIRECT_COPY:
+      case NATIVE_DIRECT:
+        if (algo.getAlgorithm() == Compression.Algorithm.LZ4) {
+          // The JNI kernel of hbase-compression-native, not the lz4-java kernel of this class
+          NativeCompressionLibrary.lz4(); // loads the library, or fails with the reason
+          // Named in full: Lz4JniKernel in this class is the lz4-java kernel
+          org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.ArrayAccess access =
+            impl.nativeArrayAccess() == null
+              ? org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel
+                .defaultArrayAccess()
+              : org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.ArrayAccess
+                .valueOf(impl.nativeArrayAccess().toUpperCase(Locale.ROOT));
+          BlockKernel k =
+            org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.fast(access);
+          JavaKernel kernel =
+            new JavaKernel(new Lz4NativeCompressor(k), new Lz4NativeDecompressor(k), true);
+          return impl == Impl.NATIVE_DIRECT ? new DirectJavaKernel(kernel) : kernel;
         }
         break;
       case HADOOP: {
@@ -244,6 +271,10 @@ public abstract class KernelCodec {
       }
       if (compressor instanceof BrotliKernelCompressor) {
         name = compressor.toString();
+      }
+      if (compressor instanceof Lz4NativeCompressor) {
+        // The native adapters name their kernel and its array access
+        return compressor.toString();
       }
       return name + "/" + decompressor.getClass().getSimpleName()
         + (canCompress ? "" : " (decompression only at this level)");

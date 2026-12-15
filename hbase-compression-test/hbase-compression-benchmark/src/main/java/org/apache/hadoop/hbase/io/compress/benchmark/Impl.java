@@ -64,7 +64,53 @@ public enum Impl {
    */
   JAVA_FROM_HADOOP,
   /** As {@link #JAVA_FROM_HADOOP}, with ByteBuff decompression turned off. */
-  JAVA_FROM_HADOOP_STREAM;
+  JAVA_FROM_HADOOP_STREAM,
+  /**
+   * The native kernels of hbase-compression-native through JNI, behind HBase's adapters
+   * ({@code Lz4NativeCodec} on the HBase path), with the JNI binding's default array access:
+   * critical array access unless the JVM sets the binding's array access property. LZ4 only.
+   */
+  NATIVE,
+  /** As {@link #NATIVE}, with the JNI binding copying array regions in native code. */
+  NATIVE_REGION_COPY,
+  /**
+   * As {@link #NATIVE}, with the JNI binding copying arrays through per-thread direct buffers and
+   * calling its direct buffer entry points.
+   */
+  NATIVE_DIRECT_COPY,
+  /** The native kernels through their direct buffer methods, on direct buffers. Kernel only. */
+  NATIVE_DIRECT;
+
+  /** Whether this calls the native library of hbase-compression-native. */
+  public boolean isNative() {
+    return this == NATIVE || this == NATIVE_REGION_COPY || this == NATIVE_DIRECT_COPY
+      || this == NATIVE_DIRECT;
+  }
+
+  /**
+   * The JNI binding array access this implementation selects, as the value of the binding's system
+   * property, or null for its default.
+   */
+  public String nativeArrayAccess() {
+    switch (this) {
+      case NATIVE_REGION_COPY:
+        return "region_copy";
+      case NATIVE_DIRECT_COPY:
+        return "direct_copy";
+      default:
+        return null;
+    }
+  }
+
+  /** Whether the kernel benchmark measures this through direct buffers. */
+  public boolean isDirectKernel() {
+    return this == JAVA_DIRECT || this == NATIVE_DIRECT;
+  }
+
+  /** Whether this exists only in the kernel suite. */
+  public boolean isKernelOnly() {
+    return this == JAVA_DIRECT || this == JAVA_MIXED || this == NATIVE_DIRECT;
+  }
 
   /** Whether this is one of the ways of calling HBase's Java code. */
   public boolean isJava() {
@@ -121,6 +167,17 @@ public enum Impl {
             return "org.apache.hadoop.hbase.io.compress.zstd.ZstdCodec";
           case BROTLI:
             return "org.apache.hadoop.hbase.io.compress.brotli.BrotliCodec";
+          default:
+            break;
+        }
+        break;
+      case NATIVE:
+      case NATIVE_REGION_COPY:
+      case NATIVE_DIRECT_COPY:
+      case NATIVE_DIRECT:
+        switch (algo.getAlgorithm()) {
+          case LZ4:
+            return "org.apache.hadoop.hbase.io.compress.natives.Lz4NativeCodec";
           default:
             break;
         }

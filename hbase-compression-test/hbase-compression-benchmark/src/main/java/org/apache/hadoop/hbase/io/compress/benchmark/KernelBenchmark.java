@@ -21,7 +21,10 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.apache.yetus.audience.InterfaceAudience;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -32,6 +35,7 @@ import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
+import org.openjdk.jmh.annotations.TearDown;
 
 /**
  * Raw kernel throughput: one input buffer compressed, or one compressed buffer decompressed, per
@@ -96,6 +100,19 @@ public class KernelBenchmark {
   private ByteBuffer directReferenceCompressed;
   private ByteBuffer directDecompressBuffer;
 
+  /**
+   * System property: the number of background threads that allocate garbage while the benchmark
+   * runs, for measuring how an implementation behaves under collector pressure (default 0). Each
+   * keeps a ring of recent allocations live, so that some survive young collections. The rate they
+   * achieve is printed when the trial ends.
+   */
+  public static final String ALLOC_THREADS_PROPERTY = "hbase.compress.benchmark.allocThreads";
+
+  private Thread[] allocators = new Thread[0];
+  private volatile boolean stopAllocators;
+  private final AtomicLong allocatedBytes = new AtomicLong();
+  private long allocatorStart;
+
   /** How long JAVA_MIXED setup runs both APIs before measuring. */
   private static final long MIXED_SETUP_NANOS = TimeUnit.SECONDS.toNanos(3);
 
@@ -137,7 +154,7 @@ public class KernelBenchmark {
           "reference decompression of this output of variant " + v);
       }
     }
-    if (theImpl == Impl.JAVA_DIRECT) {
+    if (theImpl.isDirectKernel()) {
       direct = (KernelCodec.DirectJavaKernel) codec;
       setupDirect(direct);
     } else if (theImpl == Impl.JAVA_MIXED) {
@@ -154,6 +171,54 @@ public class KernelBenchmark {
         decompress();
       }
     }
+  }
+
+  /** Starts the background allocators, after setup, so that they load only the measurement. */
+  @Setup(Level.Trial)
+  public void startAllocators() {
+    int n = Integer.getInteger(ALLOC_THREADS_PROPERTY, 0);
+    allocators = new Thread[n];
+    stopAllocators = false;
+    allocatorStart = System.nanoTime();
+    for (int i = 0; i < n; i++) {
+      final long seed = i;
+      allocators[i] = new Thread(() -> allocate(seed), "allocator-" + i);
+      allocators[i].setDaemon(true);
+      allocators[i].start();
+    }
+  }
+
+  private void allocate(long seed) {
+    // About 64 MB live per thread: 2048 slots of 1 to 64 KiB
+    Object[] ring = new Object[2048];
+    SplittableRandom rnd = new SplittableRandom(seed);
+    long local = 0;
+    while (!stopAllocators) {
+      int size = 1024 + rnd.nextInt(63 * 1024);
+      byte[] b = new byte[size];
+      b[size - 1] = 1;
+      ring[rnd.nextInt(ring.length)] = b;
+      local += size;
+      if (local > (1 << 24)) {
+        allocatedBytes.addAndGet(local);
+        local = 0;
+      }
+    }
+    allocatedBytes.addAndGet(local);
+  }
+
+  @TearDown(Level.Trial)
+  public void stopAllocators() throws InterruptedException {
+    if (allocators.length == 0) {
+      return;
+    }
+    stopAllocators = true;
+    for (Thread t : allocators) {
+      t.join();
+    }
+    double secs = (System.nanoTime() - allocatorStart) / 1e9;
+    System.out.printf(Locale.ROOT, "%n### background allocation: %d threads, %.1f MB/s%n",
+      allocators.length, allocatedBytes.get() / 1e6 / secs);
   }
 
   /** Direct buffers with the same contents as the arrays, checked through the kernel. */

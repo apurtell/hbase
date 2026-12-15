@@ -33,6 +33,8 @@ import org.apache.hadoop.hbase.io.ByteBuffInputStream;
 import org.apache.hadoop.hbase.io.ByteBufferOutputStream;
 import org.apache.hadoop.hbase.io.compress.CodecPool;
 import org.apache.hadoop.hbase.io.compress.Compression;
+import org.apache.hadoop.hbase.io.compress.natives.NativeKernels;
+import org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel;
 import org.apache.hadoop.hbase.io.compress.pure.ZstdCodec;
 import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliEncoder;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdTuning;
@@ -130,6 +132,17 @@ public abstract class HBasePath {
     }
     if (algo.isBrotli()) {
       conf.setInt("hbase.io.compress.brotli.level", algo.getLevel());
+    }
+    if (impl.isNative()) {
+      // Never measure the Java fallback of a native codec
+      conf.setBoolean(NativeKernels.REQUIRED_KEY, true);
+      // The codec takes the JNI binding's array access from this property when it creates kernels
+      String access = impl.nativeArrayAccess();
+      if (access == null) {
+        System.clearProperty(Lz4JniKernel.ARRAY_ACCESS_PROPERTY);
+      } else {
+        System.setProperty(Lz4JniKernel.ARRAY_ACCESS_PROPERTY, access);
+      }
     }
     if (impl.isStream()) {
       for (String name : new String[] { "snappy", "lz4", "lzo", "zstd", "brotli" }) {

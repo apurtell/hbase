@@ -92,6 +92,9 @@ public final class Inputs {
     }
   }
 
+  /** The size of the {@link InputClass#TINY} inputs. */
+  static final int TINY_SIZE = 128;
+
   /** The variants generated so far of each input class, variant 0 first. */
   private static final Map<InputClass, List<Input>> CACHE = new EnumMap<>(InputClass.class);
 
@@ -180,6 +183,18 @@ public final class Inputs {
             b[j] = record[j % record.length];
           }
           list.add(whole(inputClass, b));
+        }
+        break;
+      }
+      case TINY: {
+        CellSource source = new CellSource(new SplittableRandom(SEED + 5), true);
+        for (int i = 0; i < count; i++) {
+          ByteArrayOutputStream baos = new ByteArrayOutputStream(TINY_SIZE + 4096);
+          while (baos.size() < TINY_SIZE) {
+            KeyValue kv = source.nextCell();
+            baos.write(kv.getValueArray(), kv.getValueOffset(), kv.getValueLength());
+          }
+          list.add(whole(inputClass, Arrays.copyOf(baos.toByteArray(), TINY_SIZE)));
         }
         break;
       }

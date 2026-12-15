@@ -55,12 +55,15 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * ZSTD_16, BZIP2, BROTLI_1, BROTLI_5, BROTLI_6 (default all), and the tuned Zstandard entries of
  * {@link Algo}, measured only when named</li>
  * <li>--impls: JAVA, JNI, HADOOP, JNI_STREAM, JAVA_DIRECT, JAVA_MIXED, JAVA_STREAM, JAVA_FRAMES,
- * JAVA_FRAMES_STREAM, JAVA_FROM_HADOOP, JAVA_FROM_HADOOP_STREAM (default all)</li>
+ * JAVA_FRAMES_STREAM, JAVA_FROM_HADOOP, JAVA_FROM_HADOOP_STREAM, NATIVE, NATIVE_REGION_COPY,
+ * NATIVE_DIRECT_COPY, NATIVE_DIRECT (default all)</li>
  * <li>--inputs: the {@link InputClass} names (default all)</li>
  * <li>--directions: COMPRESS, DECOMPRESS (default both)</li>
  * <li>--tiers: tiers of the Java codecs, 8, 17 or 21, each measured in its own forks (default the
  * highest the JVM supports)</li>
  * <li>--forks, --warmup-iterations, --iterations: counts (defaults 2, 4, 5)</li>
+ * <li>--threads: benchmark threads per fork, each with its own state; throughput is their sum
+ * (default 1)</li>
  * <li>--warmup-time, --time: milliseconds per iteration (defaults 1000, 1000)</li>
  * <li>--jvm-args: arguments for the forked JVMs (default -Xms1g,-Xmx1g)</li>
  * <li>--variants: how many distinct inputs of each class an operation goes through, see
@@ -183,7 +186,10 @@ public final class BenchmarkRunner {
       // Hadoop has no Brotli codec
       return false;
     }
-    if (impl == Impl.JAVA_DIRECT || impl == Impl.JAVA_MIXED) {
+    if (impl.isNative() && impl.codecClassName(algo) == null) {
+      return false;
+    }
+    if (impl.isKernelOnly()) {
       return suite == Suite.KERNEL;
     }
     return true;
@@ -325,7 +331,7 @@ public final class BenchmarkRunner {
         .param("algorithm", run.algo.name()).param("impl", run.impl.name())
         .param("input", run.inputs.stream().map(Enum::name).toArray(String[]::new))
         .param("tier", tiers).param("variants", variants).forks(intOption("forks", 2))
-        .warmupIterations(intOption("warmup-iterations", 4))
+        .threads(intOption("threads", 1)).warmupIterations(intOption("warmup-iterations", 4))
         .warmupTime(TimeValue.milliseconds(intOption("warmup-time", 1000)))
         .measurementIterations(intOption("iterations", 5))
         .measurementTime(TimeValue.milliseconds(intOption("time", 1000))).jvmArgs(jvmArgs)

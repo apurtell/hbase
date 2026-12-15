@@ -63,11 +63,12 @@ Options are passed as `--name=value`, lists separated by commas:
 |---|---|---|
 | `--suites` | `KERNEL,HBASE` | which benchmark classes to run |
 | `--algorithms` | all | `SNAPPY,LZ4,LZO,ZSTD_NEG5,ZSTD_1,ZSTD_3,ZSTD_5,ZSTD_6,ZSTD_7,ZSTD_9,ZSTD_16,BZIP2,BROTLI_1,BROTLI_5,BROTLI_6` |
-| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM,JAVA_FRAMES,JAVA_FRAMES_STREAM,JAVA_FROM_HADOOP,JAVA_FROM_HADOOP_STREAM` |
+| `--impls` | all | `JAVA,JNI,HADOOP,JNI_STREAM,JAVA_DIRECT,JAVA_MIXED,JAVA_STREAM,JAVA_FRAMES,JAVA_FRAMES_STREAM,JAVA_FROM_HADOOP,JAVA_FROM_HADOOP_STREAM,NATIVE,NATIVE_REGION_COPY,NATIVE_DIRECT_COPY,NATIVE_DIRECT` |
 | `--inputs` | all | input classes, see below |
 | `--directions` | both | `COMPRESS,DECOMPRESS` |
 | `--tiers` | the JVM's highest | tiers of the Java codecs to measure, `8,17,21`, each in its own forks |
 | `--forks` | 2 | JMH forks per benchmark |
+| `--threads` | 1 | benchmark threads per fork, each with its own state; throughput is their sum |
 | `--warmup-iterations`, `--warmup-time` | 4, 1000 ms | JMH warmup |
 | `--iterations`, `--time` | 5, 1000 ms | JMH measurement |
 | `--jvm-args` | `-Xms1g,-Xmx1g` | options for the forked JVMs |
@@ -111,6 +112,14 @@ Implementations:
 | JAVA_FROM_HADOOP_STREAM | JAVA_FROM_HADOOP with ByteBuff decompression turned off |
 | JAVA_DIRECT | JAVA through its ByteBuffer API, with direct buffers on both sides (kernel only) |
 | JAVA_MIXED | JAVA through its byte array API, after setup has run it through both its byte array API and its direct buffer API for three seconds, so the measured code is compiled for both kinds of memory, as in a server that uses both (kernel only) |
+| NATIVE | the native kernels of `hbase-compression-native` through JNI, behind HBase's adapters (`Lz4NativeCodec` on the HBase path), with the binding's default array access (LZ4 only) |
+| NATIVE_REGION_COPY | NATIVE with the JNI binding copying array regions in native code instead of critical array access |
+| NATIVE_DIRECT_COPY | NATIVE with the JNI binding copying arrays through per-thread direct buffers |
+| NATIVE_DIRECT | the native kernels through their direct buffer methods, on direct buffers (kernel only) |
+
+The native implementations need the native library of `hbase-compression-native` for the
+platform, built with its `native` profile or supplied with `-Dnative.prebuilt.dir`; without it
+they report themselves unavailable, and on the HBase path they never fall back to the Java kernels.
 
 Two suites:
 
@@ -160,6 +169,7 @@ every run. Nothing is downloaded. See `Inputs.java`.
 | RPC_CELL_BLOCK | ~4 KiB | Cells of a few rows over three families, in KeyValueCodec framing. |
 | INCOMPRESSIBLE | 64 KiB | Uniformly random bytes. |
 | REPETITIVE | 64 KiB | One 47-byte text record repeated. |
+| TINY | 128 B | Cell values, one buffer, for the fixed cost of a call. |
 
 ### Variants
 
@@ -181,6 +191,13 @@ Choose N so that the compressed inputs plus one output buffer stay within the
 L2 cache (for example 16 for the 64 KiB inputs, about 400 KB of ZSTD_1 data
 plus a 64 KiB output), so that the mode measures branch prediction rather than
 cache misses.
+
+### Collector pressure
+
+With `-Dhbase.compress.benchmark.allocThreads=N` in `--jvm-args`, the kernel suite runs N
+background threads that allocate garbage (1 to 64 KiB arrays, about 64 MB kept live per thread)
+during each trial, and prints the allocation rate they achieved at its end. Add a GC log, for
+example `-Xlog:gc:file=gc-%p.log`, to see the pauses.
 
 ### Writer
 
