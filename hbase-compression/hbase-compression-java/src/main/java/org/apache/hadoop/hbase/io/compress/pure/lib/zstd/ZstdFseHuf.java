@@ -37,6 +37,7 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.highbit32;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE16;
+import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.writeLE64;
 
 import java.util.Arrays;
 import org.apache.yetus.audience.InterfaceAudience;
@@ -732,7 +733,35 @@ final class ZstdFseHuf {
     long container = 0;
     int bitCount = 0;
     boolean overflow = false;
-    for (int i = srcOff + srcSize - 1; i >= srcOff; i--) {
+    int i = srcOff + srcSize - 1;
+    // Four symbols of at most HUF_TABLELOG_MAX bits each, then a store of the whole container while
+    // eight bytes of room remain: fewer than 8 bits are left in the container after each store
+    final int fastEnd = srcOff + 3;
+    while (i >= fastEnd && pos <= limit - 8) {
+      int s0 = src[i] & 0xFF;
+      int s1 = src[i - 1] & 0xFF;
+      int s2 = src[i - 2] & 0xFF;
+      int s3 = src[i - 3] & 0xFF;
+      int n0 = lengths[s0];
+      container |= (values[s0] & ((1L << n0) - 1)) << bitCount;
+      bitCount += n0;
+      int n1 = lengths[s1];
+      container |= (values[s1] & ((1L << n1) - 1)) << bitCount;
+      bitCount += n1;
+      int n2 = lengths[s2];
+      container |= (values[s2] & ((1L << n2) - 1)) << bitCount;
+      bitCount += n2;
+      int n3 = lengths[s3];
+      container |= (values[s3] & ((1L << n3) - 1)) << bitCount;
+      bitCount += n3;
+      writeLE64(out, pos, container);
+      int nbBytes = bitCount >>> 3;
+      pos += nbBytes;
+      container >>>= nbBytes << 3;
+      bitCount &= 7;
+      i -= 4;
+    }
+    for (; i >= srcOff; i--) {
       int s = src[i] & 0xFF;
       int nbBits = lengths[s];
       if (nbBits == 0) {
