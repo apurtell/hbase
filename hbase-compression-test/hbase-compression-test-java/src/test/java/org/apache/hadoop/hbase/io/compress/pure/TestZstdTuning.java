@@ -44,15 +44,22 @@ import org.junit.jupiter.api.Test;
  * decompressor read back to the input, the same frames each time. With a minimum match length or a
  * target length only, the frames are those zstd-jni writes with the same parameters. A literals
  * gain of 0 writes the level's own frames, and a gain of 100 leaves all literals uncompressed, as a
- * target length above 0 does with the fast strategy and as the negative levels do. The codec reads
- * the settings from its configuration.
+ * target length above 0 does with the fast strategy and as the negative levels do. With predefined
+ * sequence tables every block that has sequences encodes them with the predefined distributions.
+ * The codec reads the settings from its configuration.
  */
 @Tag(SmallTests.TAG)
 public class TestZstdTuning {
 
   private static final int[] LEVELS = { -1, 1, 2, 3, 5 };
-  private static final int[][] SETTINGS = { { 0, 1, 0 }, { 4, 1, 0 }, { 5, 1, 0 }, { 7, 1, 0 },
-    { 7, -1, 0 }, { 4, -1, 0 }, { 0, -1, 15 }, { 0, -1, 100 }, { 7, 1, 30 } };
+  /** minimum match, target length, literals gain, predefined sequence tables (1) */
+  private static final int[][] SETTINGS = { { 0, 1, 0, 0 }, { 4, 1, 0, 0 }, { 5, 1, 0, 0 },
+    { 7, 1, 0, 0 }, { 7, -1, 0, 0 }, { 4, -1, 0, 0 }, { 0, -1, 15, 0 }, { 0, -1, 100, 0 },
+    { 7, 1, 30, 0 }, { 0, -1, 0, 1 }, { 0, 1, 0, 1 }, { 4, -1, 15, 1 } };
+
+  private static ZstdTuning tuning(int[] s) {
+    return ZstdTuning.of(s[0], s[1], s[2], s[3] == 1);
+  }
 
   private static Map<String, byte[]> inputs() {
     Map<String, byte[]> inputs = new LinkedHashMap<>();
@@ -74,12 +81,15 @@ public class TestZstdTuning {
     ZstdDecompressor d = new ZstdDecompressor();
     for (int level : LEVELS) {
       for (int[] s : SETTINGS) {
-        ZstdTuning t = ZstdTuning.of(s[0], s[1], s[2]);
+        ZstdTuning t = tuning(s);
         ZstdLevelCompressor c = new ZstdLevelCompressor(level, ZstdFrameOptions.DEFAULT, t);
         for (Map.Entry<String, byte[]> e : inputs().entrySet()) {
           String id = "level " + level + " " + t + " " + e.getKey();
           byte[] in = e.getValue();
           byte[] frame = compress(c, in);
+          if (t.isPredefinedSequences()) {
+            assertPredefinedSequences(frame, id);
+          }
           assertArrayEquals(in, Zstd.decompress(frame, in.length), id + ": zstd-jni");
           byte[] back = new byte[in.length];
           assertEquals(in.length, d.decompress(frame, 0, frame.length, back, 0, back.length), id);
@@ -98,7 +108,7 @@ public class TestZstdTuning {
     boolean sameVersion = ZstdVersion.VERSION.startsWith("1.5.7");
     for (int level : LEVELS) {
       for (int[] s : SETTINGS) {
-        if (s[2] != 0) {
+        if (s[2] != 0 || s[3] != 0) {
           continue;
         }
         ZstdTuning t = ZstdTuning.of(s[0], s[1], 0);
@@ -162,10 +172,68 @@ public class TestZstdTuning {
     }
   }
 
+  /**
+   * Asserts that every compressed block of the frame that has sequences encodes the literal
+   * lengths, offsets and match lengths with the predefined distributions: compression mode zero for
+   * all three in the symbol compression modes byte of its sequences section.
+   */
+  private static void assertPredefinedSequences(byte[] f, String id) {
+    int p = 4;
+    int fhd = f[p++] & 0xFF;
+    boolean singleSegment = (fhd & 0x20) != 0;
+    int[] dictIdSizes = { 0, 1, 2, 4 };
+    int fcsFlag = fhd >>> 6;
+    int fcsSize = fcsFlag == 0 ? (singleSegment ? 1 : 0) : 1 << fcsFlag;
+    p += (singleSegment ? 0 : 1) + dictIdSizes[fhd & 3] + fcsSize;
+    boolean last;
+    int blocks = 0;
+    do {
+      int header = (f[p] & 0xFF) | (f[p + 1] & 0xFF) << 8 | (f[p + 2] & 0xFF) << 16;
+      p += 3;
+      last = (header & 1) != 0;
+      int type = (header >>> 1) & 3;
+      int size = header >>> 3;
+      if (type == 1) {
+        size = 1;
+      } else if (type == 2) {
+        int q = p;
+        int b0 = f[q] & 0xFF;
+        int litType = b0 & 3;
+        int sizeFormat = (b0 >>> 2) & 3;
+        if (litType < 2) {
+          int lhSize = (sizeFormat & 1) == 0 ? 1 : sizeFormat == 1 ? 2 : 3;
+          int regen =
+            (b0 | (f[q + 1] & 0xFF) << 8 | (f[q + 2] & 0xFF) << 16) >>> (lhSize == 1 ? 3 : 4)
+              & ((1 << (lhSize * 8 - (lhSize == 1 ? 3 : 4))) - 1);
+          q += lhSize + (litType == 0 ? regen : 1);
+        } else {
+          int lhSize = sizeFormat < 2 ? 3 : sizeFormat == 2 ? 4 : 5;
+          int bits = sizeFormat < 2 ? 10 : sizeFormat == 2 ? 14 : 18;
+          long h = 0;
+          for (int i = 0; i < lhSize; i++) {
+            h |= (long) (f[q + i] & 0xFF) << (8 * i);
+          }
+          int compressed = (int) (h >>> (4 + bits)) & ((1 << bits) - 1);
+          q += lhSize + compressed;
+        }
+        int nb = f[q++] & 0xFF;
+        if (nb != 0) {
+          q += nb < 128 ? 0 : nb < 255 ? 1 : 2;
+          assertEquals(0, (f[q] & 0xFF) >>> 2, id + ": block " + blocks);
+        }
+      }
+      p += size;
+      blocks++;
+    } while (!last);
+  }
+
   @Test
   public void testSettings() {
     assertSame(ZstdTuning.DEFAULT, ZstdTuning.of(0, -1, 0));
+    assertSame(ZstdTuning.DEFAULT, ZstdTuning.of(0, -1, 0, false));
     assertEquals(ZstdTuning.of(7, 1, 0), ZstdTuning.of(7, 1, 0));
+    assertEquals(ZstdTuning.of(0, -1, 0, true), ZstdTuning.of(0, -1, 0, true));
+    assertTrue(!ZstdTuning.of(0, -1, 0, true).equals(ZstdTuning.DEFAULT));
     for (int[] bad : new int[][] { { 2, -1, 0 }, { 8, -1, 0 }, { -1, -1, 0 }, { 0, -2, 0 },
       { 0, 131073, 0 }, { 0, -1, -1 }, { 0, -1, 101 } }) {
       assertThrows(IllegalArgumentException.class, () -> ZstdTuning.of(bad[0], bad[1], bad[2]),
@@ -181,6 +249,9 @@ public class TestZstdTuning {
     conf.setInt(ZstdCodec.ZSTD_TARGET_LENGTH_KEY, 1);
     conf.setInt(ZstdCodec.ZSTD_LITERALS_MIN_GAIN_KEY, 20);
     assertEquals(ZstdTuning.of(7, 1, 20), ZstdCodec.getTuning(conf));
+    conf.setBoolean(ZstdCodec.ZSTD_PREDEFINED_SEQUENCES_KEY, true);
+    assertEquals(ZstdTuning.of(7, 1, 20, true), ZstdCodec.getTuning(conf));
+    conf.setBoolean(ZstdCodec.ZSTD_PREDEFINED_SEQUENCES_KEY, false);
     ZstdCodec codec = new ZstdCodec();
     codec.setConf(conf);
     ZstdCodec.HadoopZstdCompressor c = (ZstdCodec.HadoopZstdCompressor) codec.createCompressor();

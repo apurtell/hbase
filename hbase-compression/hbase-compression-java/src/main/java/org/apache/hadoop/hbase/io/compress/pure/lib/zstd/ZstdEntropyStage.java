@@ -197,7 +197,8 @@ final class ZstdEntropyStage {
    */
   private static int hufCompress(byte[] dst, int ostart, int dstSize, byte[] src, int srcOff,
     int srcSize, boolean singleStream, HufCTable oldHufTable, int[] repeat, boolean preferRepeat,
-    boolean optimalDepth, boolean suspectUncompressible, ZstdEntropyWorkspace ws) {
+    boolean optimalDepth, boolean suspectUncompressible, int minSavedBytes,
+    ZstdEntropyWorkspace ws) {
     int maxSymbolValue = HUF_SYMBOLVALUE_MAX_LIT;
     int huffLog = LIT_HUF_LOG;
     if (srcSize == 0 || dstSize == 0) {
@@ -252,6 +253,19 @@ final class ZstdEntropyStage {
       ZstdFseHuf.hufWriteCTable(dst, ostart, dstSize, newTable, maxSymbolValue, huffLog, ws);
     if (hSize < 0) {
       return 0;
+    }
+    if (minSavedBytes > 0) {
+      // the estimated size with the cheaper of the new and old tables, and the jump table of four
+      // streams: when it saves too little the literals are not encoded
+      long estimate =
+        hSize + (long) ZstdFseHuf.hufEstimateCompressedSize(newTable, count, maxSymbolValue);
+      if (repeat[0] != HUF_REPEAT_NONE) {
+        estimate = Math.min(estimate,
+          ZstdFseHuf.hufEstimateCompressedSize(oldHufTable, count, maxSymbolValue));
+      }
+      if (estimate + (singleStream ? 0 : 6) > srcSize - minSavedBytes) {
+        return 0;
+      }
     }
     if (repeat[0] != HUF_REPEAT_NONE) {
       int oldSize = ZstdFseHuf.hufEstimateCompressedSize(oldHufTable, count, maxSymbolValue);
@@ -314,13 +328,14 @@ final class ZstdEntropyStage {
     if (repeat[0] == HUF_REPEAT_VALID && lhSize == 3) {
       singleStream = true;
     }
-    int cLitSize = hufCompress(dst, ostart + lhSize, dstCapacity - lhSize, src, srcOff, srcSize,
-      singleStream, next.huf, repeat, preferRepeat, optimalDepth, suspectUncompressible, ws);
+    int minSavedBytes = (int) ((long) srcSize * literalsMinGain / 100);
+    int cLitSize =
+      hufCompress(dst, ostart + lhSize, dstCapacity - lhSize, src, srcOff, srcSize, singleStream,
+        next.huf, repeat, preferRepeat, optimalDepth, suspectUncompressible, minSavedBytes, ws);
     if (repeat[0] != HUF_REPEAT_NONE) {
       hType = SET_REPEAT;
     }
-    int minGain =
-      Math.max(minGain(srcSize, strategy), (int) ((long) srcSize * literalsMinGain / 100));
+    int minGain = Math.max(minGain(srcSize, strategy), minSavedBytes);
     if (cLitSize == 0 || cLitSize >= srcSize - minGain) {
       next.copyHufFrom(prev);
       return noCompressLiterals(dst, ostart, dstCapacity, src, srcOff, srcSize);
@@ -435,6 +450,12 @@ final class ZstdEntropyStage {
       cost += (long) count[s] * K_INVERSE_PROBABILITY_LOG256[norm256];
     }
     return cost >>> 8;
+  }
+
+  /** The predefined distribution, which leaves no table for the next block to repeat. */
+  private static int predefinedType(int[] repeatMode) {
+    repeatMode[0] = FSE_REPEAT_NONE;
+    return SET_BASIC;
   }
 
   /** ZSTD_selectEncodingType; repeatMode[0] in/out */
@@ -740,8 +761,8 @@ final class ZstdEntropyStage {
     }
 
     int seqHead = op++;
-    int countSize =
-      buildSequencesStatistics(seqStore, prevEntropy, nextEntropy, strategy, dst, op, oend, ws);
+    int countSize = buildSequencesStatistics(seqStore, prevEntropy, nextEntropy, strategy,
+      cParams.predefinedSequences, dst, op, oend, ws);
     if (countSize < 0) {
       return 0;
     }
@@ -770,10 +791,11 @@ final class ZstdEntropyStage {
    * ZSTD_buildSequencesStatistics: chooses the encoding type of the literal length, offset and
    * match length codes of the sequences of seqStore, builds their tables into nextEntropy, and
    * writes the table descriptions at dst[ostart]. The types and the size of the last table
-   * description are left in ws. Returns the size written, or -1 if it does not fit.
+   * description are left in ws. Returns the size written, or -1 if it does not fit. With
+   * predefined, each code table whose symbols the predefined distribution covers uses it.
    */
   static int buildSequencesStatistics(ZstdSeqStore seqStore, BlockState prevEntropy,
-    BlockState nextEntropy, int strategy, byte[] dst, int ostart, int oend,
+    BlockState nextEntropy, int strategy, boolean predefined, byte[] dst, int ostart, int oend,
     ZstdEntropyWorkspace ws) {
     final int nbSeq = seqStore.nbSeq;
     int op = ostart;
@@ -790,8 +812,10 @@ final class ZstdEntropyStage {
       max[0] = MAX_LL;
       int mostFrequent = histCodes(count, max, seqStore.llCode, nbSeq);
       repeatMode[0] = prevEntropy.litlengthRepeatMode;
-      llType = selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, LL_FSE_LOG,
-        prevEntropy.litlengthCTable, LL_DEFAULT_NORM, LL_DEFAULT_NORM_LOG, true, strategy, ws);
+      llType = predefined
+        ? predefinedType(repeatMode)
+        : selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, LL_FSE_LOG,
+          prevEntropy.litlengthCTable, LL_DEFAULT_NORM, LL_DEFAULT_NORM_LOG, true, strategy, ws);
       nextEntropy.litlengthRepeatMode = repeatMode[0];
       int countSize = buildCTable(dst, op, oend - op, nextEntropy.litlengthCTable, LL_FSE_LOG,
         llType, count, max[0], seqStore.llCode, nbSeq, LL_DEFAULT_NORM, LL_DEFAULT_NORM_LOG, MAX_LL,
@@ -810,9 +834,11 @@ final class ZstdEntropyStage {
       int mostFrequent = histCodes(count, max, seqStore.ofCode, nbSeq);
       boolean defaultAllowed = max[0] <= DEFAULT_MAX_OFF;
       repeatMode[0] = prevEntropy.offcodeRepeatMode;
-      ofType = selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, OFF_FSE_LOG,
-        prevEntropy.offcodeCTable, OF_DEFAULT_NORM, OF_DEFAULT_NORM_LOG, defaultAllowed, strategy,
-        ws);
+      ofType = predefined && defaultAllowed
+        ? predefinedType(repeatMode)
+        : selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, OFF_FSE_LOG,
+          prevEntropy.offcodeCTable, OF_DEFAULT_NORM, OF_DEFAULT_NORM_LOG, defaultAllowed, strategy,
+          ws);
       nextEntropy.offcodeRepeatMode = repeatMode[0];
       int countSize = buildCTable(dst, op, oend - op, nextEntropy.offcodeCTable, OFF_FSE_LOG,
         ofType, count, max[0], seqStore.ofCode, nbSeq, OF_DEFAULT_NORM, OF_DEFAULT_NORM_LOG,
@@ -830,8 +856,10 @@ final class ZstdEntropyStage {
       max[0] = MAX_ML;
       int mostFrequent = histCodes(count, max, seqStore.mlCode, nbSeq);
       repeatMode[0] = prevEntropy.matchlengthRepeatMode;
-      mlType = selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, ML_FSE_LOG,
-        prevEntropy.matchlengthCTable, ML_DEFAULT_NORM, ML_DEFAULT_NORM_LOG, true, strategy, ws);
+      mlType = predefined
+        ? predefinedType(repeatMode)
+        : selectEncodingType(repeatMode, count, max[0], mostFrequent, nbSeq, ML_FSE_LOG,
+          prevEntropy.matchlengthCTable, ML_DEFAULT_NORM, ML_DEFAULT_NORM_LOG, true, strategy, ws);
       nextEntropy.matchlengthRepeatMode = repeatMode[0];
       int countSize = buildCTable(dst, op, oend - op, nextEntropy.matchlengthCTable, ML_FSE_LOG,
         mlType, count, max[0], seqStore.mlCode, nbSeq, ML_DEFAULT_NORM, ML_DEFAULT_NORM_LOG, MAX_ML,

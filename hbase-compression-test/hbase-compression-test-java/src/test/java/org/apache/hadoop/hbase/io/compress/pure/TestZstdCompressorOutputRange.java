@@ -26,7 +26,9 @@ import org.apache.hadoop.hbase.io.compress.pure.ZstdLevelTestInputs.Input;
 import org.apache.hadoop.hbase.io.compress.pure.ZstdLevelTestInputs.InputClass;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdFrameOptions;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdTuning;
 import org.apache.hadoop.hbase.testclassification.MediumTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -35,7 +37,8 @@ import org.junit.jupiter.api.Test;
  * Compressing a record into every output length shorter than its compressed size, at an offset
  * inside a larger array, either fails with IllegalArgumentException or writes the same bytes as
  * with enough room, and never writes outside the given output range. The level compressor is
- * checked at every level from 1 to 22 and at the negative levels down to -7.
+ * checked at every level from 1 to 22 and at the negative levels down to -7, and with tuning
+ * settings at levels -1, 1 and 3.
  */
 @Tag(MediumTests.TAG)
 public class TestZstdCompressorOutputRange {
@@ -85,6 +88,18 @@ public class TestZstdCompressorOutputRange {
     for (int level = -7; level <= 22; level++) {
       if (level != 0) {
         checkAllLengths(new ZstdLevelCompressor(level), "level " + level);
+      }
+    }
+  }
+
+  @Test
+  public void testTunedLevelCompressor() {
+    ZstdTuning[] settings = { ZstdTuning.of(0, -1, 0, true), ZstdTuning.of(0, 1, 0, true),
+      ZstdTuning.of(7, 1, 0), ZstdTuning.of(0, -1, 14), ZstdTuning.of(4, -1, 100, true) };
+    for (int level : new int[] { -1, 1, 3 }) {
+      for (ZstdTuning t : settings) {
+        checkAllLengths(new ZstdLevelCompressor(level, ZstdFrameOptions.DEFAULT, t),
+          "level " + level + " " + t);
       }
     }
   }

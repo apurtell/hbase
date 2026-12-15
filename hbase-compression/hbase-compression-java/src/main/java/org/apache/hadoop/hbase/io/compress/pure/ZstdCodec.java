@@ -101,6 +101,12 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
    * [0, 100]; 0 for the level's rule. See {@link ZstdTuning}.
    */
   public static final String ZSTD_LITERALS_MIN_GAIN_KEY = "hbase.io.compress.zstd.literalsmingain";
+  /**
+   * Whether the compressor encodes sequences with the distributions the format predefines, so that
+   * blocks carry no sequence table descriptions. See {@link ZstdTuning}.
+   */
+  public static final String ZSTD_PREDEFINED_SEQUENCES_KEY =
+    "hbase.io.compress.zstd.predefinedsequences";
 
   /**
    * The largest buffer size, 2^28. The buffer size bounds the blocks of the block format, which
@@ -423,7 +429,8 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
    */
   static ZstdTuning getTuning(Configuration conf) {
     return ZstdTuning.of(conf.getInt(ZSTD_MIN_MATCH_KEY, 0),
-      conf.getInt(ZSTD_TARGET_LENGTH_KEY, -1), conf.getInt(ZSTD_LITERALS_MIN_GAIN_KEY, 0));
+      conf.getInt(ZSTD_TARGET_LENGTH_KEY, -1), conf.getInt(ZSTD_LITERALS_MIN_GAIN_KEY, 0),
+      conf.getBoolean(ZSTD_PREDEFINED_SEQUENCES_KEY, false));
   }
 
   /** The frame options of the codec: a four byte content size, and a checksum if configured. */

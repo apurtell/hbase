@@ -80,14 +80,16 @@ final class ZstdCParams {
    * for the rule of the strategy alone
    */
   final int literalsMinGain;
+  /** Whether sequences are encoded with the predefined distributions where they cover them */
+  final boolean predefinedSequences;
 
   ZstdCParams(int windowLog, int chainLog, int hashLog, int searchLog, int minMatch,
     int targetLength, int strategy) {
-    this(windowLog, chainLog, hashLog, searchLog, minMatch, targetLength, strategy, 0);
+    this(windowLog, chainLog, hashLog, searchLog, minMatch, targetLength, strategy, 0, false);
   }
 
   ZstdCParams(int windowLog, int chainLog, int hashLog, int searchLog, int minMatch,
-    int targetLength, int strategy, int literalsMinGain) {
+    int targetLength, int strategy, int literalsMinGain, boolean predefinedSequences) {
     this.windowLog = windowLog;
     this.chainLog = chainLog;
     this.hashLog = hashLog;
@@ -96,6 +98,7 @@ final class ZstdCParams {
     this.targetLength = targetLength;
     this.strategy = strategy;
     this.literalsMinGain = literalsMinGain;
+    this.predefinedSequences = predefinedSequences;
   }
 
   private static ZstdCParams p(int w, int c, int h, int s, int l, int tl, int strat) {
@@ -252,13 +255,14 @@ final class ZstdCParams {
       }
     }
     return new ZstdCParams(windowLog, chainLog, hashLog, cPar.searchLog, cPar.minMatch,
-      cPar.targetLength, cPar.strategy, cPar.literalsMinGain);
+      cPar.targetLength, cPar.strategy, cPar.literalsMinGain, cPar.predefinedSequences);
   }
 
   @Override
   public String toString() {
     return "W=" + windowLog + " C=" + chainLog + " H=" + hashLog + " S=" + searchLog + " L="
       + minMatch + " TL=" + targetLength + " strat=" + strategy
-      + (literalsMinGain != 0 ? " LG=" + literalsMinGain : "");
+      + (literalsMinGain != 0 ? " LG=" + literalsMinGain : "")
+      + (predefinedSequences ? " PRE" : "");
   }
 }

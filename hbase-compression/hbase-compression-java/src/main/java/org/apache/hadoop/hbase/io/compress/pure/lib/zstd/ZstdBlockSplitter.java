@@ -284,7 +284,7 @@ final class ZstdBlockSplitter {
     }
     long fseTablesSize;
     if (chunk.nbSeq != 0) {
-      fseTablesSize = ZstdEntropyStage.buildSequencesStatistics(chunk, prev, next, strategy,
+      fseTablesSize = ZstdEntropyStage.buildSequencesStatistics(chunk, prev, next, strategy, false,
         fseTablesBuffer, 0, fseTablesBuffer.length, ws);
       if (fseTablesSize < 0) {
         return -1;
