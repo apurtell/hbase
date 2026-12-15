@@ -17,8 +17,11 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdStreamDecoder;
 import org.apache.hadoop.io.compress.BlockDecompressorStream;
 import org.apache.hadoop.io.compress.CompressionInputStream;
 import org.apache.hadoop.io.compress.Decompressor;
@@ -44,10 +47,58 @@ final class BlockDecompressorStreams {
 
   /**
    * Returns a block decompressor stream over the given input, whose buffer starts at the smaller of
-   * the codec's buffer size and {@link #INITIAL_BUFFER_SIZE}.
+   * the codec's buffer size and {@link #INITIAL_BUFFER_SIZE} and grows with the data of a chunk as
+   * it is read.
    */
   static CompressionInputStream create(InputStream in, Decompressor decompressor, int bufferSize)
     throws IOException {
-    return new BlockDecompressorStream(in, decompressor, Math.min(bufferSize, INITIAL_BUFFER_SIZE));
+    return new Stream(in, decompressor, Math.min(bufferSize, INITIAL_BUFFER_SIZE));
+  }
+
+  /**
+   * A block decompressor stream that reads a compressed chunk into a buffer that grows with the
+   * bytes read, at most doubling for each part of the chunk that arrived, so that the buffer is
+   * never larger than twice the data the input supplied, whatever length the chunk declares. A
+   * negative chunk length is rejected with an IOException.
+   */
+  static final class Stream extends BlockDecompressorStream {
+
+    Stream(InputStream in, Decompressor decompressor, int bufferSize) throws IOException {
+      super(in, decompressor, bufferSize);
+    }
+
+    @Override
+    protected int getCompressedData() throws IOException {
+      checkStream();
+      final int b1 = in.read();
+      final int b2 = in.read();
+      final int b3 = in.read();
+      final int b4 = in.read();
+      if ((b1 | b2 | b3 | b4) < 0) {
+        throw new EOFException();
+      }
+      final int len = (b1 << 24) | (b2 << 16) | (b3 << 8) | b4;
+      if (len < 0) {
+        throw new IOException("Invalid compressed chunk length " + len);
+      }
+      int n = 0;
+      int emptyReads = 0;
+      while (n < len) {
+        if (n == buffer.length) {
+          buffer = Arrays.copyOf(buffer, (int) Math.min(len, 2L * n));
+        }
+        int count = in.read(buffer, n, Math.min(len, buffer.length) - n);
+        if (count < 0) {
+          throw new EOFException("Unexpected end of block in input stream");
+        }
+        if (count == 0) {
+          ZstdStreamDecoder.checkEmptyReads(++emptyReads);
+          continue;
+        }
+        emptyReads = 0;
+        n += count;
+      }
+      return len;
+    }
   }
 }
