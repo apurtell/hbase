@@ -47,13 +47,18 @@ import org.apache.yetus.audience.InterfaceAudience;
 public final class BrotliDecoder {
 
   private static final byte[] EMPTY = new byte[0];
+  /** The input scratch array is released after a call if it is larger than this. */
+  private static final int MAX_KEPT_INPUT_SCRATCH = 1 << 20;
+  /** The most the output scratch array takes, and the largest chunk decoded through it. */
+  private static final int OUTPUT_SCRATCH = 1 << 16;
 
   /** The decoder's state, kept from one stream to the next; package-private for tests. */
   final State state = new State();
   /** Whether a stream was set with {@link #reset(byte[], int, int)} and has output left. */
   private boolean active;
-  private byte[] inputScratch = EMPTY;
-  private byte[] outputScratch = EMPTY;
+  /** Scratch arrays for buffers without an accessible array; package-private for tests. */
+  byte[] inputScratch = EMPTY;
+  byte[] outputScratch = EMPTY;
 
   /**
    * Decodes the complete stream {@code in[inOff, inOff + inLen)} into
@@ -89,32 +94,94 @@ public final class BrotliDecoder {
   /**
    * Decodes the complete stream between the position and the limit of {@code in} into {@code out},
    * from its position up to its limit. On success the position of {@code in} is advanced to its
-   * limit and the position of {@code out} past the decompressed bytes; on failure neither changes.
+   * limit and the position of {@code out} past the decompressed bytes; on failure neither changes,
+   * though bytes of {@code out} between its position and its limit may have been written.
+   * <p>
+   * An input without an accessible array is copied into a scratch array, which is kept for the next
+   * call unless it is larger than 1 MiB. An output without an accessible array is written through a
+   * scratch array of at most 64 KiB: the stream is decoded in chunks of that size, with the same
+   * bound on the decompressed size, checked against the lengths the stream declares, as when
+   * decoding into an array.
    * @return the decompressed length
    * @throws IOException as {@link #decompress(byte[], int, int, byte[], int, int)}
    */
   public int decompress(ByteBuffer in, ByteBuffer out) throws IOException {
     final int inLen = in.remaining();
     final int maxOut = out.remaining();
-    final int n;
-    if (in.hasArray() && out.hasArray()) {
-      n = decompress(in.array(), in.arrayOffset() + in.position(), inLen, out.array(),
-        out.arrayOffset() + out.position(), maxOut);
+    final byte[] input;
+    final int inOff;
+    if (in.hasArray()) {
+      input = in.array();
+      inOff = in.arrayOffset() + in.position();
     } else {
-      // Copy through scratch arrays, sized by the caller's buffers and kept for reuse
       if (inputScratch.length < inLen) {
         inputScratch = new byte[inLen];
       }
       in.duplicate().get(inputScratch, 0, inLen);
-      if (outputScratch.length < maxOut) {
-        outputScratch = new byte[maxOut];
+      input = inputScratch;
+      inOff = 0;
+    }
+    final int n;
+    try {
+      if (out.hasArray()) {
+        n =
+          decompress(input, inOff, inLen, out.array(), out.arrayOffset() + out.position(), maxOut);
+      } else {
+        n = decompressInChunks(input, inOff, inLen, out.duplicate(), maxOut);
       }
-      n = decompress(inputScratch, 0, inLen, outputScratch, 0, maxOut);
-      out.duplicate().put(outputScratch, 0, n);
+    } finally {
+      if (inputScratch.length > MAX_KEPT_INPUT_SCRATCH) {
+        inputScratch = EMPTY;
+      }
     }
     in.position(in.limit());
     out.position(out.position() + n);
     return n;
+  }
+
+  /**
+   * Decodes the complete stream {@code in[inOff, inOff + inLen)} into {@code out}, which has
+   * {@code maxOut} bytes remaining, in chunks: each is decoded into the output scratch array and
+   * then copied into {@code out}. The stream may decompress to at most {@code maxOut} bytes, as for
+   * {@link #decompress(byte[], int, int, byte[], int, int)}.
+   */
+  private int decompressInChunks(byte[] in, int inOff, int inLen, ByteBuffer out, int maxOut)
+    throws IOException {
+    checkRange(in, inOff, inLen, "input");
+    final int scratchLength = Math.min(maxOut, OUTPUT_SCRATCH);
+    if (outputScratch.length < scratchLength) {
+      outputScratch = new byte[scratchLength];
+    }
+    active = false;
+    final State s = newState();
+    try {
+      try {
+        Decode.initState(s, in, inOff, inLen, maxOut);
+      } catch (RuntimeException e) {
+        throw malformed(e);
+      }
+      int total = 0;
+      while (true) {
+        final int result;
+        try {
+          result = Decode.decompressInto(s, outputScratch, 0,
+            Math.min(outputScratch.length, maxOut - total));
+        } catch (RuntimeException e) {
+          throw malformed(e);
+        }
+        out.put(outputScratch, 0, s.outputUsed);
+        total += s.outputUsed;
+        if (result == BrotliError.BROTLI_OK_DONE) {
+          return total;
+        }
+        if (total == maxOut) {
+          throw new IOException(
+            "Brotli stream decompresses to more than the " + maxOut + " bytes of output space");
+        }
+      }
+    } finally {
+      Decode.detach(s);
+    }
   }
 
   /**

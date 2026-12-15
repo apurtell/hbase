@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import org.apache.hadoop.hbase.io.compress.pure.lib.MalformedInputException;
@@ -142,6 +143,70 @@ public class TestBrotliDecoderVectors {
         }
       }
     }
+  }
+
+  @Test
+  public void testBuffersWithoutArraysThroughBoundedScratch() throws IOException {
+    BrotliDecoder decoder = new BrotliDecoder();
+    // 256 KiB into a direct buffer: decoded in chunks of the output scratch, which stays small
+    Vector zeros = BrotliTestData.upstream("zeros.compressed");
+    ByteBuffer out = ByteBuffer.allocateDirect(zeros.plainLength + 100);
+    assertEquals(zeros.plainLength, decoder.decompress(direct(zeros.compressed), out));
+    assertEquals(zeros.plainLength, out.position());
+    byte[] got = new byte[zeros.plainLength];
+    out.flip();
+    out.get(got);
+    assertEquals(zeros.plainSha256, BrotliTestData.sha256(got, 0, got.length));
+    assertTrue(decoder.outputScratch.length <= 1 << 16, "scratch: " + decoder.outputScratch.length);
+    // Refusals give the reason decoding into an array gives, and move neither buffer
+    for (byte[] c : new byte[][] { zeros.compressed,
+      Arrays.copyOf(zeros.compressed, zeros.compressed.length - 1) }) {
+      for (int maxOut : new int[] { 0, 1000, (1 << 16) - 1, 1 << 16, zeros.plainLength - 1 }) {
+        if (c == zeros.compressed && maxOut >= zeros.plainLength) {
+          continue;
+        }
+        IOException fromArray = assertThrows(IOException.class,
+          () -> new BrotliDecoder().decompress(c, 0, c.length, new byte[maxOut], 0, maxOut));
+        ByteBuffer in = direct(c);
+        ByteBuffer small = ByteBuffer.allocateDirect(maxOut);
+        IOException fromBuffer =
+          assertThrows(IOException.class, () -> decoder.decompress(in, small));
+        assertEquals(fromArray.getMessage(), fromBuffer.getMessage());
+        assertEquals(0, in.position());
+        assertEquals(0, small.position());
+      }
+    }
+    // A small stream into a large direct buffer allocates far less than the buffer's size
+    java.lang.management.ThreadMXBean bean = ManagementFactory.getThreadMXBean();
+    if (
+      bean instanceof com.sun.management.ThreadMXBean
+        && ((com.sun.management.ThreadMXBean) bean).isThreadAllocatedMemorySupported()
+    ) {
+      com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean) bean;
+      mx.setThreadAllocatedMemoryEnabled(true);
+      Vector v = BrotliTestData.upstream("quickfox.compressed");
+      ByteBuffer large = ByteBuffer.allocateDirect(32 << 20);
+      long tid = Thread.currentThread().getId();
+      long before = mx.getThreadAllocatedBytes(tid);
+      assertEquals(v.plainLength, decoder.decompress(direct(v.compressed), large));
+      long allocated = mx.getThreadAllocatedBytes(tid) - before;
+      assertTrue(allocated < 1 << 20, "bytes allocated: " + allocated);
+    }
+    // An input larger than 1 MiB is copied into a scratch array that is released after the call
+    byte[] plain = BrotliTestData.generate(BrotliTestData.Kind.RANDOM, 3 << 19, 5);
+    byte[] c = new BrotliBitWriter().windowBits(21).uncompressedMetaBlock(plain)
+      .lastEmptyMetaBlock().toByteArray();
+    ByteBuffer heap = ByteBuffer.allocate(plain.length);
+    assertEquals(plain.length, decoder.decompress(direct(c), heap));
+    assertArrayEquals(plain, heap.array());
+    assertTrue(decoder.inputScratch.length <= 1 << 20, "scratch: " + decoder.inputScratch.length);
+  }
+
+  private static ByteBuffer direct(byte[] b) {
+    ByteBuffer bb = ByteBuffer.allocateDirect(b.length);
+    bb.put(b);
+    bb.flip();
+    return bb;
   }
 
   @Test
