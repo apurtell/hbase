@@ -347,8 +347,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #end
 #macro(brotli_license)
 ----
-This project contains the Java decoder of the Brotli project
-(https://github.com/google/brotli), adapted in the package
+This project contains the Java decoder and parts of the C encoder of the
+Brotli project (https://github.com/google/brotli), adapted in the package
 org.apache.hadoop.hbase.io.compress.pure.lib.brotli, which is
 available under the following 'MIT' license.
 

@@ -2149,6 +2149,13 @@
               <exclude>**/pure/lib/brotli/State.java</exclude>
               <exclude>**/pure/lib/brotli/Transform.java</exclude>
               <exclude>**/pure/lib/brotli/Utils.java</exclude>
+              <!-- MIT: parts of the Brotli C encoder, https://github.com/google/brotli/blob/master/LICENSE -->
+              <exclude>**/pure/lib/brotli/BitStream.java</exclude>
+              <exclude>**/pure/lib/brotli/Commands.java</exclude>
+              <exclude>**/pure/lib/brotli/Encode.java</exclude>
+              <exclude>**/pure/lib/brotli/EntropyEncode.java</exclude>
+              <exclude>**/pure/lib/brotli/FastLog.java</exclude>
+              <exclude>**/pure/lib/brotli/MetaBlockSplit.java</exclude>
               <!-- MIT: https://github.com/rubychan/coderay/blob/master/MIT-LICENSE -->
               <exclude>**/public/old-book-static-files/coderay-asciidoctor.css</exclude>
               <!-- MIT: Asciidoctor default stylesheet https://github.com/asciidoctor/asciidoctor/blob/HEAD/LICENSE -->
