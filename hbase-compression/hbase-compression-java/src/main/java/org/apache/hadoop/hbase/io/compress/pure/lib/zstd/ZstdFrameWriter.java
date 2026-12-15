@@ -107,7 +107,8 @@ final class ZstdFrameWriter {
   /** As above, writing the frame with the given frame options. */
   int compress(byte[] in, int inOff, int len, byte[] out, int outOff, int maxOut, int level,
     ZstdFrameOptions options) {
-    final ZstdCParams cParams = tuning.apply(ZstdCParams.getCParams(level, len));
+    final ZstdCParams cParams =
+      tuning.apply(ZstdCParams.getCParams(tuning.parametersLevel(level), len));
     final int outLimit = outOff + maxOut;
     int op = outOff;
 
@@ -132,7 +133,8 @@ final class ZstdFrameWriter {
    */
   int beginFrame(byte[] out, int outOff, int maxOut, int level, int chunkSize,
     ZstdFrameOptions options) {
-    final ZstdCParams cParams = tuning.apply(ZstdCParams.getCParams(level, chunkSize));
+    final ZstdCParams cParams =
+      tuning.apply(ZstdCParams.getCParams(tuning.parametersLevel(level), chunkSize));
     final int outLimit = outOff + maxOut;
     int op = outOff;
     checkSpace(op, 4 + 2, outLimit);

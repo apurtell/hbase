@@ -107,6 +107,12 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
    */
   public static final String ZSTD_PREDEFINED_SEQUENCES_KEY =
     "hbase.io.compress.zstd.predefinedsequences";
+  /**
+   * A size budget, in percent: 0 for the level's own output, or 5 or 10 for the settings of
+   * {@link ZstdTuning#forSizeBudget(int, int)}, whose output is at most that much larger and which
+   * compress faster. When it is not 0 the other tuning settings are ignored.
+   */
+  public static final String ZSTD_SIZE_BUDGET_KEY = "hbase.io.compress.zstd.sizebudget";
 
   /**
    * The largest buffer size, 2^28. The buffer size bounds the blocks of the block format, which
@@ -428,6 +434,11 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
    * @throws IllegalArgumentException if a setting is out of its range
    */
   static ZstdTuning getTuning(Configuration conf) {
+    int budget = conf.getInt(ZSTD_SIZE_BUDGET_KEY, 0);
+    if (budget != 0) {
+      int level = getLevel(conf);
+      return ZstdTuning.forSizeBudget(level == 0 ? ZSTD_LEVEL_DEFAULT : level, budget);
+    }
     return ZstdTuning.of(conf.getInt(ZSTD_MIN_MATCH_KEY, 0),
       conf.getInt(ZSTD_TARGET_LENGTH_KEY, -1), conf.getInt(ZSTD_LITERALS_MIN_GAIN_KEY, 0),
       conf.getBoolean(ZSTD_PREDEFINED_SEQUENCES_KEY, false));
