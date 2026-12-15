@@ -58,6 +58,84 @@ class SnappyRawArrayDecompressor17 implements SnappyRawArrayDecompressor {
   private static final int[] DECREMENT_64 = { 0, 0, 0, -1, 0, 1, 2, 3 };
 
   /**
+   * Input bytes that must follow an element's tag for {@link #decodeElements} to decode it: the tag
+   * and the 64 bytes after it, which hold the longest literal it takes (60 bytes) and the longest
+   * read it makes (64 bytes after the tag). {@code ip < inputLimit - FAST_INPUT_MARGIN} makes
+   * {@code ip + 65 <= inputLimit}.
+   */
+  static final int FAST_INPUT_MARGIN = 64;
+
+  /**
+   * Output bytes that must remain at an element's start for {@link #decodeElements} to decode it:
+   * its widest write, eight eight-byte moves for an element of 33 to 64 bytes.
+   * {@code op < outputLimit - FAST_OUTPUT_MARGIN} makes {@code op + 64 <= outputLimit}.
+   */
+  static final int FAST_OUTPUT_MARGIN = 63;
+
+  /**
+   * The smallest copy offset {@link #decodeElements} takes, at which eight byte moves in order copy
+   * correctly however the source and destination overlap. Literals take this value as their offset
+   * in {@link #ELEMENTS}, so the same test passes them once this many bytes are decoded.
+   */
+  static final int MIN_FAST_OFFSET = 8;
+
+  /** Where the fixed part of the offset starts in an {@link #ELEMENTS} entry. */
+  private static final int OFFSET_SHIFT = 16;
+
+  /**
+   * What {@link #decodeElements} needs of each tag, indexed by the tag byte, so that it decodes
+   * literals and both kinds of copy with no branch on the kind of element:
+   * <ul>
+   * <li>bits 0 to 7: the element's length;</li>
+   * <li>bits 8 to 15: the bytes the element takes in the input, tag included;</li>
+   * <li>bits 16 to 31: the part of the offset the tag gives (the high three bits of a one byte
+   * offset copy), or {@link #MIN_FAST_OFFSET} for a literal;</li>
+   * <li>bits 32 to 63: the mask that takes the rest of the offset from the little-endian int after
+   * the tag: 0xFF for a one byte offset, 0xFFFF for a two byte offset, 0 otherwise.</li>
+   * </ul>
+   * Literals of more than 60 bytes, whose length follows the tag, and copies with a four byte
+   * offset have the entry 0: their offset comes out as 0, and {@link #decodeElements} declines
+   * them.
+   */
+  private static final long[] ELEMENTS = new long[256];
+
+  static {
+    for (int tag = 0; tag < 256; tag++) {
+      int data = tag >>> 2;
+      long length;
+      long size;
+      long offset;
+      long mask;
+      switch (tag & 3) {
+        case SnappyConstants.LITERAL:
+          if (data >= 60) {
+            continue;
+          }
+          length = data + 1;
+          size = 1 + length;
+          offset = MIN_FAST_OFFSET;
+          mask = 0;
+          break;
+        case SnappyConstants.COPY_1_BYTE_OFFSET:
+          length = (data & 7) + 4;
+          size = 2;
+          offset = (tag & 0xE0) << 3;
+          mask = 0xFF;
+          break;
+        case SnappyConstants.COPY_2_BYTE_OFFSET:
+          length = data + 1;
+          size = 3;
+          offset = 0;
+          mask = 0xFFFF;
+          break;
+        default:
+          continue;
+      }
+      ELEMENTS[tag] = length | size << 8 | offset << OFFSET_SHIFT | mask << 32;
+    }
+  }
+
+  /**
    * Decodes the block in {@code input[inputOffset, inputLimit)} into {@code output} starting at
    * {@code outputOffset}, writing nothing at or after {@code outputLimit}, and returns the decoded
    * length. The caller has checked that both ranges lie within their arrays.
@@ -110,13 +188,99 @@ class SnappyRawArrayDecompressor17 implements SnappyRawArrayDecompressor {
    * Decodes elements from {@code input[inputStart, inputLimit)} into
    * {@code output[outputStart, outputLimit)} and returns the number of bytes decoded.
    * {@code inputBase} is only used to report offsets.
+   * <p>
+   * Elements that start at least {@link #FAST_INPUT_MARGIN} bytes before the end of the input and
+   * {@link #FAST_OUTPUT_MARGIN} bytes before the end of the output, once at least
+   * {@link #MIN_FAST_OFFSET} bytes are decoded, are decoded here, see {@link #ELEMENTS}; any other
+   * element, and any element this loop declines, goes with nothing consumed to {@link #decodeSlow},
+   * which checks everything.
    */
-  @SuppressWarnings("checkstyle:MethodLength")
   private static int decodeElements(byte[] input, int inputStart, int inputLimit, byte[] output,
     int outputStart, int outputLimit, int inputBase) {
     int ip = inputStart;
     int op = outputStart;
-    while (ip < inputLimit) {
+    // The caller checked both ranges, so both limits lie between 0 and their array's length and
+    // these differences cannot overflow; they are negative when a range is shorter than its margin
+    final int fastInputLimit = inputLimit - FAST_INPUT_MARGIN;
+    final int fastOutputLimit = outputLimit - FAST_OUTPUT_MARGIN;
+    for (;;) {
+      if (op - outputStart >= MIN_FAST_OFFSET) {
+        // Within the margins, which ip < fastInputLimit and op < fastOutputLimit test, every read
+        // below stays before inputLimit and every write before outputLimit:
+        // - the tag is at ip and the offset bytes at ip + 1 to ip + 4, all before inputLimit - 64;
+        // - the first moves read input[ip + 1, ip + 65) at most, and ip + 65 <= inputLimit;
+        // - writes go to output[op, op + 64), and op + 64 <= outputLimit.
+        // A copy is taken only if MIN_FAST_OFFSET <= offset <= op - outputStart, so its source,
+        // output[op - offset, op - offset + 64), lies in [outputStart, op + 64 - MIN_FAST_OFFSET);
+        // a literal's second moves read output[op, op + 64). The element's own length is at most
+        // 64, so it ends within the moves.
+        while (ip < fastInputLimit && op < fastOutputLimit) {
+          final int tag = input[ip] & 0xFF;
+          final long element = ELEMENTS[tag];
+          final int info = (int) element;
+          final int offset =
+            (MEM.getInt(input, ip + 1) & (int) (element >>> 32)) + (info >>> OFFSET_SHIFT);
+          // Declines a copy at an offset below MIN_FAST_OFFSET or beyond the decoded data, and the
+          // tags this loop does not take, whose offset is 0 (op - outputStart >= MIN_FAST_OFFSET)
+          final int history = op - outputStart - MIN_FAST_OFFSET;
+          if (Integer.compareUnsigned(offset - MIN_FAST_OFFSET, history) > 0) {
+            break;
+          }
+          final int length = info & 0xFF;
+          // The bytes after the tag go to the output first: all of a literal's data, and input
+          // bytes that a copy's moves then overwrite. A copy moves from offset bytes back; a
+          // literal from 0 bytes back, which rewrites its own bytes unchanged. Eight byte moves in
+          // order copy correctly at any offset of at least eight bytes, and each byte a copy reads
+          // at or after op was written by an earlier one of its own moves.
+          final int match = op - (offset & ~(((tag & 3) - 1) >> 31));
+          final int from = ip + 1;
+          MEM.putLong(output, op, MEM.getLong(input, from));
+          MEM.putLong(output, op + 8, MEM.getLong(input, from + 8));
+          MEM.putLong(output, op, MEM.getLong(output, match));
+          MEM.putLong(output, op + 8, MEM.getLong(output, match + 8));
+          if (length > 16) {
+            MEM.putLong(output, op + 16, MEM.getLong(input, from + 16));
+            MEM.putLong(output, op + 24, MEM.getLong(input, from + 24));
+            MEM.putLong(output, op + 16, MEM.getLong(output, match + 16));
+            MEM.putLong(output, op + 24, MEM.getLong(output, match + 24));
+            if (length > 32) {
+              MEM.putLong(output, op + 32, MEM.getLong(input, from + 32));
+              MEM.putLong(output, op + 40, MEM.getLong(input, from + 40));
+              MEM.putLong(output, op + 48, MEM.getLong(input, from + 48));
+              MEM.putLong(output, op + 56, MEM.getLong(input, from + 56));
+              MEM.putLong(output, op + 32, MEM.getLong(output, match + 32));
+              MEM.putLong(output, op + 40, MEM.getLong(output, match + 40));
+              MEM.putLong(output, op + 48, MEM.getLong(output, match + 48));
+              MEM.putLong(output, op + 56, MEM.getLong(output, match + 56));
+            }
+          }
+          ip += (info >>> 8) & 0xFF;
+          op += length;
+        }
+      }
+      if (ip >= inputLimit) {
+        return op - outputStart;
+      }
+      final long next =
+        decodeSlow(input, ip, inputLimit, output, op, outputStart, outputLimit, inputBase);
+      ip = (int) (next >>> 32);
+      op = (int) next;
+    }
+  }
+
+  /**
+   * Decodes at least one element at {@code input[ip]}, writing at {@code output[op]}, and continues
+   * until the input ends or an element starts within the margins of {@link #decodeElements};
+   * returns the indexes of the next element, {@code ip} in the high half and {@code op} in the low
+   * half. Checks every element against the remaining input and output and every copy offset against
+   * the data decoded so far, and throws {@link MalformedInputException} on the first that fails.
+   */
+  @SuppressWarnings("checkstyle:MethodLength")
+  private static long decodeSlow(byte[] input, int ip, int inputLimit, byte[] output, int op,
+    int outputStart, int outputLimit, int inputBase) {
+    final int fastInputLimit = inputLimit - FAST_INPUT_MARGIN;
+    final int fastOutputLimit = outputLimit - FAST_OUTPUT_MARGIN;
+    do {
       int tag = input[ip++] & 0xFF;
       int kind = tag & 3;
       if (kind == SnappyConstants.LITERAL) {
@@ -233,7 +397,10 @@ class SnappyRawArrayDecompressor17 implements SnappyRawArrayDecompressor {
       while (op < end) {
         output[op++] = output[match++];
       }
-    }
-    return op - outputStart;
+    } while (
+      ip < inputLimit
+        && (ip >= fastInputLimit || op >= fastOutputLimit || op - outputStart < MIN_FAST_OFFSET)
+    );
+    return ((long) ip << 32) | op;
   }
 }
