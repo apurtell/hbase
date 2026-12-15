@@ -23,6 +23,7 @@ import static org.apache.hadoop.hbase.io.compress.conformance.CodecSpec.Role.NEW
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
+import org.apache.hadoop.hbase.io.compress.natives.lib.NativeCompressionLibrary;
 
 /**
  * The codecs of each algorithm: the Java codec under test, and every existing codec that occupies
@@ -33,6 +34,8 @@ public final class Codecs {
 
   /** The package of the Java codecs under test. */
   static final String JAVA = "org.apache.hadoop.hbase.io.compress.pure.";
+  /** The package of the codecs with native kernels under test. */
+  static final String NATIVE = "org.apache.hadoop.hbase.io.compress.natives.";
   /** The package of the reference copies of HBase's earlier aircompressor codecs. */
   static final String AIRLIFT = "org.apache.hadoop.hbase.io.compress.conformance.airlift.";
 
@@ -99,6 +102,13 @@ public final class Codecs {
       case LZ4:
         list.add(java(algo, "Lz4Codec").build());
         list.add(airlift(algo, "Lz4Codec").build());
+        // The Java codec with the kernels of the native library; never the Java fallback, which
+        // would only measure the Java codec again
+        list.add(CodecSpec.builder(algo, "native", NEW, NATIVE + "Lz4NativeCodec")
+          .set("hbase.io.compress.native.required", "true").format(BLOCK + "/lz4")
+          .library("Native codec under test: LZ4 from hbase-compression-native, through JNI ("
+            + Environment.hbaseNative() + ")")
+          .unavailableWhen(Codecs::hbaseNativeUnavailable).build());
         list.add(CodecSpec
           .builder(algo, "lz4-java", EXISTING, "org.apache.hadoop.hbase.io.compress.lz4.Lz4Codec")
           .format(BLOCK + "/lz4").library(Environment.lz4Java()).build());
@@ -303,6 +313,22 @@ public final class Codecs {
     } catch (Throwable t) {
       return "Brotli4j native library not loaded: " + t;
     }
+  }
+
+  /**
+   * Why the native library cannot be used, or null. With {@code hbase.test.native.required} set the
+   * library must load, and its absence fails the run.
+   */
+  private static String hbaseNativeUnavailable() {
+    if (NativeCompressionLibrary.isAvailable()) {
+      return null;
+    }
+    String reason = "hbase-compression-native library not loaded: "
+      + NativeCompressionLibrary.getUnavailableReason();
+    if (Boolean.getBoolean("hbase.test.native.required")) {
+      throw new IllegalStateException(reason + " (hbase.test.native.required=true)");
+    }
+    return reason;
   }
 
   private static String snappyJavaUnavailable() {

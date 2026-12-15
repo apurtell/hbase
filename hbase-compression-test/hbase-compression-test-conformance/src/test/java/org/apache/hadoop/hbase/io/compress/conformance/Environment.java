@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.hbase.io.compress.natives.lib.NativeCompressionLibrary;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Tier;
 import org.apache.hadoop.io.compress.ZStandardCodec;
 import org.apache.hadoop.io.compress.bzip2.Bzip2Factory;
@@ -263,6 +264,14 @@ public final class Environment {
 
   static String aircompressor() {
     return "aircompressor " + declaredVersion("aircompressor");
+  }
+
+  static String hbaseNative() {
+    if (NativeCompressionLibrary.isAvailable()) {
+      return NativeCompressionLibrary.getBuildInfo() + ", "
+        + NativeCompressionLibrary.getPlatform();
+    }
+    return "not loaded";
   }
 
   static String hadoop() {

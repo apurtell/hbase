@@ -40,6 +40,8 @@
     <conformance.tier/>
     <!-- Where tests write regenerated manifests and golden vectors. Empty means under target. -->
     <conformance.export.dir/>
+    <!-- True to fail, rather than skip, the native codecs when the native library is unavailable -->
+    <hbase.test.native.required>false</hbase.test.native.required>
     <maven.build.timestamp.format>yyyyMMdd-HHmmss</maven.build.timestamp.format>
   </properties>
 
@@ -48,6 +50,11 @@
     <dependency>
       <groupId>org.apache.hbase</groupId>
       <artifactId>hbase-compression-java</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-compression-native</artifactId>
       <scope>test</scope>
     </dependency>
     <!-- The other HBase codecs for the same algorithms, as references -->
@@ -227,6 +234,7 @@
             <conformance.version.lz4-java>${lz4.version}</conformance.version.lz4-java>
             <conformance.version.zstd-jni>${zstd-jni.version}</conformance.version.zstd-jni>
             <conformance.version.brotli4j>${brotli4j.version}</conformance.version.brotli4j>
+            <hbase.test.native.required>${hbase.test.native.required}</hbase.test.native.required>
           </systemPropertyVariables>
         </configuration>
         <executions>
