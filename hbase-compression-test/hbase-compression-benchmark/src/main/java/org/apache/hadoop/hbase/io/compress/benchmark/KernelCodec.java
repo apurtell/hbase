@@ -150,11 +150,11 @@ public abstract class KernelCodec {
       case LZO:
         return new JavaKernel(new LzoCompressor(), new LzoDecompressor(), true);
       case ZSTD:
-        // the level compressor, as HBase's Java Zstandard codec uses at every level, writing frames
-        // as the zstd-jni kernel does: no checksum, the content size in the smallest field
-        return new JavaKernel(
-          new ZstdLevelCompressor(algo.getLevel(), ZstdFrameOptions.of(false, false)),
-          new ZstdDecompressor(), true);
+        // the level compressor, as HBase's Java Zstandard codec uses at every level, with the
+        // entry's settings, writing frames as the zstd-jni kernel does: no checksum, the content
+        // size in the smallest field
+        return new JavaKernel(new ZstdLevelCompressor(algo.getLevel(),
+          ZstdFrameOptions.of(false, false), algo.getTuning()), new ZstdDecompressor(), true);
       case BROTLI:
         // The Java Brotli encoder compresses at qualities 5 and 6, with the window HBase's codecs
         // and Brotli4j use by default

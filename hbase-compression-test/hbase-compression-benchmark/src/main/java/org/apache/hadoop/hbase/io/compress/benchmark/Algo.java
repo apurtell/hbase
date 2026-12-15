@@ -18,6 +18,7 @@
 package org.apache.hadoop.hbase.io.compress.benchmark;
 
 import org.apache.hadoop.hbase.io.compress.Compression;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdTuning;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -28,6 +29,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * 6 (lazy), 7 (lazy2) and 16 (btultra). Smaller sources select other rows of the table, so at the
  * same levels WAL values and RPC cell blocks of a few KiB use lazy, lazy2 and lazy2 (and btultra2).
  * Brotli is measured at quality 1, at quality 5 and at HBase's default quality, 6.
+ * <p>
+ * The tuned entries apply {@link ZstdTuning} settings to a level of HBase's Java codec. They are
+ * measured only when named. The Java codec writes the data that every implementation's
+ * decompression benchmark reads, and the library-backed implementation compresses at the level
+ * without the settings, which it does not have.
  */
 @InterfaceAudience.Private
 public enum Algo {
@@ -45,17 +51,47 @@ public enum Algo {
   BZIP2(Compression.Algorithm.BZIP2, 0),
   BROTLI_1(Compression.Algorithm.BROTLI, 1),
   BROTLI_5(Compression.Algorithm.BROTLI, 5),
-  BROTLI_6(Compression.Algorithm.BROTLI, 6);
+  BROTLI_6(Compression.Algorithm.BROTLI, 6),
+  /** Level 1 with uncompressed literals */
+  ZSTD_1_RAW(1, 0, 1, 0),
+  /** Level 1 with a minimum match length of 4 and uncompressed literals */
+  ZSTD_1_M4_RAW(1, 4, 1, 0),
+  /** Level 1 with a minimum match length of 7 and uncompressed literals */
+  ZSTD_1_M7_RAW(1, 7, 1, 0),
+  /** Level 2 with uncompressed literals */
+  ZSTD_2_RAW(2, 0, 1, 0),
+  /** Level 3 with uncompressed literals */
+  ZSTD_3_RAW(3, 0, -1, 100),
+  /** Level 1 with literals Huffman coded only when that makes them at least 15% smaller */
+  ZSTD_1_LG15(1, 0, -1, 15);
 
   /** The level HBase's and Hadoop's Zstandard codecs use when none is configured. */
   public static final int ZSTD_DEFAULT_LEVEL = 3;
 
   private final Compression.Algorithm algorithm;
   private final int level;
+  private final ZstdTuning tuning;
 
   Algo(Compression.Algorithm algorithm, int level) {
     this.algorithm = algorithm;
     this.level = level;
+    this.tuning = ZstdTuning.DEFAULT;
+  }
+
+  Algo(int level, int minMatch, int targetLength, int literalsMinGain) {
+    this.algorithm = Compression.Algorithm.ZSTD;
+    this.level = level;
+    this.tuning = ZstdTuning.of(minMatch, targetLength, literalsMinGain);
+  }
+
+  /** The settings the Java Zstandard codec applies to the level. */
+  public ZstdTuning getTuning() {
+    return tuning;
+  }
+
+  /** Whether the entry applies settings to a level, and is measured only when named. */
+  public boolean isTuned() {
+    return tuning != ZstdTuning.DEFAULT;
   }
 
   public Compression.Algorithm getAlgorithm() {
@@ -82,11 +118,12 @@ public enum Algo {
 
   /**
    * The implementation whose output the decompression benchmarks read: the library-backed codec
-   * where there is one, so that every decoder of an algorithm reads identical bytes. Otherwise
-   * HBase's Java codec, which works through every HBase path without native code.
+   * where there is one, so that every decoder of an algorithm reads identical bytes. Otherwise, and
+   * for the tuned entries, HBase's Java codec, which works through every HBase path without native
+   * code.
    */
   public Impl getReferenceImpl() {
-    return hasJniImpl() ? Impl.JNI : Impl.JAVA;
+    return hasJniImpl() && !isTuned() ? Impl.JNI : Impl.JAVA;
   }
 
   /**

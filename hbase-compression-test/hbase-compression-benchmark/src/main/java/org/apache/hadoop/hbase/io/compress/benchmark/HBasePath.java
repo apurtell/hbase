@@ -33,7 +33,9 @@ import org.apache.hadoop.hbase.io.ByteBuffInputStream;
 import org.apache.hadoop.hbase.io.ByteBufferOutputStream;
 import org.apache.hadoop.hbase.io.compress.CodecPool;
 import org.apache.hadoop.hbase.io.compress.Compression;
+import org.apache.hadoop.hbase.io.compress.pure.ZstdCodec;
 import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliEncoder;
+import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdTuning;
 import org.apache.hadoop.hbase.io.encoding.DataBlockEncoding;
 import org.apache.hadoop.hbase.io.encoding.HFileBlockDefaultDecodingContext;
 import org.apache.hadoop.hbase.io.encoding.HFileBlockDefaultEncodingContext;
@@ -114,6 +116,10 @@ public abstract class HBasePath {
     if (algo.isZstd()) {
       conf.setInt("hbase.io.compress.zstd.level", algo.getLevel());
       conf.setInt("io.compression.codec.zstd.level", algo.getLevel());
+      ZstdTuning tuning = algo.getTuning();
+      conf.setInt(ZstdCodec.ZSTD_MIN_MATCH_KEY, tuning.getMinMatch());
+      conf.setInt(ZstdCodec.ZSTD_TARGET_LENGTH_KEY, tuning.getTargetLength());
+      conf.setInt(ZstdCodec.ZSTD_LITERALS_MIN_GAIN_KEY, tuning.getLiteralsMinGain());
       if (impl == Impl.JAVA_FRAMES || impl == Impl.JAVA_FRAMES_STREAM) {
         // The Java codec writes the block framing unless configured to write frames
         conf.set("hbase.io.compress.zstd.format", "frame");
