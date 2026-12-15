@@ -39,7 +39,6 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInte
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.K_SEARCH_STRENGTH;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.count;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.hashMultiplier;
-import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.hashPtr;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.hashWord;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.offsetToOffBase;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.readLE32;
@@ -254,7 +253,13 @@ final class ZstdFastMatchFinders {
     return ((readLE32(b, currentPtr) ^ readLE32(b, address)) | invalid) == 0;
   }
 
-  /** ZSTD_compressBlock_doubleFast_noDict_generic */
+  /**
+   * ZSTD_compressBlock_doubleFast_noDict_generic. Each searched position reads its eight bytes once
+   * (at most ilimit, so within the block); both hashes and the comparisons at that position use
+   * that word, and the word read at ip1 is carried to the next step. A table entry below the prefix
+   * is never followed: the candidate position is replaced by ip + 1, which is within the block, and
+   * the comparison result is discarded with the entry's validity in the same test.
+   */
   @SuppressWarnings("checkstyle:MethodLength")
   static int compressBlockDoubleFast(ZstdMatchState ms, ZstdSeqStore seqStore, int[] rep,
     int istart, int srcSize) {
@@ -265,6 +270,11 @@ final class ZstdFastMatchFinders {
     final int[] hashSmall = ms.chainTable;
     final int hBitsS = cParams.chainLog;
     final int mls = Math.max(4, Math.min(cParams.minMatch, 7));
+    final int preShiftS = 64 - 8 * mls;
+    final long multiplierS = hashMultiplier(mls);
+    final int postShiftS = 64 - hBitsS;
+    final long multiplierL = hashMultiplier(8);
+    final int postShiftL = 64 - hBitsL;
     final int base = ms.base;
     final int endIndex = istart - base + srcSize;
     final int prefixLowestIndex = ms.getLowestPrefixIndex(endIndex, cParams.windowLog);
@@ -315,34 +325,45 @@ final class ZstdFastMatchFinders {
       if (ip1 > ilimit) {
         break;
       }
-      hl0 = hashPtr(b, ip, hBitsL, 8);
+      long w0 = readLE64(b, ip);
+      hl0 = hashWord(w0, 0, multiplierL, postShiftL);
       idxl0 = hashLong[hl0];
       matchl0 = base + idxl0;
 
       // 0: nothing found, 1: repcode stored, 2: long match at ip, 3: short match at ip
       int outcome = 0;
       do {
-        int hs0 = hashPtr(b, ip, hBitsS, mls);
+        int hs0 = hashWord(w0, preShiftS, multiplierS, postShiftS);
         int idxs0 = hashSmall[hs0];
         curr = ip - base;
         matchs0 = base + idxs0;
         hashLong[hl0] = curr;
         hashSmall[hs0] = curr;
 
-        if (offset1 > 0 && readLE32(b, ip + 1 - offset1) == readLE32(b, ip + 1)) {
+        if (offset1 > 0 && readLE32(b, ip + 1 - offset1) == (int) (w0 >>> 8)) {
           outcome = 1;
           break;
         }
-        hl1 = hashPtr(b, ip1, hBitsL, 8);
-        if (idxl0 >= prefixLowestIndex && readLE64(b, matchl0) == readLE64(b, ip)) {
-          outcome = 2;
-          break;
+        final long w1 = readLE64(b, ip1);
+        hl1 = hashWord(w1, 0, multiplierL, postShiftL);
+        {
+          // all ones when the entry is below the prefix; indexes are below 2^30
+          final int invalid = (idxl0 - prefixLowestIndex) >> 31;
+          final int address = (matchl0 & ~invalid) | ((ip + 1) & invalid);
+          if (((readLE64(b, address) ^ w0) | invalid) == 0) {
+            outcome = 2;
+            break;
+          }
         }
         idxl1 = hashLong[hl1];
         matchl1 = base + idxl1;
-        if (idxs0 >= prefixLowestIndex && readLE32(b, matchs0) == readLE32(b, ip)) {
-          outcome = 3;
-          break;
+        {
+          final int invalid = (idxs0 - prefixLowestIndex) >> 31;
+          final int address = (matchs0 & ~invalid) | ((ip + 1) & invalid);
+          if (((readLE32(b, address) ^ (int) w0) | invalid) == 0) {
+            outcome = 3;
+            break;
+          }
         }
         if (ip1 >= nextStep) {
           step++;
@@ -350,6 +371,7 @@ final class ZstdFastMatchFinders {
         }
         ip = ip1;
         ip1 += step;
+        w0 = w1;
         hl0 = hl1;
         idxl0 = idxl1;
         matchl0 = matchl1;
@@ -404,17 +426,20 @@ final class ZstdFastMatchFinders {
       anchor = ip;
       if (ip <= ilimit) {
         int indexToInsert = curr + 2;
-        hashLong[hashPtr(b, base + indexToInsert, hBitsL, 8)] = indexToInsert;
-        hashLong[hashPtr(b, ip - 2, hBitsL, 8)] = ip - 2 - base;
-        hashSmall[hashPtr(b, base + indexToInsert, hBitsS, mls)] = indexToInsert;
-        hashSmall[hashPtr(b, ip - 1, hBitsS, mls)] = ip - 1 - base;
+        final long wi = readLE64(b, base + indexToInsert);
+        hashLong[hashWord(wi, 0, multiplierL, postShiftL)] = indexToInsert;
+        hashLong[hashWord(readLE64(b, ip - 2), 0, multiplierL, postShiftL)] = ip - 2 - base;
+        hashSmall[hashWord(wi, preShiftS, multiplierS, postShiftS)] = indexToInsert;
+        hashSmall[hashWord(readLE64(b, ip - 1), preShiftS, multiplierS, postShiftS)] =
+          ip - 1 - base;
         while (ip <= ilimit && offset2 > 0 && readLE32(b, ip) == readLE32(b, ip - offset2)) {
           int rLength = count(b, ip + 4, ip + 4 - offset2, iend) + 4;
           int tmpOff = offset2;
           offset2 = offset1;
           offset1 = tmpOff;
-          hashSmall[hashPtr(b, ip, hBitsS, mls)] = ip - base;
-          hashLong[hashPtr(b, ip, hBitsL, 8)] = ip - base;
+          final long wr = readLE64(b, ip);
+          hashSmall[hashWord(wr, preShiftS, multiplierS, postShiftS)] = ip - base;
+          hashLong[hashWord(wr, 0, multiplierL, postShiftL)] = ip - base;
           seqStore.storeSeq(0, b, anchor, repcodeToOffBase(1), rLength);
           ip += rLength;
           anchor = ip;
