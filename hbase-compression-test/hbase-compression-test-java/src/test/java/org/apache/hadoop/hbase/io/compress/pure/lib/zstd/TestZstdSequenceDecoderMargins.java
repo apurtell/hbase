@@ -393,6 +393,100 @@ public class TestZstdSequenceDecoderMargins {
   }
 
   /**
+   * The offsets of sequences of literal length zero whose offset code is 1, with their extra bit:
+   * offset value 2 selects repeat offset 3, and offset value 3 selects repeat offset 1 minus one,
+   * which is read as 1 where it would be zero. Updates the repeat offsets as the decoders do.
+   */
+  private static int[] resolveRepeats(int[] extraBits, int[] previous) {
+    int[] offsets = new int[extraBits.length];
+    for (int i = 0; i < extraBits.length; i++) {
+      int value = 2 + extraBits[i];
+      int offset = value == 3 ? previous[0] - 1 : previous[2];
+      if (offset == 0) {
+        offset = 1;
+      }
+      previous[2] = previous[1];
+      previous[1] = previous[0];
+      previous[0] = offset;
+      offsets[i] = offset;
+    }
+    return offsets;
+  }
+
+  /**
+   * Sequences of literal length zero whose offset code is 1 with an extra bit of 1, offset value 3,
+   * which selects repeat offset 1 minus one, with repeat offset 1 equal to 1, so that it works out
+   * to zero, or equal to 2, so that it works out to 1. Each such sequence comes first, in a stream
+   * long enough that the fast loop decodes it, and last, near the start of the stream, where the
+   * general loop decodes it; the sequences around it use offset value 2, repeat offset 3. The
+   * output and the repeat offsets after the sequences must be those of the model.
+   */
+  @Test
+  public void testRepeatOffsetMinusOneInFastLoop() {
+    // literal length code zero, without extra bits; offset code 1 with its one extra bit; match
+    // lengths of 8 extra bits; and the largest state tables, so that each sequence takes 35 bits
+    // and the first of seven is decoded more than eight bytes from the start of the stream. The
+    // repeat offsets rotate with a period of three sequences, so the seventh sees the first's.
+    int[] widths = { 0, 8, 1, 9, 9, 8 };
+    int count = 7;
+    long seed = 1;
+    for (int repeat1 : new int[] { 1, 2 }) {
+      for (boolean first : new boolean[] { true, false }) {
+        for (int matchLength : new int[] { 3, 4, 8, 9, 16, 17, 40 }) {
+          int tested = first ? 0 : count - 1;
+          int[] extraBits = new int[count];
+          extraBits[tested] = 1;
+          int[] previous = { repeat1, 4, 8 };
+          int[] before = previous.clone();
+          resolveRepeats(Arrays.copyOf(extraBits, tested), before);
+          assertEquals(repeat1, before[0], "repeat offset 1 of the sequence under test");
+          int[] expectedPrevious = previous.clone();
+          int[] offsets = resolveRepeats(extraBits, expectedPrevious);
+          Sequence[] coded = new Sequence[count];
+          Sequence[] resolved = new Sequence[count];
+          int output = 0;
+          for (int i = 0; i < count; i++) {
+            int length = i == tested ? matchLength : MIN_MATCH + i;
+            // the bit stream carries the offset field as its value minus one: the extra bit
+            coded[i] = new Sequence(0, length, extraBits[i] + 1);
+            resolved[i] = new Sequence(0, length, offsets[i]);
+            output += length;
+          }
+          byte[] stream = bitStream(coded, widths);
+          long[] literalsLengthTable = table(0, widths[0], widths[3]);
+          long[] matchLengthTable = table(MIN_MATCH, widths[1], widths[4]);
+          long[] offsetTable = table(1, widths[2], widths[5]);
+          for (int room : new int[] { output, output + 7, output + 8, output + 48 }) {
+            for (boolean atEnd : new boolean[] { false, true }) {
+              Layout layout = new Layout(16, room, 0, atEnd);
+              String what = "repeat offset 1 " + repeat1 + ", " + (first ? "first" : "last")
+                + ", match length " + matchLength + ", " + layout;
+              Kernel model = (out, outputOffset, outputLimit, outputStart, literals, literalsOffset,
+                literalsLimit) -> model(resolved, out, outputOffset, outputLimit, outputStart,
+                  literals, literalsOffset, literalsLimit);
+              Outcome expected = run(model, layout, seed);
+              for (ZstdArraySequenceDecoder decoder : new ZstdArraySequenceDecoder[] {
+                ZstdArraySequenceDecoder.INSTANCE, new ZstdArraySequenceDecoderReference() }) {
+                int[] repeats = previous.clone();
+                Kernel kernel = (out, outputOffset, outputLimit, outputStart, literals,
+                  literalsOffset, literalsLimit) -> decoder.decode(stream, 0, stream.length, count,
+                    literalsLengthTable, widths[3], offsetTable, widths[5], matchLengthTable,
+                    widths[4], repeats, out, outputOffset, outputLimit, outputStart, literals,
+                    literalsOffset, literalsLimit);
+                Outcome actual = run(kernel, layout, seed);
+                String who = decoder.getClass().getSimpleName() + " " + what;
+                assertEquals(expected, actual, who);
+                assertArrayEquals(expectedPrevious, repeats, who + ": repeat offsets");
+              }
+              seed++;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
    * Streams of 1 to 16 sequences whose extra bits come to one fewer than, as many as, and one more
    * than the fast loop takes (30, 31, 32 and around), with the largest state tables, so that the
    * loaded bytes pass the eight bytes from the start of the stream where the fast loop ends at
