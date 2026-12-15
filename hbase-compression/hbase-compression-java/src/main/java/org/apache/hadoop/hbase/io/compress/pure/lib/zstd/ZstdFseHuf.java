@@ -716,13 +716,30 @@ final class ZstdFseHuf {
     return op - start;
   }
 
+  /** The least number of literals for which the codes are packed into one table before encoding. */
+  static final int HUF_PACKED_MIN = 1024;
+
+  /**
+   * Packs the code and length of every symbol of ct into one int, the code masked to its length and
+   * shifted left by eight bits, ored with the length, in ws.hufPacked, and returns that array.
+   */
+  static int[] hufPack(HufCTable ct, ZstdEntropyWorkspace ws) {
+    final int[] packed = ws.hufPacked;
+    for (int s = 0; s < packed.length; s++) {
+      int n = ct.nbBits[s];
+      packed[s] = ((ct.value[s] & ((1 << n) - 1)) << 8) | n;
+    }
+    return packed;
+  }
+
   /**
    * HUF_compress1X_usingCTable: returns the size, or 0 if it does not fit. The bit stream state is
    * kept in local variables, as {@link BitWriter} would keep it, so that it stays in registers in
-   * this loop, which runs once per literal.
+   * this loop, which runs once per literal. When packed, from {@link #hufPack}, is not null, the
+   * main loop reads each symbol's code and length from it with one load.
    */
   static int hufCompress1X(byte[] out, int start, int capacity, byte[] src, int srcOff, int srcSize,
-    HufCTable ct, ZstdEntropyWorkspace ws) {
+    HufCTable ct, int[] packed) {
     if (capacity < 8) {
       return 0;
     }
@@ -734,6 +751,34 @@ final class ZstdFseHuf {
     int bitCount = 0;
     boolean overflow = false;
     int i = srcOff + srcSize - 1;
+    if (packed != null && ct.tableLog <= HUF_TABLELOG_MAX - 1) {
+      // Five symbols of at most 11 bits each, then a store of the whole container while eight
+      // bytes of room remain: fewer than 8 bits are left in the container after each store
+      final int fastEnd5 = srcOff + 4;
+      while (i >= fastEnd5 && pos <= limit - 8) {
+        int p0 = packed[src[i] & 0xFF];
+        int p1 = packed[src[i - 1] & 0xFF];
+        int p2 = packed[src[i - 2] & 0xFF];
+        int p3 = packed[src[i - 3] & 0xFF];
+        int p4 = packed[src[i - 4] & 0xFF];
+        container |= (long) (p0 >>> 8) << bitCount;
+        bitCount += p0 & 0xFF;
+        container |= (long) (p1 >>> 8) << bitCount;
+        bitCount += p1 & 0xFF;
+        container |= (long) (p2 >>> 8) << bitCount;
+        bitCount += p2 & 0xFF;
+        container |= (long) (p3 >>> 8) << bitCount;
+        bitCount += p3 & 0xFF;
+        container |= (long) (p4 >>> 8) << bitCount;
+        bitCount += p4 & 0xFF;
+        writeLE64(out, pos, container);
+        int nbBytes = bitCount >>> 3;
+        pos += nbBytes;
+        container >>>= nbBytes << 3;
+        bitCount &= 7;
+        i -= 5;
+      }
+    }
     // Four symbols of at most HUF_TABLELOG_MAX bits each, then a store of the whole container while
     // eight bytes of room remain: fewer than 8 bits are left in the container after each store
     final int fastEnd = srcOff + 3;
@@ -815,7 +860,7 @@ final class ZstdFseHuf {
 
   /** HUF_compress4X_usingCTable: returns the size, or 0 if not compressible here. */
   static int hufCompress4X(byte[] out, int start, int capacity, byte[] src, int srcOff, int srcSize,
-    HufCTable ct, ZstdEntropyWorkspace ws) {
+    HufCTable ct, int[] packed) {
     int segmentSize = (srcSize + 3) / 4;
     int ip = srcOff;
     int iend = srcOff + srcSize;
@@ -829,7 +874,7 @@ final class ZstdFseHuf {
     int op = start + 6;
     for (int i = 0; i < 4; i++) {
       int len = (i < 3) ? segmentSize : iend - ip;
-      int cSize = hufCompress1X(out, op, oend - op, src, ip, len, ct, ws);
+      int cSize = hufCompress1X(out, op, oend - op, src, ip, len, ct, packed);
       if (cSize == 0 || cSize > 65535) {
         return 0;
       }

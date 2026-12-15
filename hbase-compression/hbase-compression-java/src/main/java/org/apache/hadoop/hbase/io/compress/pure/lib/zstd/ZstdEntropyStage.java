@@ -275,9 +275,10 @@ final class ZstdEntropyStage {
   /** HUF_compressCTable_internal */
   private static int compressCTable(byte[] dst, int ostart, int op, int oend, byte[] src,
     int srcOff, int srcSize, boolean singleStream, HufCTable ct, ZstdEntropyWorkspace ws) {
+    int[] packed = srcSize >= ZstdFseHuf.HUF_PACKED_MIN ? ZstdFseHuf.hufPack(ct, ws) : null;
     int cSize = singleStream
-      ? ZstdFseHuf.hufCompress1X(dst, op, oend - op, src, srcOff, srcSize, ct, ws)
-      : ZstdFseHuf.hufCompress4X(dst, op, oend - op, src, srcOff, srcSize, ct, ws);
+      ? ZstdFseHuf.hufCompress1X(dst, op, oend - op, src, srcOff, srcSize, ct, packed)
+      : ZstdFseHuf.hufCompress4X(dst, op, oend - op, src, srcOff, srcSize, ct, packed);
     if (cSize == 0) {
       return 0;
     }

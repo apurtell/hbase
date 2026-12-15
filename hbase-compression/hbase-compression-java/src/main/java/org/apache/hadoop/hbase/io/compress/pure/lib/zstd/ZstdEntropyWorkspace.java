@@ -31,6 +31,8 @@ import org.apache.yetus.audience.InterfaceAudience;
 final class ZstdEntropyWorkspace {
   /** literal histogram */
   final int[] litCount = new int[ZstdFseHuf.HUF_SYMBOLVALUE_MAX + 1];
+  /** the Huffman code of each symbol, shifted left by eight bits, ored with its length */
+  final int[] hufPacked = new int[ZstdFseHuf.HUF_SYMBOLVALUE_MAX + 1];
   /** histogram of one sequence code table */
   final int[] seqCount = new int[ZstdCompressInternal.MAX_SEQ + 1];
   /** histogram of Huffman weights */
