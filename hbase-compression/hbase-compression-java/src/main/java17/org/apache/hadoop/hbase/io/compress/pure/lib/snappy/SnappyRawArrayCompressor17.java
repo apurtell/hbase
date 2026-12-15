@@ -75,11 +75,23 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
 
   /**
    * Without {@link #FAST_SEARCH}, blocks of at least this many bytes are compressed by
-   * {@link #compressBlockInlineCompare}, smaller ones by {@link #compressBlock}. The inline compare
-   * is faster on HFile blocks and cell blocks; on the small inputs of WAL value compression the
-   * loop of {@code count} is faster.
+   * {@link #compressBlockInlineCompare} (or {@link #compressBlockFullTable}, which differs only in
+   * its constant hash shift), smaller ones by {@link #compressBlock}. The inline compare is faster
+   * on HFile blocks and cell blocks; on the small inputs of WAL value compression the loop of
+   * {@code count} is faster.
    */
   private static final int INLINE_COMPARE_MIN_LENGTH = 1024;
+
+  /**
+   * Without {@link #FAST_SEARCH}, blocks of more than this many bytes, whose hash table has the
+   * full {@link SnappyRawCompressor#MAX_HASH_TABLE_SIZE} entries, are compressed by
+   * {@link #compressBlockFullTable}.
+   */
+  private static final int FULL_TABLE_MIN_LENGTH = SnappyRawCompressor.MAX_HASH_TABLE_SIZE / 2;
+
+  /** The hash shift for a table of {@link SnappyRawCompressor#MAX_HASH_TABLE_SIZE} entries. */
+  private static final int FULL_TABLE_SHIFT =
+    32 - Integer.numberOfTrailingZeros(SnappyRawCompressor.MAX_HASH_TABLE_SIZE);
 
   /**
    * Compresses {@code input[inputOffset, inputLimit)} into {@code output} from
@@ -124,6 +136,8 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
     while (blockStart < inputLimit) {
       final int blockLimit = blockStart + Math.min(BLOCK_SIZE, inputLimit - blockStart);
       op = FAST_SEARCH ? compressBlockFastSearch(input, blockStart, blockLimit, output, op, table)
+        : blockLimit - blockStart > FULL_TABLE_MIN_LENGTH
+          ? compressBlockFullTable(input, blockStart, blockLimit, output, op, table)
         : blockLimit - blockStart >= INLINE_COMPARE_MIN_LENGTH
           ? compressBlockInlineCompare(input, blockStart, blockLimit, output, op, table)
         : compressBlock(input, blockStart, blockLimit, output, op, table);
@@ -309,6 +323,104 @@ class SnappyRawArrayCompressor17 implements SnappyRawArrayCompressor {
         inputBytes = (int) (longValue >>> 8);
         table[SnappyRawCompressor.hashBytes(prevInt, shift)] = (short) (ip - blockStart - 1);
         int curHash = SnappyRawCompressor.hashBytes(inputBytes, shift);
+        candidate = blockStart + (table[curHash] & 0xFFFF);
+        table[curHash] = (short) (ip - blockStart);
+      } while (inputBytes == MEM.getInt(input, candidate));
+      nextEmit = ip;
+    }
+
+    // Emit the remaining bytes as a literal
+    if (nextEmit < blockLimit) {
+      int literalLength = blockLimit - nextEmit;
+      op = emitLiteralLength(output, op, literalLength);
+      System.arraycopy(input, nextEmit, output, op, literalLength);
+      op += literalLength;
+    }
+    return op;
+  }
+
+  /**
+   * {@link #compressBlockInlineCompare} for blocks of more than {@link #FULL_TABLE_MIN_LENGTH}
+   * bytes, whose hash table has {@link SnappyRawCompressor#MAX_HASH_TABLE_SIZE} entries: the same
+   * steps with the hash shift a constant, which finds the same matches and writes the same bytes.
+   */
+  private static int compressBlockFullTable(byte[] input, final int blockStart,
+    final int blockLimit, byte[] output, int op, short[] table) {
+    Arrays.fill(table, 0, SnappyRawCompressor.MAX_HASH_TABLE_SIZE, (short) 0);
+
+    // Bytes in [nextEmit, ip) will be emitted as literal bytes
+    int nextEmit = blockStart;
+    int ip = blockStart;
+    final int fastInputLimit = blockLimit - INPUT_MARGIN_BYTES;
+    while (ip <= fastInputLimit) {
+      // Step 1: look for a four byte match, looking at fewer positions the longer none is found
+      int skip = 32;
+      int candidate = 0;
+      ip += 1;
+      search: {
+        for (; ip + (skip >>> 5) <= fastInputLimit; ip += ((skip++) >>> 5)) {
+          int currentInt = MEM.getInt(input, ip);
+          int hash = SnappyRawCompressor.hashBytes(currentInt, FULL_TABLE_SHIFT);
+          candidate = blockStart + (table[hash] & 0xFFFF);
+          table[hash] = (short) (ip - blockStart);
+          if (currentInt == MEM.getInt(input, candidate)) {
+            break search;
+          }
+        }
+        // No match before the end of the block
+        break;
+      }
+
+      // Step 2: emit the bytes before the match as a literal. The copy may move up to seven bytes
+      // more than the literal on both sides: the input has INPUT_MARGIN_BYTES left, and the output
+      // has the spare room of maxCompressedLength.
+      int literalLength = ip - nextEmit;
+      op = emitLiteralLength(output, op, literalLength);
+      int literalEnd = op + literalLength;
+      int from = nextEmit;
+      do {
+        MEM.putLong(output, op, MEM.getLong(input, from));
+        from += 8;
+        op += 8;
+      } while (op < literalEnd);
+      op = literalEnd;
+
+      // Step 3: emit copies for as long as the bytes after a copy match again
+      int inputBytes;
+      do {
+        int matched;
+        long diff = MEM.getLong(input, candidate + 4) ^ MEM.getLong(input, ip + 4);
+        matched = diff != 0
+          ? 4 + (Long.numberOfTrailingZeros(diff) >> 3)
+          : 12 + count(input, ip + 12, candidate + 12, blockLimit);
+        int offset = ip - candidate;
+        if (matched <= 64) {
+          if (matched < 12 && offset < 2048) {
+            // tag 0bOOOL_LL01 (length - 4, offset bits 8 to 10), then offset bits 0 to 7
+            MEM.putShort(output, op,
+              (short) ((COPY_1_BYTE_OFFSET + ((matched - 4) << 2) + ((offset >>> 8) << 5))
+                | ((offset & 0xFF) << 8)));
+            op += 2;
+          } else {
+            // tag 0bLLLL_LL10 (length - 1), then the offset in two bytes, and one byte that what
+            // follows, if anything, overwrites; see compress0 for the margin
+            MEM.putInt(output, op, (COPY_2_BYTE_OFFSET + ((matched - 1) << 2)) | (offset << 8));
+            op += 3;
+          }
+        } else {
+          op = emitCopy(output, op, offset, matched);
+        }
+        ip += matched;
+        if (ip >= fastInputLimit) {
+          break;
+        }
+        // Improve compression by also hashing the position before the current one
+        long longValue = MEM.getLong(input, ip - 1);
+        int prevInt = (int) longValue;
+        inputBytes = (int) (longValue >>> 8);
+        int prevHash = SnappyRawCompressor.hashBytes(prevInt, FULL_TABLE_SHIFT);
+        table[prevHash] = (short) (ip - blockStart - 1);
+        int curHash = SnappyRawCompressor.hashBytes(inputBytes, FULL_TABLE_SHIFT);
         candidate = blockStart + (table[curHash] & 0xFFFF);
         table[curHash] = (short) (ip - blockStart);
       } while (inputBytes == MEM.getInt(input, candidate));

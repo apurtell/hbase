@@ -67,8 +67,9 @@ public class TestAircompressorUpstreamEquivalence {
       "The upstream aircompressor library requires a little-endian platform");
   }
 
-  private static final int[] BLOCK_SIZES = { 0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 100, 1000,
-    4095, 4096, 4097, 65535, 65536, 65537, 131072 + 7, 262144, (1 << 20) + 13 };
+  private static final int[] BLOCK_SIZES =
+    { 0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 100, 1000, 1023, 1024, 4095, 4096, 4097, 8192,
+      8193, 65535, 65536, 65537, 65536 + 8193, 131072 + 7, 262144, (1 << 20) + 13 };
 
   private static final int[] STREAM_SIZES = { 0, 1, 17, 1000, 65537, 900_000, (1 << 20) + 13 };
 
