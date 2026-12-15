@@ -33,7 +33,10 @@ final class ZstdEntropyWorkspace {
   final int[] litCount = new int[ZstdFseHuf.HUF_SYMBOLVALUE_MAX + 1];
   /** the Huffman code of each symbol, shifted left by eight bits, ored with its length */
   final int[] hufPacked = new int[ZstdFseHuf.HUF_SYMBOLVALUE_MAX + 1];
-  /** histogram of one sequence code table */
+  /** histograms of the offset and match length code tables, counted with the literal lengths */
+  final int[] ofCount = new int[ZstdCompressInternal.MAX_SEQ + 1];
+  final int[] mlCount = new int[ZstdCompressInternal.MAX_SEQ + 1];
+  /** histogram of one sequence code table; the literal length codes when counted with the others */
   final int[] seqCount = new int[ZstdCompressInternal.MAX_SEQ + 1];
   /** histogram of Huffman weights */
   final int[] weightCount = new int[ZstdFseHuf.HUF_TABLELOG_MAX + 1];

@@ -541,9 +541,22 @@ final class ZstdEntropyStage {
     }
   }
 
-  /** HIST_countFast over a code table; maxSymbol[0] in/out; returns the largest count */
-  private static int histCodes(int[] count, int[] maxSymbolValue, byte[] codes, int nbSeq) {
-    return ZstdFseHuf.histCount(count, maxSymbolValue, codes, 0, nbSeq);
+  /**
+   * For a histogram already counted, with no counts above maxSymbolValue[0]: lowers
+   * maxSymbolValue[0] to the largest symbol counted and returns the largest count, as
+   * {@link #histCodes} does after counting. nbSeq is at least 1, so some symbol is counted.
+   */
+  private static int largestCount(int[] count, int[] maxSymbolValue) {
+    int max = maxSymbolValue[0];
+    while (count[max] == 0) {
+      max--;
+    }
+    maxSymbolValue[0] = max;
+    int largest = 0;
+    for (int s = 0; s <= max; s++) {
+      largest = Math.max(largest, count[s]);
+    }
+    return largest;
   }
 
   /** BIT_mask: the n low bits set, for n in [0, 63] */
@@ -803,14 +816,14 @@ final class ZstdEntropyStage {
     int ofType;
     int mlType;
     ws.lastCountSize = 0;
-    seqStore.seqToCodes();
     int[] count = ws.seqCount;
+    seqStore.seqToCodes(count, ws.ofCount, ws.mlCount);
     int[] max = ws.maxSymbol;
     int[] repeatMode = ws.repeat;
     // literal lengths
     {
       max[0] = MAX_LL;
-      int mostFrequent = histCodes(count, max, seqStore.llCode, nbSeq);
+      int mostFrequent = largestCount(count, max);
       repeatMode[0] = prevEntropy.litlengthRepeatMode;
       llType = predefined
         ? predefinedType(repeatMode)
@@ -831,7 +844,8 @@ final class ZstdEntropyStage {
     // offsets
     {
       max[0] = MAX_OFF;
-      int mostFrequent = histCodes(count, max, seqStore.ofCode, nbSeq);
+      count = ws.ofCount;
+      int mostFrequent = largestCount(count, max);
       boolean defaultAllowed = max[0] <= DEFAULT_MAX_OFF;
       repeatMode[0] = prevEntropy.offcodeRepeatMode;
       ofType = predefined && defaultAllowed
@@ -854,7 +868,8 @@ final class ZstdEntropyStage {
     // match lengths
     {
       max[0] = MAX_ML;
-      int mostFrequent = histCodes(count, max, seqStore.mlCode, nbSeq);
+      count = ws.mlCount;
+      int mostFrequent = largestCount(count, max);
       repeatMode[0] = prevEntropy.matchlengthRepeatMode;
       mlType = predefined
         ? predefinedType(repeatMode)

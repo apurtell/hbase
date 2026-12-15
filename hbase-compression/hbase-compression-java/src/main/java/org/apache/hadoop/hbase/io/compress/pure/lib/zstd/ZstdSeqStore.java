@@ -42,6 +42,7 @@ import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInte
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.llCode;
 import static org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdCompressInternal.mlCode;
 
+import java.util.Arrays;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
@@ -166,18 +167,40 @@ final class ZstdSeqStore {
     litSize += lastLLSize;
   }
 
-  /** ZSTD_seqToCodes */
-  void seqToCodes() {
-    for (int u = 0; u < nbSeq; u++) {
-      llCode[u] = (byte) llCode(litLength[u]);
-      ofCode[u] = (byte) highbit32(offBase[u]);
-      mlCode[u] = (byte) mlCode(mlBase[u]);
+  /**
+   * ZSTD_seqToCodes, counting the codes of each table as they are written: llCount, ofCount and
+   * mlCount, of at least MAX_LL + 1, MAX_OFF + 1 and MAX_ML + 1 entries, are cleared and then hold
+   * the number of times each code occurs.
+   */
+  void seqToCodes(int[] llCount, int[] ofCount, int[] mlCount) {
+    Arrays.fill(llCount, 0, MAX_LL + 1, 0);
+    Arrays.fill(ofCount, 0, ZstdCompressInternal.MAX_OFF + 1, 0);
+    Arrays.fill(mlCount, 0, MAX_ML + 1, 0);
+    final byte[] llc = llCode;
+    final byte[] ofc = ofCode;
+    final byte[] mlc = mlCode;
+    final int n = nbSeq;
+    for (int u = 0; u < n; u++) {
+      int ll = llCode(litLength[u]);
+      int of = highbit32(offBase[u]);
+      int ml = mlCode(mlBase[u]);
+      llc[u] = (byte) ll;
+      ofc[u] = (byte) of;
+      mlc[u] = (byte) ml;
+      llCount[ll]++;
+      ofCount[of]++;
+      mlCount[ml]++;
     }
     if (longLengthType == LLT_LITERAL_LENGTH) {
-      llCode[longLengthPos] = (byte) MAX_LL;
+      llCount[llc[longLengthPos]]--;
+      llc[longLengthPos] = (byte) MAX_LL;
+      llCount[MAX_LL]++;
     }
     if (longLengthType == LLT_MATCH_LENGTH) {
-      mlCode[longLengthPos] = (byte) MAX_ML;
+      mlCount[mlc[longLengthPos]]--;
+      mlc[longLengthPos] = (byte) MAX_ML;
+      mlCount[MAX_ML]++;
     }
   }
+
 }
