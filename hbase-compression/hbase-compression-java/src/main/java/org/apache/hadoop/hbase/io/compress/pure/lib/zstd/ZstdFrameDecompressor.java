@@ -405,7 +405,8 @@ class ZstdFrameDecompressor {
         sequenceCount = ((sequenceCount - 128) << 8) + (MEM.getByte(inputBase, input++) & 0xFF);
       }
 
-      verify(input + SIZE_OF_INT <= inputLimit, input, "Not enough input bytes");
+      // the compression modes; each table and the bit stream after them check their own sizes
+      verify(input < inputLimit, input, "Not enough input bytes");
 
       byte type = MEM.getByte(inputBase, input);
       // the low two bits of the compression modes are reserved and must be zero
