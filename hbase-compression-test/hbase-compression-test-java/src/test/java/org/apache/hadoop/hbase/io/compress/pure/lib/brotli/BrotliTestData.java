@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
@@ -262,6 +263,244 @@ public final class BrotliTestData {
     } else if (cause.getClass() != BrotliRuntimeException.class) {
       throw new AssertionError(what + "not an error found by the decoder: " + e, e);
     }
+  }
+
+  /**
+   * A malformed input made from one of the given streams: bits flipped, bytes changed, inserted or
+   * deleted, truncated, bytes appended, spliced with another of the streams, a region repeated, or
+   * random bytes, some behind the first bytes of the stream. The same seeded generator gives the
+   * same inputs.
+   */
+  static byte[] mutate(Random r, List<byte[]> seeds) {
+    byte[] s = seeds.get(r.nextInt(seeds.size()));
+    switch (r.nextInt(10)) {
+      case 0: { // flip bits
+        byte[] c = s.clone();
+        int flips = 1 + r.nextInt(3);
+        for (int k = 0; k < flips && c.length > 0; k++) {
+          c[r.nextInt(c.length)] ^= (byte) (1 << r.nextInt(8));
+        }
+        return c;
+      }
+      case 1: { // replace bytes
+        byte[] c = s.clone();
+        int n = 1 + r.nextInt(4);
+        for (int k = 0; k < n && c.length > 0; k++) {
+          c[r.nextInt(c.length)] = (byte) r.nextInt(256);
+        }
+        return c;
+      }
+      case 2: { // insert bytes
+        int at = r.nextInt(s.length + 1);
+        int n = 1 + r.nextInt(8);
+        byte[] c = new byte[s.length + n];
+        System.arraycopy(s, 0, c, 0, at);
+        for (int k = 0; k < n; k++) {
+          c[at + k] = (byte) r.nextInt(256);
+        }
+        System.arraycopy(s, at, c, at + n, s.length - at);
+        return c;
+      }
+      case 3: { // delete bytes
+        if (s.length < 2) {
+          return new byte[0];
+        }
+        int at = r.nextInt(s.length);
+        int n = Math.min(1 + r.nextInt(8), s.length - at);
+        byte[] c = new byte[s.length - n];
+        System.arraycopy(s, 0, c, 0, at);
+        System.arraycopy(s, at + n, c, at, s.length - at - n);
+        return c;
+      }
+      case 4: // truncate
+        return Arrays.copyOf(s, r.nextInt(Math.max(1, s.length)));
+      case 5: { // append bytes
+        byte[] c = Arrays.copyOf(s, s.length + 1 + r.nextInt(16));
+        for (int k = s.length; k < c.length; k++) {
+          c[k] = (byte) (r.nextInt(2) == 0 ? 0 : r.nextInt(256));
+        }
+        return c;
+      }
+      case 6: { // splice two streams
+        byte[] t = seeds.get(r.nextInt(seeds.size()));
+        int a = r.nextInt(s.length + 1);
+        int b = r.nextInt(t.length + 1);
+        byte[] c = new byte[a + t.length - b];
+        System.arraycopy(s, 0, c, 0, a);
+        System.arraycopy(t, b, c, a, t.length - b);
+        return c;
+      }
+      case 7: { // repeat a region
+        if (s.length < 2) {
+          return s.clone();
+        }
+        int a = r.nextInt(s.length);
+        int n = Math.min(1 + r.nextInt(32), s.length - a);
+        byte[] c = new byte[s.length + n];
+        System.arraycopy(s, 0, c, 0, a + n);
+        System.arraycopy(s, a, c, a + n, s.length - a);
+        return c;
+      }
+      case 8: { // random bytes behind the first bytes of a valid stream
+        int keep = Math.min(s.length, r.nextInt(4));
+        byte[] c = new byte[keep + 1 + r.nextInt(64)];
+        System.arraycopy(s, 0, c, 0, keep);
+        for (int k = keep; k < c.length; k++) {
+          c[k] = (byte) r.nextInt(256);
+        }
+        return c;
+      }
+      default: { // random bytes
+        byte[] c = new byte[r.nextInt(48)];
+        r.nextBytes(c);
+        return c;
+      }
+    }
+  }
+
+  /**
+   * A stream built from a seed with {@link BrotliBitWriter}: a window of any size, up to three
+   * meta-blocks, each a metadata block, an uncompressed meta-block, or a compressed meta-block of
+   * simple prefix codes with one command code, then the last, empty, meta-block. The stream may be
+   * valid or not: a command may copy from before the start of the output, refer to the static
+   * dictionary with a length it does not have, or run past the end of its meta-block.
+   */
+  static byte[] crafted(Random r) {
+    BrotliBitWriter w = new BrotliBitWriter().windowBits(10 + r.nextInt(15));
+    int blocks = r.nextInt(4);
+    for (int b = 0; b < blocks; b++) {
+      switch (r.nextInt(3)) {
+        case 0:
+          w.metadataBlock(randomBytes(r, r.nextInt(r.nextBoolean() ? 4 : 300)));
+          break;
+        case 1:
+          w.uncompressedMetaBlock(randomBytes(r, 1 + r.nextInt(r.nextBoolean() ? 16 : 5000)));
+          break;
+        default:
+          compressedMetaBlock(w, r);
+          break;
+      }
+    }
+    return w.lastEmptyMetaBlock().toByteArray();
+  }
+
+  /**
+   * Writes a compressed meta-block, not the last, of up to 4000 bytes: one block type of each kind,
+   * one literal tree of one to four symbols, one command code, and one distance code, with chosen
+   * extra bits and literals.
+   */
+  private static void compressedMetaBlock(BrotliBitWriter w, Random r) {
+    int mlen = 1 + r.nextInt(r.nextBoolean() ? 64 : 4000);
+    w.metaBlockHeader(false, mlen, false);
+    // One block type of literals, of commands and of distances; no postfix bits and no direct
+    // distance codes; the context mode of the literals
+    w.varLenUint8(0).varLenUint8(0).varLenUint8(0).bits(2, 0).bits(4, 0).bits(2, r.nextInt(4));
+    // One literal tree and one distance tree: no context maps
+    w.varLenUint8(0).varLenUint8(0);
+    int[] literals = distinct(r, 1 + r.nextInt(4), 256);
+    BrotliBitWriter.PrefixCode literalCode = w.simplePrefixCode(256, literals);
+    // A command of the first 128 uses the last distance; the others read a distance code
+    int command = r.nextInt(r.nextBoolean() ? 128 : 704);
+    w.simplePrefixCode(704, command);
+    int distance = r.nextInt(r.nextBoolean() ? 16 : 64);
+    w.simplePrefixCode(64, distance);
+    int index = command * 4;
+    int insertBits = Decode.CMD_LOOKUP[index] & 0xFF;
+    int copyBits = Decode.CMD_LOOKUP[index] >> 8;
+    int produced = 0;
+    for (int c = 0; c < 64 && produced < mlen; c++) {
+      // The command code takes no bits: its extra bits, the literals, and the distance's extra bits
+      int insertExtra = smallValue(r, insertBits);
+      int copyExtra = smallValue(r, copyBits);
+      w.bits(insertBits, insertExtra).bits(copyBits, copyExtra);
+      int insert = Decode.CMD_LOOKUP[index + 1] + insertExtra;
+      for (int k = 0; k < insert; k++) {
+        literalCode.write(w, literals[r.nextInt(literals.length)]);
+      }
+      produced += insert;
+      if (produced >= mlen) {
+        break;
+      }
+      if (command >= 128 && distance >= 16) {
+        int distanceBits = 1 + ((distance - 16) >> 1);
+        w.bits(distanceBits, smallValue(r, distanceBits));
+      }
+      produced += Decode.CMD_LOOKUP[index + 2] + copyExtra;
+    }
+  }
+
+  private static int smallValue(Random r, int bits) {
+    return bits == 0 ? 0 : r.nextInt(1 << Math.min(bits, 4));
+  }
+
+  private static byte[] randomBytes(Random r, int n) {
+    byte[] b = new byte[n];
+    r.nextBytes(b);
+    return b;
+  }
+
+  private static int[] distinct(Random r, int n, int alphabetSize) {
+    int[] s = new int[n];
+    for (int i = 0; i < n; i++) {
+      boolean again;
+      do {
+        s[i] = r.nextInt(alphabetSize);
+        again = false;
+        for (int j = 0; j < i; j++) {
+          again |= s[j] == s[i];
+        }
+      } while (again);
+    }
+    return s;
+  }
+
+  /** What {@link #largeContextMapStream()} decompresses to. */
+  static final byte[] LARGE_CONTEXT_MAP_OUTPUT = { 'x' };
+
+  /**
+   * A valid stream of one compressed meta-block with two context maps. The literal context map
+   * selects among 256 trees and its prefix code, of 271 symbols, has codes of up to 15 bits, so
+   * that its table takes 404 entries; the distance context map that follows has two trees, and the
+   * smallest table, of 402 entries and an offset slot. The 256 literal prefix codes have one symbol
+   * each, so the meta-block needs a literal tree group of more than 64Ki ints. The stream
+   * decompresses to {@link #LARGE_CONTEXT_MAP_OUTPUT}.
+   */
+  static byte[] largeContextMapStream() {
+    BrotliBitWriter w = new BrotliBitWriter().windowBits(16);
+    w.metaBlockHeader(true, LARGE_CONTEXT_MAP_OUTPUT.length, false);
+    // One block type of each kind, no postfix bits or direct distance codes, context mode LSB6
+    w.varLenUint8(0).varLenUint8(0).varLenUint8(0).bits(2, 0).bits(4, 0).bits(2, 0);
+    // 256 literal trees, and runs of zeros of up to 2^15 entries: an alphabet of 271 symbols
+    w.varLenUint8(255).bits(1, 1).bits(4, 14);
+    // Code lengths: 2 of 7 bits, 241 of 8, then in the last root entries 21 of 9 bits, one each of
+    // 10 to 14 bits, and 2 of 15 bits, which need ten 2-entry and one 128-entry second level tables
+    int[] lengths = new int[271];
+    int s = 0;
+    for (int[] run : new int[][] { { 7, 2 }, { 8, 241 }, { 9, 21 }, { 10, 1 }, { 11, 1 }, { 12, 1 },
+      { 13, 1 }, { 14, 1 }, { 15, 2 } }) {
+      for (int k = 0; k < run[1]; k++) {
+        lengths[s++] = run[0];
+      }
+    }
+    BrotliBitWriter.PrefixCode contextMapCode = w.complexPrefixCode(lengths);
+    for (int i = 0; i < 64; i++) {
+      // Every context of the one literal block type uses tree 0
+      contextMapCode.write(w, 0);
+    }
+    // No inverse move-to-front transform; two distance trees, no runs, a one-symbol prefix code
+    // whose four symbols take no bits; no inverse move-to-front transform
+    w.bits(1, 0).varLenUint8(1).bits(1, 0);
+    w.simplePrefixCode(2, 0);
+    w.bits(1, 0);
+    for (int t = 0; t < 256; t++) {
+      w.simplePrefixCode(256, LARGE_CONTEXT_MAP_OUTPUT[0]);
+    }
+    // Command code 8: insert one literal and copy two bytes from the last distance; the literal
+    // ends the meta-block. The command, its extra bits and the literal take no bits
+    w.simplePrefixCode(704, 8);
+    w.simplePrefixCode(64, 0);
+    w.simplePrefixCode(64, 0);
+    return w.toByteArray();
   }
 
   /** Whether Brotli4j's native library loads here; null if it does, otherwise why not. */

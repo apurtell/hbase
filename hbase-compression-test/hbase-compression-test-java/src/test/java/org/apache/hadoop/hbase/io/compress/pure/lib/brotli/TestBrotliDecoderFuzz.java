@@ -69,7 +69,7 @@ public class TestBrotliDecoderFuzz {
     int trailing = 0;
     byte[] freshOut = new byte[MAX_OUT];
     for (int i = 0; i < CASES; i++) {
-      byte[] in = mutate(r, seeds);
+      byte[] in = BrotliTestData.mutate(r, seeds);
       // Drawn for every case, so that the inputs are the same with and without Brotli4j
       boolean sample = r.nextInt(8) == 0;
       byte[] fresh = decodeFresh(in, freshOut);
@@ -160,92 +160,5 @@ public class TestBrotliDecoderFuzz {
       }
     }
     return seeds;
-  }
-
-  private static byte[] mutate(Random r, List<byte[]> seeds) {
-    byte[] s = seeds.get(r.nextInt(seeds.size()));
-    switch (r.nextInt(10)) {
-      case 0: { // flip bits
-        byte[] c = s.clone();
-        int flips = 1 + r.nextInt(3);
-        for (int k = 0; k < flips && c.length > 0; k++) {
-          c[r.nextInt(c.length)] ^= (byte) (1 << r.nextInt(8));
-        }
-        return c;
-      }
-      case 1: { // replace bytes
-        byte[] c = s.clone();
-        int n = 1 + r.nextInt(4);
-        for (int k = 0; k < n && c.length > 0; k++) {
-          c[r.nextInt(c.length)] = (byte) r.nextInt(256);
-        }
-        return c;
-      }
-      case 2: { // insert bytes
-        int at = r.nextInt(s.length + 1);
-        int n = 1 + r.nextInt(8);
-        byte[] c = new byte[s.length + n];
-        System.arraycopy(s, 0, c, 0, at);
-        for (int k = 0; k < n; k++) {
-          c[at + k] = (byte) r.nextInt(256);
-        }
-        System.arraycopy(s, at, c, at + n, s.length - at);
-        return c;
-      }
-      case 3: { // delete bytes
-        if (s.length < 2) {
-          return new byte[0];
-        }
-        int at = r.nextInt(s.length);
-        int n = Math.min(1 + r.nextInt(8), s.length - at);
-        byte[] c = new byte[s.length - n];
-        System.arraycopy(s, 0, c, 0, at);
-        System.arraycopy(s, at + n, c, at, s.length - at - n);
-        return c;
-      }
-      case 4: // truncate
-        return Arrays.copyOf(s, r.nextInt(Math.max(1, s.length)));
-      case 5: { // append bytes
-        byte[] c = Arrays.copyOf(s, s.length + 1 + r.nextInt(16));
-        for (int k = s.length; k < c.length; k++) {
-          c[k] = (byte) (r.nextInt(2) == 0 ? 0 : r.nextInt(256));
-        }
-        return c;
-      }
-      case 6: { // splice two streams
-        byte[] t = seeds.get(r.nextInt(seeds.size()));
-        int a = r.nextInt(s.length + 1);
-        int b = r.nextInt(t.length + 1);
-        byte[] c = new byte[a + t.length - b];
-        System.arraycopy(s, 0, c, 0, a);
-        System.arraycopy(t, b, c, a, t.length - b);
-        return c;
-      }
-      case 7: { // repeat a region
-        if (s.length < 2) {
-          return s.clone();
-        }
-        int a = r.nextInt(s.length);
-        int n = Math.min(1 + r.nextInt(32), s.length - a);
-        byte[] c = new byte[s.length + n];
-        System.arraycopy(s, 0, c, 0, a + n);
-        System.arraycopy(s, a, c, a + n, s.length - a);
-        return c;
-      }
-      case 8: { // random bytes behind the first bytes of a valid stream
-        int keep = Math.min(s.length, r.nextInt(4));
-        byte[] c = new byte[keep + 1 + r.nextInt(64)];
-        System.arraycopy(s, 0, c, 0, keep);
-        for (int k = keep; k < c.length; k++) {
-          c[k] = (byte) r.nextInt(256);
-        }
-        return c;
-      }
-      default: { // random bytes
-        byte[] c = new byte[r.nextInt(48)];
-        r.nextBytes(c);
-        return c;
-      }
-    }
   }
 }

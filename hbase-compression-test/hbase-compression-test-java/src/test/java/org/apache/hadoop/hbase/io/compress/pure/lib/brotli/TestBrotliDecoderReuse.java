@@ -20,12 +20,15 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.brotli;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliTestData.Vector;
@@ -38,12 +41,20 @@ import org.junit.jupiter.api.Test;
  * stream exactly as a new decoder does, whatever the streams before it were: larger or smaller
  * windows and outputs, more or fewer Huffman tables, malformed streams that failed part way, and
  * streams read in steps and left unfinished. Also checks that, once its buffers have grown, the
- * decoder allocates little per stream.
+ * decoder allocates little per stream, and that it releases a window or Huffman tables larger than
+ * typical streams need when the next stream starts.
  */
 @Tag(SmallTests.TAG)
 public class TestBrotliDecoderReuse {
 
   private static final int MAX_OUT = 1 << 20;
+  /** The decoding of malformed streams: cases, output bound, sentinels and stepwise reads. */
+  private static final int CASES = 4000;
+  private static final int BOUND = 1 << 18;
+  private static final int MARGIN = 32;
+  private static final byte SENTINEL = (byte) 0x3C;
+  private static final int STEP_MAX = 70_000;
+  private static final int STEPS_CAP = 1 << 20;
 
   private static List<byte[]> streams() throws IOException {
     List<byte[]> streams = new ArrayList<>();
@@ -122,6 +133,146 @@ public class TestBrotliDecoderReuse {
         }
       }
     }
+  }
+
+  /**
+   * One decoder, through a fixed, seeded run of valid, malformed and crafted streams, decoded at
+   * once into sentinel-filled output ranges of chosen bounds, or in steps of chosen sizes, gives
+   * for each stream what a new decoder gives: the same outcome, the same message on failure, and
+   * the same bytes in the whole output buffer, inside and around the output range, whether the
+   * decoder wrote them or not.
+   */
+  @Test
+  public void testReusedDecoderMatchesNewDecodersAfterMalformedStreams() throws IOException {
+    List<byte[]> valid = new ArrayList<>();
+    for (Vector v : BrotliTestData.upstreamVectors()) {
+      if (v.plainLength <= BOUND) {
+        valid.add(v.compressed);
+      }
+    }
+    valid.add(BrotliTestData.largeContextMapStream());
+    if (BrotliTestData.brotli4jUnavailable() == null) {
+      long seed = 101;
+      for (BrotliTestData.Kind kind : BrotliTestData.Kind.values()) {
+        for (int quality : new int[] { 1, 6, 11 }) {
+          byte[] in = BrotliTestData.generate(kind, 100 + (int) (seed * 7919 % 20000), seed);
+          valid.add(BrotliTestData.brotli4jCompress(in, quality, 10 + (int) (seed % 15)));
+          seed++;
+        }
+      }
+    }
+    Random r = new Random(0x52657573654D616CL);
+    BrotliDecoder reused = new BrotliDecoder();
+    byte[] got = new byte[BOUND + 2 * MARGIN];
+    byte[] want = new byte[BOUND + 2 * MARGIN];
+    for (int i = 0; i < CASES; i++) {
+      byte[] in;
+      int kind = r.nextInt(8);
+      if (kind == 0) {
+        in = valid.get(r.nextInt(valid.size()));
+      } else if (kind == 1) {
+        in = BrotliTestData.crafted(r);
+      } else if (kind < 6) {
+        in = BrotliTestData.mutate(r, valid);
+      } else {
+        in = BrotliTestData.mutate(r, Collections.singletonList(BrotliTestData.crafted(r)));
+      }
+      String what = "case " + i + ": ";
+      if (r.nextInt(4) != 0) {
+        int bound = r.nextBoolean() ? BOUND : r.nextInt(1 << (1 + r.nextInt(18)));
+        int length = bound + 2 * MARGIN;
+        Arrays.fill(got, 0, length, SENTINEL);
+        Arrays.fill(want, 0, length, SENTINEL);
+        String expected = atOnce(new BrotliDecoder(), in, want, bound, what);
+        assertEquals(expected, atOnce(reused, in, got, bound, what), what + "outcome");
+        for (int k = 0; k < length; k++) {
+          if (got[k] != want[k]) {
+            fail(what + "output buffers differ at " + k + " of " + length + "; " + expected);
+          }
+        }
+      } else {
+        long seed = r.nextLong();
+        assertEquals(steps(new BrotliDecoder(), in, new Random(seed), what),
+          steps(reused, in, new Random(seed), what), what + "in steps");
+      }
+    }
+  }
+
+  /** Decodes at once into {@code out[MARGIN, MARGIN + bound)}; returns the outcome. */
+  private static String atOnce(BrotliDecoder decoder, byte[] in, byte[] out, int bound,
+    String what) {
+    try {
+      return "decoded " + decoder.decompress(in, 0, in.length, out, MARGIN, bound) + " bytes";
+    } catch (IOException e) {
+      BrotliTestData.assertDecoderError(e, what);
+      return "failed: " + e.getMessage();
+    }
+  }
+
+  /**
+   * Decodes in steps of seeded sizes, up to a cap; returns the outcome, with the length and hash of
+   * the bytes returned and of the whole sentinel-filled range of a read that failed.
+   */
+  private static String steps(BrotliDecoder decoder, byte[] in, Random r, String what) {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    byte[] buf = new byte[STEP_MAX];
+    String outcome = "stopped at the cap";
+    try {
+      decoder.reset(in, 0, in.length);
+      while (bytes.size() < STEPS_CAP) {
+        int len = 1 + r.nextInt(r.nextBoolean() ? 7 : STEP_MAX);
+        Arrays.fill(buf, 0, len, SENTINEL);
+        int n;
+        try {
+          n = decoder.read(buf, 0, len);
+        } catch (IOException e) {
+          bytes.write(buf, 0, len);
+          throw e;
+        }
+        if (n < 0) {
+          outcome = "ended";
+          break;
+        }
+        bytes.write(buf, 0, n);
+      }
+    } catch (IOException e) {
+      BrotliTestData.assertDecoderError(e, what);
+      outcome = "failed: " + e.getMessage();
+    }
+    byte[] b = bytes.toByteArray();
+    return outcome + " after " + b.length + " bytes " + BrotliTestData.sha256(b, 0, b.length);
+  }
+
+  /**
+   * A window larger than 1 MiB, and a Huffman tree group larger than 64Ki ints, are released when
+   * the next stream starts.
+   */
+  @Test
+  public void testLargeBuffersReleasedAtTheNextStream() throws IOException {
+    BrotliDecoder decoder = new BrotliDecoder();
+    // 1.5 MiB in an uncompressed meta-block, with a window of 2 MiB
+    byte[] plain = BrotliTestData.generate(BrotliTestData.Kind.RANDOM, 3 << 19, 3);
+    byte[] large = new BrotliBitWriter().windowBits(21).uncompressedMetaBlock(plain)
+      .lastEmptyMetaBlock().toByteArray();
+    byte[] out = new byte[plain.length];
+    assertEquals(plain.length, decoder.decompress(large, 0, large.length, out, 0, out.length));
+    assertArrayEquals(plain, out);
+    assertTrue(decoder.state.ringBuffer.length > 1 << 21,
+      "window: " + decoder.state.ringBuffer.length);
+    // 256 literal trees: a literal tree group of more than 64Ki ints, and a small window
+    byte[] trees = BrotliTestData.largeContextMapStream();
+    int n = decoder.decompress(trees, 0, trees.length, out, 0, out.length);
+    assertArrayEquals(BrotliTestData.LARGE_CONTEXT_MAP_OUTPUT, Arrays.copyOf(out, n));
+    assertTrue(decoder.state.ringBuffer.length <= (1 << 20) + Decode.MAX_TRANSFORMED_WORD_LENGTH,
+      "window kept: " + decoder.state.ringBuffer.length);
+    assertTrue(decoder.state.literalTreeGroup.length > 1 << 16,
+      "literal tree group: " + decoder.state.literalTreeGroup.length);
+    Vector v = BrotliTestData.upstream("monkey.compressed");
+    n = decoder.decompress(v.compressed, 0, v.compressed.length, out, 0, out.length);
+    assertEquals(v.plainSha256, BrotliTestData.sha256(out, 0, n));
+    int[] group = decoder.state.literalTreeGroup;
+    assertTrue(group == null || group.length <= 1 << 16,
+      "literal tree group kept: " + group.length);
   }
 
   @Test

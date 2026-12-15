@@ -212,6 +212,24 @@ public class TestBrotliDecoderVectors {
     assertEquals(v.plainSha256, BrotliTestData.sha256(all, 0, total));
   }
 
+  @Test
+  public void testContextMapAfterALargerOne() throws IOException {
+    // The two context maps of a meta-block share one table. The literal context map's prefix code
+    // has codes of up to 15 bits and fills 404 entries of it; the distance context map that
+    // follows has the smallest table, whose offset slot, entry 402, the first one wrote
+    byte[] c = BrotliTestData.largeContextMapStream();
+    byte[] out = new byte[16];
+    BrotliDecoder decoder = new BrotliDecoder();
+    for (int i = 0; i < 2; i++) {
+      int n = decoder.decompress(c, 0, c.length, out, 0, out.length);
+      assertArrayEquals(BrotliTestData.LARGE_CONTEXT_MAP_OUTPUT, Arrays.copyOf(out, n));
+    }
+    if (BrotliTestData.brotli4jUnavailable() == null) {
+      assertArrayEquals(BrotliTestData.LARGE_CONTEXT_MAP_OUTPUT,
+        BrotliTestData.brotli4jDecompress(c));
+    }
+  }
+
   private static void assertSentinels(byte[] out, int off, int len, String what) {
     for (int i = 0; i < off; i++) {
       assertEquals(SENTINEL, out[i], what + " wrote before its output at " + i);

@@ -48,7 +48,8 @@ public final class BrotliDecoder {
 
   private static final byte[] EMPTY = new byte[0];
 
-  private final State state = new State();
+  /** The decoder's state, kept from one stream to the next; package-private for tests. */
+  final State state = new State();
   /** Whether a stream was set with {@link #reset(byte[], int, int)} and has output left. */
   private boolean active;
   private byte[] inputScratch = EMPTY;
