@@ -530,7 +530,7 @@ public final class BrotliTestData {
    * reports an error or needs more input, or fails. Bytes after the end of the stream are not
    * reported by the native decoder, so input with such bytes may decode here.
    */
-  static byte[] brotli4jDecompress(byte[] input) {
+  public static byte[] brotli4jDecompress(byte[] input) {
     com.aayushatharva.brotli4j.decoder.DirectDecompress d;
     try {
       d = com.aayushatharva.brotli4j.decoder.Decoder.decompress(input);

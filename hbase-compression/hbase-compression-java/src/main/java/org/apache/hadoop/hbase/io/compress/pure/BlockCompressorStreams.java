@@ -27,7 +27,7 @@ import org.apache.hadoop.io.compress.CompressorStream;
 import org.apache.yetus.audience.InterfaceAudience;
 
 /**
- * Creates the compressor streams of the Java Snappy, LZ4 and LZO codecs.
+ * Creates the compressor streams of the Java Snappy, LZ4, LZO and Brotli codecs.
  * <p>
  * The streams write Hadoop's block format: each block is the uncompressed length followed by
  * length-prefixed compressed chunks, and a block holds at most the buffer size less
@@ -92,17 +92,16 @@ final class BlockCompressorStreams {
   }
 
   /**
-   * Returns a block compressor stream over the given output. For a compressor of these codecs the
-   * stream allocates its output buffer as it needs it, any other compressor gets a
-   * {@link BlockCompressorStream}.
+   * Returns a block compressor stream over the given output. For a compressor of these codecs, a
+   * {@link PendingInputCompressor}, the stream allocates its output buffer as it needs it; any
+   * other compressor gets a {@link BlockCompressorStream}.
    * @throws IllegalArgumentException if the buffer size is less than {@link #MIN_BUFFER_SIZE}
    */
   static CompressionOutputStream create(OutputStream out, Compressor compressor, int bufferSize) {
     checkBufferSize(bufferSize);
     int compressionOverhead = CompressionUtil.compressionOverhead(bufferSize);
-    if (compressor instanceof HadoopCompressor) {
-      return new SizedBlockCompressorStream(out, (HadoopCompressor<?>) compressor, bufferSize,
-        compressionOverhead);
+    if (compressor instanceof PendingInputCompressor) {
+      return new SizedBlockCompressorStream(out, compressor, bufferSize, compressionOverhead);
     }
     return new BlockCompressorStream(out, compressor, bufferSize, compressionOverhead);
   }
@@ -112,23 +111,22 @@ final class BlockCompressorStreams {
    * input, up to the buffer size.
    * <p>
    * Before each call to the compressor the stream makes sure its buffer holds the smaller of the
-   * buffer size and {@link HadoopCompressor#maxCompressedLengthOfPendingInput()}, growing it when
-   * it does not to the next power of two above that length, but never past the buffer size. The
-   * buffer only grows, and holds no data between calls.
+   * buffer size and {@link PendingInputCompressor#maxCompressedLengthOfPendingInput()}, growing it
+   * when it does not to the next power of two above that length, but never past the buffer size.
+   * The buffer only grows, and holds no data between calls.
    * <p>
-   * When the buffer holds the compressed length of the pending input, {@link HadoopCompressor}
-   * writes the whole compressed chunk into it in one call. When that length is more than the buffer
-   * size, the buffer is exactly the buffer size, and the compressor holds the chunk itself and
-   * returns it in pieces of the buffer size, each written as a chunk of its own. The compressors'
-   * output does not depend on room beyond the compressed length, so the bytes written depend only
-   * on the calls made, the buffer size and the compression overhead, and not on the buffer's length
-   * at the time.
+   * When the buffer holds the compressed length of the pending input, the compressor writes the
+   * whole compressed chunk into it in one call. When that length is more than the buffer size, the
+   * buffer is exactly the buffer size, and the compressor holds the chunk itself and returns it in
+   * pieces of the buffer size, each written as a chunk of its own. The compressors' output does not
+   * depend on room beyond the compressed length, so the bytes written depend only on the calls
+   * made, the buffer size and the compression overhead, and not on the buffer's length at the time.
    */
   static final class SizedBlockCompressorStream extends CompressorStream {
 
     private static final byte[] EMPTY = new byte[0];
 
-    private final HadoopCompressor<?> hadoopCompressor;
+    private final PendingInputCompressor pendingInputCompressor;
     private final int bufferSize;
     /** The most input a block holds: the buffer size less the compression overhead. */
     private final int maxInputSize;
@@ -137,7 +135,7 @@ final class BlockCompressorStreams {
      * @throws IllegalArgumentException if the buffer size is not positive, or a block holds no
      *                                  input or more than {@link Integer#MAX_VALUE} bytes
      */
-    SizedBlockCompressorStream(OutputStream out, HadoopCompressor<?> compressor, int bufferSize,
+    SizedBlockCompressorStream(OutputStream out, Compressor compressor, int bufferSize,
       int compressionOverhead) {
       super(out);
       if (out == null || compressor == null) {
@@ -145,7 +143,7 @@ final class BlockCompressorStreams {
       }
       this.maxInputSize = maxInputSize(bufferSize, compressionOverhead);
       this.compressor = compressor;
-      this.hadoopCompressor = compressor;
+      this.pendingInputCompressor = (PendingInputCompressor) compressor;
       this.bufferSize = bufferSize;
       this.buffer = EMPTY;
     }
@@ -210,7 +208,7 @@ final class BlockCompressorStreams {
 
     @Override
     protected void compress() throws IOException {
-      int needed = Math.min(bufferSize, hadoopCompressor.maxCompressedLengthOfPendingInput());
+      int needed = Math.min(bufferSize, pendingInputCompressor.maxCompressedLengthOfPendingInput());
       if (buffer.length < needed) {
         // The next power of two, so a stream over growing blocks allocates a few times at most,
         // but never more than the buffer size
