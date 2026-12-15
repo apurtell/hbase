@@ -202,23 +202,14 @@ class ZstdArraySequenceDecoder17 implements ZstdArraySequenceDecoder {
     int offset1 = previousOffsets[1];
     int offset2 = previousOffsets[2];
 
-    // The bits of the stream left after the extra bits of the last sequence, which must be none: no
-    // state update follows the last sequence in the stream. Only the general loop sets it. The
-    // fast loop decodes a sequence only while the loaded bytes are at least eight bytes after the
-    // start of the stream, and consumes at most 7 + RELOAD_THRESHOLD = 38 bits of the loaded long
-    // up to the end of its extra bits, so at least 26 bits of the stream are left there: if the
-    // fast loop decodes the last sequence, the stream is not consumed exactly, and the initial
-    // value fails the check after the loops.
-    int bitsLeftAtEnd = -1;
-
     // The fast loop, while the loaded bytes are at least eight bytes after the start of the stream:
     // one reload per sequence, which needs no test. FAST_LOOP_BITS bounds what a sequence of this
     // loop consumes after its reload, so at the top of the loop at most 64 bits are consumed (the
     // states read first take at most 8 + 9 + 8 + 9 = 34), the stream has not run out, and moving
     // back consumed / 8 <= 8 bytes keeps the loaded bytes at or after start. A sequence with more
-    // extra bits than that bound allows, and the sequences near the start of the stream, are
-    // decoded by the general loop below.
-    while (sequenceCount > 0 && current - start >= SIZE_OF_LONG) {
+    // extra bits than that bound allows, the sequences near the start of the stream, and the last
+    // sequence are decoded by the general loop below.
+    while (sequenceCount > 1 && current - start >= SIZE_OF_LONG) {
       current -= consumed >>> 3;
       bits = MEM.getLong(input, current);
       consumed &= 0b111;
@@ -449,11 +440,8 @@ class ZstdArraySequenceDecoder17 implements ZstdArraySequenceDecoder {
         }
       }
 
-      if (sequenceCount == 0) {
-        // the last sequence: no state update follows it, and its extra bits end the stream
-        bitsLeftAtEnd = ((current - start) << 3) + 64 - consumed;
-      } else {
-        // update the states
+      // update the states; none follows the last sequence, whose extra bits end the stream
+      if (sequenceCount != 0) {
         int numberOfBits = stateBits(literalsLengthEntry);
         literalsLengthState = stateBase(literalsLengthEntry)
           + (int) BitInputStream.peekBits(consumed, bits, numberOfBits);
@@ -530,7 +518,9 @@ class ZstdArraySequenceDecoder17 implements ZstdArraySequenceDecoder {
       literalsInput += literalsLength;
     }
 
-    verify(bitsLeftAtEnd == 0, inputOffset, "Sequence bit stream is not fully consumed");
+    // the general loop decoded the last sequence: the bits of the stream not read are none
+    verify(((current - start) << 3) + 64 - consumed == 0, inputOffset,
+      "Sequence bit stream is not fully consumed");
 
     previousOffsets[0] = offset0;
     previousOffsets[1] = offset1;

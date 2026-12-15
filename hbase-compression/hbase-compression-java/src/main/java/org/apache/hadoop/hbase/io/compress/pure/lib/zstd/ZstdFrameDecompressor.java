@@ -476,10 +476,6 @@ class ZstdFrameDecompressor {
       int[] offsetCodesNewStates = currentOffsetCodesTable.newState;
       byte[] offsetCodesSymbols = currentOffsetCodesTable.symbol;
 
-      // the bits of the stream left after the extra bits of the last sequence, which must be none:
-      // no state update follows the last sequence in the stream
-      int bitsLeftAtEnd = -1;
-
       while (sequenceCount > 0) {
         sequenceCount--;
 
@@ -565,10 +561,8 @@ class ZstdFrameDecompressor {
           currentAddress = loader1.getCurrentAddress();
         }
 
-        if (sequenceCount == 0) {
-          // the last sequence: no state update follows it, and its extra bits end the stream
-          bitsLeftAtEnd = (int) (currentAddress - input) * 8 + 64 - bitsConsumed;
-        } else {
+        // update the states; none follows the last sequence, whose extra bits end the stream
+        if (sequenceCount != 0) {
           int numberOfBits;
 
           numberOfBits = literalsLengthNumbersOfBits[literalsLengthState];
@@ -611,7 +605,9 @@ class ZstdFrameDecompressor {
         output = matchOutputLimit;
         literalsInput = literalEnd;
       }
-      verify(bitsLeftAtEnd == 0, input, "Sequence bit stream is not fully consumed");
+      // the bits of the stream not read after the last sequence are none
+      verify((int) (currentAddress - input) * 8 + 64 - bitsConsumed == 0, input,
+        "Sequence bit stream is not fully consumed");
     } else {
       // a sequences section without sequences is the sequence count alone
       verify(input == inputLimit, input, "Data after a sequence count of zero");
