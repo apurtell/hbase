@@ -65,7 +65,7 @@ import org.junit.jupiter.api.Test;
  * All inputs are generated from fixed seeds.
  */
 @Tag(SmallTests.TAG)
-public class TestAircompressorKernelBounds {
+public class TestKernelBounds {
 
   private static final long SEED = 0x426f756e64735631L;
 

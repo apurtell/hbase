@@ -45,7 +45,7 @@ import org.junit.jupiter.api.Test;
  * tier is the same whichever tier wrote it; only the speed may differ.
  */
 @Tag(MediumTests.TAG)
-public class TestAircompressorCrossTier {
+public class TestCrossTier {
 
   private static final String PACKAGE = "org.apache.hadoop.hbase.io.compress.pure.";
 
@@ -83,8 +83,7 @@ public class TestAircompressorCrossTier {
 
     TierInstance(int tier, URL[] urls) throws Exception {
       this.tier = tier;
-      ClassLoader loader =
-        new TierClassLoader(urls, TestAircompressorCrossTier.class.getClassLoader());
+      ClassLoader loader = new TierClassLoader(urls, TestCrossTier.class.getClassLoader());
       // The tier is chosen when Tier is initialized, from the system property
       synchronized (System.getProperties()) {
         String saved = System.getProperty(Tier.PROPERTY);

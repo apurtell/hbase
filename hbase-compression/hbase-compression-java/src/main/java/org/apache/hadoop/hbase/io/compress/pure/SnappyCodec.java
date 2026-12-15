@@ -122,14 +122,14 @@ public class SnappyCodec implements Configurable, CompressionCodec, ByteBuffDeco
 
   @Override
   public ByteBuffDecompressor createByteBuffDecompressor() {
-    return new SnappyByteBuffDecompressor(AircompressorHFileDecompressionContext
+    return new SnappyByteBuffDecompressor(PureHFileDecompressionContext
       .isAllowByteBuffDecompression(conf, SNAPPY_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY));
   }
 
   @Override
   public Compression.HFileDecompressionContext
     getDecompressionContextFromConfiguration(Configuration conf) {
-    return AircompressorHFileDecompressionContext.fromConfiguration(conf,
+    return PureHFileDecompressionContext.fromConfiguration(conf,
       SNAPPY_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY);
   }
 

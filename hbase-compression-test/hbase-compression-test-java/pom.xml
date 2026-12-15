@@ -31,9 +31,9 @@
   <description>Tests for hbase-compression-java</description>
   <properties>
     <!-- The tests that the executions for each variant of the LZ4 array decoder run -->
-    <lz4.variant.tests>TestLz4DecoderMargins,TestLz4DecoderDifferential,TestLz4Codec,TestHFileCompressionLz4,TestAircompressorKernelBounds,TestAircompressorFormatValidation</lz4.variant.tests>
+    <lz4.variant.tests>TestLz4DecoderMargins,TestLz4DecoderDifferential,TestLz4Codec,TestHFileCompressionLz4,TestKernelBounds,TestFormatValidation</lz4.variant.tests>
     <!-- The tests that the executions for each variant of the compressor kernels run -->
-    <compressor.variant.tests>TestCompressorVariants,TestCompressorRoundTrip,TestAircompressorUpstreamEquivalence,TestAircompressorKernelBounds,TestAircompressorArrayRanges,TestAircompressorCrossTier,TestSnappyCodec,TestLz4Codec,TestLzoCodec,TestHFileCompressionSnappy,TestHFileCompressionLz4,TestHFileCompressionLzo</compressor.variant.tests>
+    <compressor.variant.tests>TestCompressorVariants,TestCompressorRoundTrip,TestUpstreamEquivalence,TestKernelBounds,TestArrayRanges,TestCrossTier,TestSnappyCodec,TestLz4Codec,TestLzoCodec,TestHFileCompressionSnappy,TestHFileCompressionLz4,TestHFileCompressionLzo</compressor.variant.tests>
   </properties>
   <dependencies>
     <!-- The codec module under test -->
@@ -88,7 +88,7 @@
       <type>test-jar</type>
       <scope>test</scope>
     </dependency>
-    <!-- The upstream library, as the reference for TestAircompressorUpstreamEquivalence -->
+    <!-- The upstream library, as the reference for TestUpstreamEquivalence -->
     <dependency>
       <groupId>io.airlift</groupId>
       <artifactId>aircompressor</artifactId>

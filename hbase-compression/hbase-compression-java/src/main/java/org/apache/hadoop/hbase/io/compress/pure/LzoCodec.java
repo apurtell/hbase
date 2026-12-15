@@ -122,14 +122,14 @@ public class LzoCodec implements Configurable, CompressionCodec, ByteBuffDecompr
 
   @Override
   public ByteBuffDecompressor createByteBuffDecompressor() {
-    return new LzoByteBuffDecompressor(AircompressorHFileDecompressionContext
+    return new LzoByteBuffDecompressor(PureHFileDecompressionContext
       .isAllowByteBuffDecompression(conf, LZO_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY));
   }
 
   @Override
   public Compression.HFileDecompressionContext
     getDecompressionContextFromConfiguration(Configuration conf) {
-    return AircompressorHFileDecompressionContext.fromConfiguration(conf,
+    return PureHFileDecompressionContext.fromConfiguration(conf,
       LZO_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY);
   }
 

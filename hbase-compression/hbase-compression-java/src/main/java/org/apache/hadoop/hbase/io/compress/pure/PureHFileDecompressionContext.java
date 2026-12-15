@@ -29,23 +29,22 @@ import org.apache.yetus.audience.InterfaceAudience;
  * every block. The codecs share the two possible instances, which hold no other state.
  */
 @InterfaceAudience.Private
-public final class AircompressorHFileDecompressionContext
-  extends Compression.HFileDecompressionContext {
+public final class PureHFileDecompressionContext extends Compression.HFileDecompressionContext {
 
   public static final long FIXED_OVERHEAD =
-    ClassSize.estimateBase(AircompressorHFileDecompressionContext.class, false);
+    ClassSize.estimateBase(PureHFileDecompressionContext.class, false);
 
   /** ByteBuff decompression is on unless configured off, as for the other codecs that offer it. */
   public static final boolean ALLOW_BYTE_BUFF_DECOMPRESSION_DEFAULT = true;
 
-  private static final AircompressorHFileDecompressionContext ALLOWED =
-    new AircompressorHFileDecompressionContext(true);
-  private static final AircompressorHFileDecompressionContext NOT_ALLOWED =
-    new AircompressorHFileDecompressionContext(false);
+  private static final PureHFileDecompressionContext ALLOWED =
+    new PureHFileDecompressionContext(true);
+  private static final PureHFileDecompressionContext NOT_ALLOWED =
+    new PureHFileDecompressionContext(false);
 
   private final boolean allowByteBuffDecompression;
 
-  private AircompressorHFileDecompressionContext(boolean allowByteBuffDecompression) {
+  private PureHFileDecompressionContext(boolean allowByteBuffDecompression) {
     this.allowByteBuffDecompression = allowByteBuffDecompression;
   }
 
@@ -59,7 +58,7 @@ public final class AircompressorHFileDecompressionContext
   }
 
   /** Returns the context for the given configuration, reading the setting under the given key. */
-  static AircompressorHFileDecompressionContext fromConfiguration(Configuration conf, String key) {
+  static PureHFileDecompressionContext fromConfiguration(Configuration conf, String key) {
     return isAllowByteBuffDecompression(conf, key) ? ALLOWED : NOT_ALLOWED;
   }
 
@@ -74,7 +73,7 @@ public final class AircompressorHFileDecompressionContext
 
   @Override
   public String toString() {
-    return "AircompressorHFileDecompressionContext{allowByteBuffDecompression="
-      + allowByteBuffDecompression + '}';
+    return "PureHFileDecompressionContext{allowByteBuffDecompression=" + allowByteBuffDecompression
+      + '}';
   }
 }

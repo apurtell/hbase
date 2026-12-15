@@ -53,7 +53,7 @@ import org.junit.jupiter.api.Test;
  * the tiers in its multi-release jar.
  */
 @Tag(SmallTests.TAG)
-public class TestAircompressorTier {
+public class TestTier {
 
   private static final String LIB = "org/apache/hadoop/hbase/io/compress/pure/lib/";
 

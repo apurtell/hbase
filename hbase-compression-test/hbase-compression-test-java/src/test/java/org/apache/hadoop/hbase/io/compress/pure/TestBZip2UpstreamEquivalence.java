@@ -17,11 +17,11 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure;
 
-import static org.apache.hadoop.hbase.io.compress.pure.TestAircompressorUpstreamEquivalence.attempt;
-import static org.apache.hadoop.hbase.io.compress.pure.TestAircompressorUpstreamEquivalence.generate;
-import static org.apache.hadoop.hbase.io.compress.pure.TestAircompressorUpstreamEquivalence.readStream;
-import static org.apache.hadoop.hbase.io.compress.pure.TestAircompressorUpstreamEquivalence.upstreamStreams;
-import static org.apache.hadoop.hbase.io.compress.pure.TestAircompressorUpstreamEquivalence.writeStream;
+import static org.apache.hadoop.hbase.io.compress.pure.TestUpstreamEquivalence.attempt;
+import static org.apache.hadoop.hbase.io.compress.pure.TestUpstreamEquivalence.generate;
+import static org.apache.hadoop.hbase.io.compress.pure.TestUpstreamEquivalence.readStream;
+import static org.apache.hadoop.hbase.io.compress.pure.TestUpstreamEquivalence.upstreamStreams;
+import static org.apache.hadoop.hbase.io.compress.pure.TestUpstreamEquivalence.writeStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -29,9 +29,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import org.apache.hadoop.hbase.io.compress.pure.TestAircompressorUpstreamEquivalence.DataKind;
-import org.apache.hadoop.hbase.io.compress.pure.TestAircompressorUpstreamEquivalence.Outcome;
-import org.apache.hadoop.hbase.io.compress.pure.TestAircompressorUpstreamEquivalence.StreamFactory;
+import org.apache.hadoop.hbase.io.compress.pure.TestUpstreamEquivalence.DataKind;
+import org.apache.hadoop.hbase.io.compress.pure.TestUpstreamEquivalence.Outcome;
+import org.apache.hadoop.hbase.io.compress.pure.TestUpstreamEquivalence.StreamFactory;
 import org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.BZip2HadoopStreams;
 import org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.CBZip2InputStream;
 import org.apache.hadoop.hbase.io.compress.pure.lib.bzip2.CBZip2OutputStream;

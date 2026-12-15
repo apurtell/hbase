@@ -240,10 +240,8 @@ public class TestFramedByteBuffDecompressor {
         codec.getDecompressionContextFromConfiguration(off);
       Compression.HFileDecompressionContext onContext =
         codec.getDecompressionContextFromConfiguration(new Configuration(false));
-      assertFalse(
-        ((AircompressorHFileDecompressionContext) offContext).isAllowByteBuffDecompression());
-      assertTrue(
-        ((AircompressorHFileDecompressionContext) onContext).isAllowByteBuffDecompression());
+      assertFalse(((PureHFileDecompressionContext) offContext).isAllowByteBuffDecompression());
+      assertTrue(((PureHFileDecompressionContext) onContext).isAllowByteBuffDecompression());
 
       ByteBuffDecompressor decompressor = codec.createByteBuffDecompressor();
       assertSame(codec.getByteBuffDecompressorType(), decompressor.getClass());

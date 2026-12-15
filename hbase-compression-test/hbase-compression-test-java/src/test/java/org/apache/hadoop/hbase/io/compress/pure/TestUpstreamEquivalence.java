@@ -54,7 +54,7 @@ import org.junit.jupiter.api.Test;
  * elsewhere. The HBase copy has no such restriction, and its other tests run on every platform.
  */
 @Tag(MediumTests.TAG)
-public class TestAircompressorUpstreamEquivalence {
+public class TestUpstreamEquivalence {
 
   /** Whether compressed output must be byte-for-byte identical to upstream. */
   private static final boolean COMPRESSED_BYTES_IDENTICAL = true;

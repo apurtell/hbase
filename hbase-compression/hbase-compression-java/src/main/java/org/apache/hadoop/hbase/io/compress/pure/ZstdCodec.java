@@ -240,14 +240,14 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
 
   @Override
   public ByteBuffDecompressor createByteBuffDecompressor() {
-    return new ZstdByteBuffDecompressor(AircompressorHFileDecompressionContext
+    return new ZstdByteBuffDecompressor(PureHFileDecompressionContext
       .isAllowByteBuffDecompression(conf, ZSTD_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY));
   }
 
   @Override
   public Compression.HFileDecompressionContext
     getDecompressionContextFromConfiguration(Configuration conf) {
-    return AircompressorHFileDecompressionContext.fromConfiguration(conf,
+    return PureHFileDecompressionContext.fromConfiguration(conf,
       ZSTD_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY);
   }
 

@@ -293,13 +293,13 @@ public abstract class FramedByteBuffDecompressor implements ByteBuffDecompressor
   public void reinit(@Nullable Compression.HFileDecompressionContext context) {
     if (context == null) {
       allowByteBuffDecompression = allowByDefault;
-    } else if (context instanceof AircompressorHFileDecompressionContext) {
+    } else if (context instanceof PureHFileDecompressionContext) {
       allowByteBuffDecompression =
-        ((AircompressorHFileDecompressionContext) context).isAllowByteBuffDecompression();
+        ((PureHFileDecompressionContext) context).isAllowByteBuffDecompression();
     } else {
       throw new IllegalArgumentException(
         getClass().getSimpleName() + "#reinit() was given an HFileDecompressionContext of type "
-          + context.getClass().getName() + ", expected AircompressorHFileDecompressionContext");
+          + context.getClass().getName() + ", expected PureHFileDecompressionContext");
     }
   }
 

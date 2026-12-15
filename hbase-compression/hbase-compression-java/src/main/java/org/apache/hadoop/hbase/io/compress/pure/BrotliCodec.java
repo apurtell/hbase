@@ -153,14 +153,14 @@ public class BrotliCodec implements Configurable, CompressionCodec, ByteBuffDeco
 
   @Override
   public ByteBuffDecompressor createByteBuffDecompressor() {
-    return new BrotliByteBuffDecompressor(AircompressorHFileDecompressionContext
+    return new BrotliByteBuffDecompressor(PureHFileDecompressionContext
       .isAllowByteBuffDecompression(conf, BROTLI_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY));
   }
 
   @Override
   public Compression.HFileDecompressionContext
     getDecompressionContextFromConfiguration(Configuration conf) {
-    return AircompressorHFileDecompressionContext.fromConfiguration(conf,
+    return PureHFileDecompressionContext.fromConfiguration(conf,
       BROTLI_ALLOW_BYTE_BUFF_DECOMPRESSION_KEY);
   }
 

@@ -50,7 +50,7 @@ import org.junit.jupiter.api.Test;
  * does, up to the end of the array.
  */
 @Tag(SmallTests.TAG)
-public class TestAircompressorArrayRanges {
+public class TestArrayRanges {
 
   private static final int SIZE = 4000;
 

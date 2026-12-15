@@ -20,15 +20,15 @@ package org.apache.hadoop.hbase.io.compress.pure.lib.zstd;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import org.apache.hadoop.hbase.io.compress.pure.TestAircompressorArrayRanges;
+import org.apache.hadoop.hbase.io.compress.pure.TestArrayRanges;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
  * The byte array entry point of the Zstandard content checksum rejects the same ranges as the codec
- * entry points in {@link TestAircompressorArrayRanges}, and accepts a range that ends at the end of
- * its array. It is tested here because the class is visible only in its package.
+ * entry points in {@link TestArrayRanges}, and accepts a range that ends at the end of its array.
+ * It is tested here because the class is visible only in its package.
  */
 @Tag(SmallTests.TAG)
 public class TestXxHash64Ranges {
@@ -36,7 +36,7 @@ public class TestXxHash64Ranges {
   @Test
   public void testUpdate() {
     byte[] small = new byte[63];
-    for (int[] range : TestAircompressorArrayRanges.outsideRanges()) {
+    for (int[] range : TestArrayRanges.outsideRanges()) {
       XxHash64 hash = new XxHash64();
       assertThrows(IndexOutOfBoundsException.class, () -> hash.update(small, range[0], range[1]),
         "offset " + range[0] + " length " + range[1]);

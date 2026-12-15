@@ -64,7 +64,7 @@ import org.junit.jupiter.api.Test;
  * All inputs are generated from fixed seeds.
  */
 @Tag(SmallTests.TAG)
-public class TestAircompressorFormatValidation {
+public class TestFormatValidation {
 
   private static final long SEED = 0x466f726d61745631L;
 

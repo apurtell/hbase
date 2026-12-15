@@ -49,9 +49,8 @@ import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdLevelCompressor;
  * <p>
  * It uses only the Java 8 class library and the codec library, so that it also runs on a Java 8
  * runtime, as a standalone check of tier 8: {@code java -cp <this class>:<codec jar>:<hbase-unsafe
- * jar>:<slf4j-api jar> KernelTierCheck}. The tests run it through
- * {@link TestAircompressorCrossTier} once for every tier the runtime supports, each in its own
- * class loader.
+ * jar>:<slf4j-api jar> KernelTierCheck}. The tests run it through {@link TestCrossTier} once for
+ * every tier the runtime supports, each in its own class loader.
  */
 public final class KernelTierCheck {
 
