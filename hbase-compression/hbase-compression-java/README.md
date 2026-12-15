@@ -20,7 +20,7 @@ limitations under the License.
 
 Pure Java implementations of the LZ4, LZO, Snappy and Zstandard codecs, derived from
 [aircompressor](https://github.com/airlift/aircompressor), with HBase codec glue, and a pure Java
-Brotli decoder (see [Brotli](#brotli)).
+Brotli codec (see [Brotli](#brotli)).
 
 ## Implementation tiers
 
@@ -135,22 +135,34 @@ Two limits of the tiered surface matter when planning variants:
 
 ## Brotli
 
-`BrotliCodec` reads the Brotli data that HBase's Brotli codec in `hbase-compression-brotli`, built
-on Brotli4j, writes: Hadoop's block stream framing, with one complete Brotli stream per chunk. It
-needs no native library. It does not compress: `createCompressor()` and the output stream methods
-throw `UnsupportedOperationException`, naming the Brotli4j codec.
-
-A process that only reads Brotli data, such as a tool or a MapReduce job reading HFiles, can use it
-by setting:
+`BrotliCodec` reads and writes the Brotli data of HBase's Brotli codec in
+`hbase-compression-brotli`, built on Brotli4j: Hadoop's block stream framing, with one complete
+Brotli stream per chunk. It needs no native library. It is selected by setting:
 
 | Key | Value |
 |-----|-------|
 | `hbase.io.compress.brotli.codec` | `org.apache.hadoop.hbase.io.compress.pure.BrotliCodec` |
 
-A process that writes Brotli data keeps the default, the Brotli4j codec. The codec also reads
-`hbase.io.compress.brotli.buffersize` (default 256 KiB), the stream buffer size, and
-`hbase.io.compress.brotli.allowByteBuffDecompression` (default true), which decompresses HFile
-blocks directly between ByteBuffs.
+It compresses at qualities 5 and 6, and for each chunk writes the same bytes as the reference
+encoder (as of its version 1.2.0, which Brotli4j 1.24.0 uses) at the same quality and window size.
+It reads the settings of the Brotli4j codec:
+
+| Key | Default | Values |
+|-----|---------|--------|
+| `hbase.io.compress.brotli.level` | 6 | 5 or 6. Levels 0 to 4 are written at quality 5, and levels 7 to 11 and -1 (the reference encoder's default, 11) at quality 6, with a warning logged once. Other values are refused |
+| `hbase.io.compress.brotli.window` | 22 | 10 to 24 bits, or -1 for 22. Other values are refused |
+| `hbase.io.compress.brotli.buffersize` | 256 KiB | The stream buffer size |
+| `hbase.io.compress.brotli.allowByteBuffDecompression` | true | Whether HFile blocks are decompressed directly between ByteBuffs |
+
+The encoder, in `lib/brotli`, is adapted from the C encoder of the
+[Brotli](https://github.com/google/brotli) project, under the MIT license (see `LICENSE.txt`). It
+compresses one chunk held in memory per call into an output it sizes to the longest stream the
+input can compress to. A compressor keeps its encoder's working memory, which grows with the
+largest chunk it has compressed, from one chunk to the next: up to 1 MiB of match finder tables at
+quality 5 and 2 MiB at quality 6 (2.5 and 5 MiB for chunks of 1 MiB or more with windows of 19 bits
+or more), plus buffers of a few times the chunk length. Its quality and window size are those of
+the codec that created it, or of the configuration the HFile block writer gives it on reinit, that
+of the column family.
 
 The decoder, in `lib/brotli`, is adapted from the Java decoder of the
 [Brotli](https://github.com/google/brotli) project, under the MIT license (see `LICENSE.txt`). It
