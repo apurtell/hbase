@@ -66,8 +66,10 @@ hbcn_add_vendored_library(hbcn_lz4_vendor
   INCLUDES "${HBCN_LZ4_DIR}")
 
 # Plain C core: callable without a JVM, used by the JNI layer and the tests.
-add_library(hbcn_core OBJECT binding/hbcn_lz4.c binding/hbcn_info.c)
-target_include_directories(hbcn_core PUBLIC binding "${HBCN_LZ4_DIR}")
+# lz4/ holds the HBase-owned LZ4 block compressor; the vendored library
+# provides the decoder and the HC compressor.
+add_library(hbcn_core OBJECT binding/hbcn_lz4.c binding/hbcn_info.c lz4/hbcn_lz4_block.c)
+target_include_directories(hbcn_core PUBLIC binding lz4 "${HBCN_LZ4_DIR}")
 target_compile_definitions(hbcn_core PRIVATE "HBCN_BUILD_ID=\"${HBCN_BUILD_ID}\"" LZ4LIB_VISIBILITY=)
 hbcn_project_target(hbcn_core)
 
@@ -90,7 +92,7 @@ endif()
 
 # Unit tests of the C entry points, linked statically with the core.
 add_executable(test_lz4 test/test_lz4.c $<TARGET_OBJECTS:hbcn_core> $<TARGET_OBJECTS:hbcn_lz4_vendor>)
-target_include_directories(test_lz4 PRIVATE binding "${HBCN_LZ4_DIR}")
+target_include_directories(test_lz4 PRIVATE binding lz4 "${HBCN_LZ4_DIR}")
 target_compile_definitions(test_lz4 PRIVATE LZ4LIB_VISIBILITY=)
 hbcn_project_target(test_lz4)
 add_test(NAME lz4-unit COMMAND test_lz4)

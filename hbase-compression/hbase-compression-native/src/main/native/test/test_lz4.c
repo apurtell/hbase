@@ -484,37 +484,231 @@ static void test_format_rules(void) {
   CHECK(decode_vector(literals_only, sizeof(literals_only)) == 3, "three literals only");
 }
 
-/* Corrupted blocks and random inputs must fail or decode within the destination region. */
 /*
- * The core compresses with a state kept per thread. Its output must equal that
- * of LZ4_compress_default for every input, whatever the thread compressed before.
+ * Fills n bytes that repeat with period per, with an occasional random byte: many short matches
+ * at small and large distances.
  */
-static void test_compress_matches_default(void) {
-  enum { MAX = 70000 };
-  static const int64_t sizes[] = {0, 1, 13, 128, 600, 4095, 4096, 5000, 65535, 65547, 65548, MAX};
-  uint8_t *src = (uint8_t *) malloc(MAX);
-  int bound = LZ4_compressBound(MAX);
-  uint8_t *a = (uint8_t *) malloc((size_t) bound);
-  uint8_t *b = (uint8_t *) malloc((size_t) bound);
-  for (int round = 0; round < 400; round++) {
-    int64_t n = round < 24 ? sizes[round % 12] : random_below(round % 3 == 0 ? MAX + 1 : 2048);
-    fill(src, n, round % 4);
-    int cap = round % 5 == 0 ? (int) (n / 2) : bound;
-    int32_t got = hbcn_lz4_compress(src, n, 0, n, a, cap, 0, cap);
-    int want = LZ4_compress_default((const char *) src, (char *) b, (int) n, cap);
-    if (want > 0) {
-      CHECK(got == want && memcmp(a, b, (size_t) want) == 0,
-            "compress output equals LZ4_compress_default, n=%lld round %d", (long long) n, round);
-    } else {
-      CHECK(got == HBCN_ERR_DST_TOO_SMALL, "compress too small, n=%lld round %d", (long long) n,
-            round);
-    }
+static void fill_periodic(uint8_t *p, int64_t n, int64_t per, int noise) {
+  for (int64_t i = 0; i < n; i++) {
+    p[i] = (i < per || random_below(noise) == 0) ? (uint8_t) next_random() : p[i - per];
   }
-  free(src);
-  free(a);
-  free(b);
 }
 
+/*
+ * Compresses src (n bytes) into a guarded region of cap bytes; returns the status and copies the
+ * output to out (at least cap bytes).
+ */
+static int32_t compress_into(const uint8_t *src, int64_t n, int64_t cap, uint8_t *out) {
+  region s = make_region(n + 16, 8, n);
+  memcpy(s.base + 8, src, (size_t) n);
+  region d = make_region(cap + 24, 8, cap);
+  int32_t rc = guarded(OP_COMPRESS, &s, &d, 0);
+  if (rc > 0) {
+    memcpy(out, d.base + 8, (size_t) rc);
+  }
+  free_region(&d);
+  free_region(&s);
+  return rc;
+}
+
+/*
+ * The fast compressor's output: a valid block that decodes to the input, no larger than the bound,
+ * and the same for the same input whatever the thread compressed before. With less room than the
+ * bound it either fits, with the same output, or fails with nothing written outside the region:
+ * checked one byte inside, at and past the output size and the bound, and at every capacity from
+ * 40 bytes below to 40 bytes above the output size (the room checks keep up to 20 bytes of slack
+ * for the literal copy, so 20 bytes above always fit).
+ */
+static void compress_checks(const uint8_t *src, int64_t n, const char *what) {
+  int32_t bound = hbcn_lz4_max_compressed_length(n);
+  uint8_t *a = (uint8_t *) malloc((size_t) bound + 64);
+  uint8_t *b = (uint8_t *) malloc((size_t) bound + 64);
+  uint8_t *back = (uint8_t *) malloc((size_t) n + 1);
+  if (a == NULL || b == NULL || back == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(2);
+  }
+  int32_t clen = compress_into(src, n, bound, a);
+  CHECK(clen > 0 && clen <= bound, "%s n %lld: compress rc %d bound %d", what, (long long) n, clen,
+        bound);
+  if (clen > 0) {
+    int dlen = LZ4_decompress_safe((const char *) a, (char *) back, clen, (int) n);
+    CHECK(dlen == n && memcmp(back, src, (size_t) n) == 0, "%s n %lld: output decodes to %d",
+          what, (long long) n, dlen);
+    /* Deterministic, whatever the thread compressed before (here: random bytes). */
+    uint8_t junk[3000];
+    uint8_t junk_out[3100];
+    fill(junk, (int64_t) sizeof(junk), 0);
+    CHECK(compress_into(junk, (int64_t) sizeof(junk), LZ4_compressBound(3000), junk_out) > 0,
+          "junk");
+    int32_t again = compress_into(src, n, bound, b);
+    CHECK(again == clen && memcmp(a, b, (size_t) clen) == 0, "%s n %lld: not deterministic", what,
+          (long long) n);
+    /* Capacities around the output size and the bound. */
+    int64_t caps[] = {clen - 1, clen, clen + 1, bound - 1, bound, bound + 1};
+    for (size_t i = 0; i < sizeof(caps) / sizeof(caps[0]); i++) {
+      if (caps[i] < 0) {
+        continue;
+      }
+      int32_t rc = compress_into(src, n, caps[i], b);
+      if (caps[i] < clen) {
+        CHECK(rc == HBCN_ERR_DST_TOO_SMALL, "%s n %lld cap %lld of %d: rc %d", what,
+              (long long) n, (long long) caps[i], clen, rc);
+      } else if (caps[i] >= bound) {
+        CHECK(rc == clen && memcmp(a, b, (size_t) clen) == 0, "%s n %lld cap %lld: rc %d", what,
+              (long long) n, (long long) caps[i], rc);
+      } else {
+        CHECK(rc == HBCN_ERR_DST_TOO_SMALL || (rc == clen && memcmp(a, b, (size_t) clen) == 0),
+              "%s n %lld cap %lld of %d: rc %d", what, (long long) n, (long long) caps[i], clen,
+              rc);
+      }
+    }
+    for (int64_t extra = -40; extra <= 40 && clen + extra < bound; extra++) {
+      if (clen + extra < 0) {
+        continue;
+      }
+      int32_t rc = compress_into(src, n, clen + extra, b);
+      CHECK(rc == HBCN_ERR_DST_TOO_SMALL || (extra >= 0 && rc == clen &&
+                                             memcmp(a, b, (size_t) clen) == 0),
+            "%s n %lld cap %d + %lld: rc %d", what, (long long) n, clen, (long long) extra, rc);
+      if (extra >= 20) {
+        CHECK(rc == clen, "%s n %lld cap %d + %lld: rc %d", what, (long long) n, clen,
+              (long long) extra, rc);
+      }
+    }
+  }
+  free(back);
+  free(b);
+  free(a);
+}
+
+static void test_compress_output(void) {
+  enum { MAX = 270000 };
+  uint8_t *src = (uint8_t *) malloc(MAX);
+  if (src == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(2);
+  }
+  /* Sizes at the format and table limits: all literals, the near/far and step thresholds. */
+  static const int64_t sizes[] = {0,     1,     12,    13,    14,    100,   255,   256,
+                                  4095,  4096,  16383, 16384, 16385, 65535, 65536, 65545,
+                                  65546, 65547, 65548, 66667, 131072, 262144};
+  for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+    for (int kind = 0; kind < 4; kind++) {
+      fill(src, sizes[i], kind);
+      compress_checks(src, sizes[i], "sizes");
+    }
+  }
+  /* Repeats at distances around the 64 KiB window, so candidates out of reach are offered. */
+  static const int64_t periods[] = {65534, 65535, 65536, 65537};
+  static const int64_t long_sizes[] = {65546, 65547, 65548, 70000, 140000};
+  for (size_t i = 0; i < 4; i++) {
+    for (size_t j = 0; j < 5; j++) {
+      fill_periodic(src, long_sizes[j], periods[i], 1 << 30);
+      compress_checks(src, long_sizes[j], "window");
+    }
+  }
+  /* Long matches: many match length bytes, written close to the end of the destination. */
+  static const int64_t runs[] = {300, 4000, 70000, 200000};
+  for (size_t i = 0; i < 4; i++) {
+    fill(src, 50, 0);
+    memset(src + 50, 0, (size_t) runs[i]);
+    fill(src + 50 + runs[i], 7 + (int64_t) i, 0);
+    compress_checks(src, 57 + (int64_t) i + runs[i], "long match");
+  }
+  /* Random sizes and structures. */
+  for (int round = 0; round < 300; round++) {
+    int64_t n = random_below(round % 4 == 0 ? MAX : 5000);
+    if (round % 3 == 0) {
+      fill_periodic(src, n, 1 + random_below(round % 2 ? 24 : 4000), 2 + (int) random_below(60));
+    } else {
+      fill(src, n, round % 4);
+    }
+    compress_checks(src, n, "random");
+  }
+  free(src);
+}
+
+/*
+ * Mutated blocks from the fast compressor: each must fail or decode within the destination
+ * region. HBCN_TEST_FUZZ sets the number of blocks (default 20000).
+ */
+static void test_decompress_fuzz(void) {
+  const char *env = getenv("HBCN_TEST_FUZZ");
+  long iterations = env != NULL ? atol(env) : 20000;
+  enum { N = 6000 };
+  uint8_t *orig = (uint8_t *) malloc(N);
+  int32_t bound = hbcn_lz4_max_compressed_length(N);
+  uint8_t *comp = (uint8_t *) malloc((size_t) bound);
+  if (orig == NULL || comp == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(2);
+  }
+  int32_t clen = 0;
+  int64_t n = 0;
+  for (long iter = 0; iter < iterations; iter++) {
+    if (iter % 500 == 0) {
+      n = random_below(N + 1);
+      if (iter % 1000 == 0) {
+        fill_periodic(orig, n, 1 + random_below(40), 2 + (int) random_below(30));
+      } else {
+        fill(orig, n, (int) (iter / 500) % 4);
+      }
+      clen = hbcn_lz4_compress(orig, n, 0, n, comp, bound, 0, bound);
+      CHECK(clen > 0, "fuzz block");
+      if (clen <= 0) {
+        break;
+      }
+    }
+    int64_t slen = random_below(8) == 0 ? random_below(clen + 1) : clen;
+    region src = make_region(slen + 16, 8, slen);
+    memcpy(src.base + 8, comp, (size_t) slen);
+    int flips = 1 + (int) random_below(4);
+    for (int f = 0; f < flips && slen > 0; f++) {
+      uint8_t *at = src.base + 8 + random_below(slen);
+      switch (random_below(4)) {
+        case 0:
+          *at = (uint8_t) next_random();
+          break;
+        case 1:
+          *at ^= (uint8_t) (1u << random_below(8));
+          break;
+        case 2:
+          *at = 0xFF;
+          break;
+        default:
+          *at = (uint8_t) (*at + 1);
+          break;
+      }
+    }
+    int64_t dlen;
+    switch (random_below(4)) {
+      case 0:
+        dlen = n;
+        break;
+      case 1:
+        dlen = n + random_below(64);
+        break;
+      case 2:
+        dlen = n - random_below(64);
+        dlen = dlen < 0 ? 0 : dlen;
+        break;
+      default:
+        dlen = random_below(n + 1);
+        break;
+    }
+    region dst = make_region(dlen + 32, 16, dlen);
+    int32_t rc = guarded(OP_DECOMPRESS, &src, &dst, 0);
+    CHECK(rc == HBCN_ERR_MALFORMED || (rc >= 0 && rc <= dlen), "fuzz iter %ld: rc %d", iter, rc);
+    free_region(&dst);
+    free_region(&src);
+  }
+  printf("decompress fuzz: %ld mutated blocks\n", iterations);
+  free(orig);
+  free(comp);
+}
+
+/* Corrupted blocks and random inputs must fail or decode within the destination region. */
 static void test_corrupt(void) {
   for (int kind = 0; kind < 4; kind++) {
     int64_t n = 2048;
@@ -562,7 +756,8 @@ int main(void) {
   test_empty_input();
   test_truncated();
   test_corrupt();
-  test_compress_matches_default();
+  test_compress_output();
+  test_decompress_fuzz();
   test_format_rules();
 #ifdef HBCN_TEST_ASAN
   const char *mode = "with AddressSanitizer";

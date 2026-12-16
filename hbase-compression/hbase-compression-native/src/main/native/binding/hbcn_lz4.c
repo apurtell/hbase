@@ -19,8 +19,7 @@
 
 #include <limits.h>
 
-/* For LZ4_compress_fast_extState_fastReset, part of the API when linked statically, as here. */
-#define LZ4_STATIC_LINKING_ONLY
+#include "hbcn_lz4_block.h"
 #include "lz4.h"
 #include "lz4hc.h"
 
@@ -48,25 +47,12 @@ static int clamp_capacity(int64_t len) {
 }
 
 /*
- * Fast compression state of the calling thread. LZ4_compress_default keeps its
- * 16 KiB state on the stack and clears all of it on every call, which costs more
- * than compressing a small input. A state kept per thread is reset only as far as
- * each input needs, with the same output. The C library allocates the
- * thread-local storage of this shared library when a thread first uses it, and
- * frees it when the thread exits.
+ * Compression state of the calling thread: the hash table of the block
+ * compressor (32 KiB), cleared as far as each input needs. The C library
+ * allocates the thread-local storage of this shared library when a thread
+ * first uses it, and frees it when the thread exits.
  */
-static __thread LZ4_stream_t thread_stream;
-static __thread int thread_stream_ready;
-
-static LZ4_stream_t *thread_stream_state(void) {
-  if (!thread_stream_ready) {
-    if (LZ4_initStream(&thread_stream, sizeof(thread_stream)) == NULL) {
-      return NULL;
-    }
-    thread_stream_ready = 1;
-  }
-  return &thread_stream;
-}
+static __thread hbcn_lz4_cstate thread_cstate;
 
 int32_t hbcn_lz4_max_compressed_length(int64_t src_len) {
   if (src_len < 0) {
@@ -90,13 +76,8 @@ int32_t hbcn_lz4_compress(const uint8_t *src, int64_t src_cap, int64_t src_off, 
   if (overlapping(src, src_off, src_len, dst, dst_off, dst_len)) {
     return HBCN_ERR_OVERLAP;
   }
-  LZ4_stream_t *state = thread_stream_state();
-  if (state == NULL) {
-    return HBCN_ERR_INTERNAL;
-  }
-  int n = LZ4_compress_fast_extState_fastReset(state, (const char *) (src + src_off),
-                                               (char *) (dst + dst_off), (int) src_len,
-                                               clamp_capacity(dst_len), 1);
+  int32_t n = hbcn_lz4_block_compress(&thread_cstate, src + src_off, (size_t) src_len,
+                                      dst + dst_off, (size_t) clamp_capacity(dst_len));
   return n > 0 ? n : HBCN_ERR_DST_TOO_SMALL;
 }
 

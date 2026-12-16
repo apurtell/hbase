@@ -18,9 +18,10 @@ limitations under the License.
 
 # hbase-compression-native
 
-Native compression kernels compiled from vendored upstream sources, and the JNI binding that loads
-them. The library holds LZ4: the block format, with fast and HC compression and bounded
-decompression.
+Native compression kernels compiled from vendored upstream sources and HBase-owned C sources, and
+the JNI binding that loads them. The library holds LZ4: the block format, with fast and HC
+compression and bounded decompression. Fast compression is HBase's own block compressor
+(`src/main/native/lz4/`); HC compression and decompression are the vendored LZ4 library.
 
 Without the `native` profile the module builds a jar with the Java classes only, and
 `NativeCompressionLibrary.isAvailable()` returns false with a reason. Nothing needs a C toolchain
@@ -33,6 +34,7 @@ unless the profile is on.
 | `src/main/native/vendor/<lib>/` | Upstream sources, byte-identical to the pinned release |
 | `src/main/native/vendor/<lib>.sha256` | Provenance (URL, archive SHA-256) and per-file SHA-256 manifest |
 | `src/main/patches/<lib>/` | Patch series applied at build time, in file name order |
+| `src/main/native/lz4/` | HBase-owned LZ4 block compressor, specialised for one-shot block compression |
 | `src/main/native/binding/` | Plain C core: entry points with explicit pointer, capacity, offset and length |
 | `src/main/native/binding/jni/` | Thin JNI layer over the C core |
 | `src/main/native/cmake/` | CMake includes: flags and hardening, vendored source check and patching, JNI headers, export list, export audit |

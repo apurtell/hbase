@@ -30,7 +30,7 @@
  * HBCN_ERR_OVERLAP.
  *
  * Concurrency: every function may be called from any number of threads at
- * once. The fast compressor keeps its state (about 16 KiB) per thread, in
+ * once. The fast compressor keeps its state (32 KiB) per thread, in
  * thread-local storage; the HC compressor allocates its state per call and
  * frees it before returning. The caller must not modify the source
  * region, or read or modify the destination region, while a call is running.
