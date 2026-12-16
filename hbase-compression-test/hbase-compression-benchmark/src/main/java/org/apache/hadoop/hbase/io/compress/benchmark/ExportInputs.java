@@ -32,7 +32,8 @@ import org.apache.yetus.audience.InterfaceAudience;
  * {@code <CLASS>.<i>.bounds}, the record boundaries of {@link Inputs.Input#getBoundaries()}, one
  * decimal offset per line.
  * <p>
- * Usage: {@code ExportInputs <dir> [variants] [CLASS...]}; by default 16 variants of every class.
+ * Arguments: the output directory, then optionally the number of variants (default 16) and the
+ * input classes (default all).
  */
 @InterfaceAudience.Private
 public final class ExportInputs {
