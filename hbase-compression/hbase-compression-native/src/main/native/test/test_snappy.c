@@ -657,6 +657,181 @@ static void test_mutations(long count) {
   free(s.plain);
 }
 
+/* ---- Encoder ---- */
+
+static hbcn_snappy_cstate cstate;
+
+/*
+ * Fills p with n bytes of a kind: random, text-like, runs, zeros, a period of
+ * per bytes, or random with short repeats.
+ */
+static void fill_kind(uint8_t *p, size_t n, int kind, size_t per) {
+  static const char *words[] = { "row", "family", "qualifier", "value", "0001", "timestamp",
+                                 "\x00\x00\x00", "put", "hbase" };
+  size_t i = 0;
+  switch (kind) {
+    case 0:
+      for (; i < n; i++) {
+        p[i] = (uint8_t) next_random();
+      }
+      break;
+    case 1:
+      while (i < n) {
+        const char *w = words[below(9)];
+        size_t l = strlen(w) > 0 ? strlen(w) : 3;
+        for (size_t k = 0; k < l && i < n; k++) {
+          p[i++] = (uint8_t) w[k];
+        }
+        if (below(4) == 0 && i < n) {
+          p[i++] = (uint8_t) next_random();
+        }
+      }
+      break;
+    case 2:
+      while (i < n) {
+        uint8_t b = (uint8_t) below(4);
+        for (size_t k = below(300); k > 0 && i < n; k--) {
+          p[i++] = b;
+        }
+      }
+      break;
+    case 3:
+      memset(p, 0, n);
+      break;
+    case 5:
+      /*
+       * Random bytes with short repeats (4 to 20 bytes) from offsets anywhere
+       * in the last 64 KiB, often next to the 1 byte offset form's limit 2048.
+       */
+      while (i < n) {
+        for (size_t k = 1 + below(12); k > 0 && i < n; k--) {
+          p[i++] = (uint8_t) next_random();
+        }
+        if (i < 8) {
+          continue;
+        }
+        const size_t most = i < 65535 ? i : 65535;
+        size_t off;
+        switch (below(3)) {
+          case 0:
+            off = 1 + below(most);
+            break;
+          case 1:
+            off = 2040 + below(17);
+            break;
+          default:
+            off = 1 + below(most < 64 ? most : 64);
+            break;
+        }
+        if (off > most) {
+          off = most;
+        }
+        for (size_t k = 4 + below(17); k > 0 && i < n; k--, i++) {
+          p[i] = p[i - off];
+        }
+      }
+      break;
+    default:
+      for (; i < n; i++) {
+        p[i] = i < per ? (uint8_t) next_random() : p[i - per];
+      }
+      if (n > 0 && below(2) == 0) {
+        p[below(n)] ^= 1; /* one difference */
+      }
+      break;
+  }
+}
+
+/*
+ * Compresses n bytes of input ending at a guard page into exactly the bound,
+ * also ending at a guard page, and checks: the output fits, the decoder and
+ * the oracle read it back, the encoder's output does not depend on earlier
+ * calls, and one byte less than the bound is refused without a write.
+ */
+static void compress_check(const uint8_t *data, size_t n, const char *what) {
+  const size_t bound = hbcn_snappy_max_compressed_length(n);
+  uint8_t *in = tail(&gin, n);
+  memcpy(in, data, n);
+  uint8_t *out = tail(&gout, bound);
+  memset(in - PRE, CANARY, PRE);
+  memset(out - PRE, CANARY, PRE);
+  POISON(in - PRE, PRE);
+  POISON(out - PRE, PRE);
+  int32_t c = hbcn_snappy_block_compress(&cstate, in, n, out, bound);
+  UNPOISON(in - PRE, PRE);
+  UNPOISON(out - PRE, PRE);
+  for (size_t i = 0; i < PRE; i++) {
+    if ((in - PRE)[i] != CANARY || (out - PRE)[i] != CANARY) {
+      CHECK(0, "%s: canary before a region changed", what);
+      break;
+    }
+  }
+  CHECK(c > 0 && (size_t) c <= bound, "%s: compress status %d for %zu bytes", what, c, n);
+  if (c <= 0) {
+    return;
+  }
+  memcpy(scratch, out, (size_t) c);
+  /* Both decoders read it back (the oracle's output is in expect_buf). */
+  int32_t d = differential(scratch, (size_t) c, n, what);
+  CHECK(d == (int32_t) n && memcmp(expect_buf, data, n) == 0, "%s: round trip of %zu bytes", what,
+        n);
+  /* Again after a call on other data: the same bytes. */
+  static uint8_t noise[4096];
+  fill_kind(noise, sizeof noise, 1, 0);
+  int32_t c0 = hbcn_snappy_block_compress(&cstate, noise, sizeof noise, expect_buf,
+                                          hbcn_snappy_max_compressed_length(sizeof noise));
+  CHECK(c0 > 0, "%s: noise", what);
+  memcpy(in, data, n);
+  int32_t c2 = hbcn_snappy_block_compress(&cstate, in, n, out, bound);
+  CHECK(c2 == c && memcmp(out, scratch, (size_t) c) == 0, "%s: output depends on history", what);
+  /* One byte short of the bound: refused, nothing written. */
+  uint8_t *short_out = tail(&gout, bound - 1);
+  memset(short_out, CANARY, bound - 1);
+  POISON(short_out, bound - 1);
+  int32_t s = hbcn_snappy_block_compress(&cstate, in, n, short_out, bound - 1);
+  UNPOISON(short_out, bound - 1);
+  CHECK(s == HBCN_SNAPPY_DST_TOO_SMALL, "%s: short output status %d", what, s);
+}
+
+static void test_compress(void) {
+  uint8_t *data = xmalloc(MAX_BLOCK);
+  static const size_t sizes[] = { 0, 1, 2, 3, 4, 5, 15, 16, 17, 18, 19, 20, 31, 32, 33, 63, 64, 65,
+                                  255, 256, 1000, 4096, 16383, 16384, 16385, 65535, 65536, 65537,
+                                  65551, 65552, 65770, 131071, 131072, 131073, 196623, 300000 };
+  char what[64];
+  for (size_t si = 0; si < sizeof sizes / sizeof sizes[0]; si++) {
+    for (int kind = 0; kind < 6; kind++) {
+      for (size_t per = 1; per <= (kind == 4 ? 70000u : 1u); per = per < 20 ? per + 1 : per * 3) {
+        fill_kind(data, sizes[si], kind, per);
+        snprintf(what, sizeof what, "compress n %zu kind %d per %zu", sizes[si], kind, per);
+        compress_check(data, sizes[si], what);
+      }
+    }
+  }
+  /* Every size up to 300 bytes, and random sizes and mixtures. */
+  for (size_t n = 0; n <= 300; n++) {
+    fill_kind(data, n, (int) (n % 6), 1 + n % 13);
+    compress_check(data, n, "compress small");
+  }
+  for (int round = 0; round < 400; round++) {
+    size_t n = below(4) == 0 ? below(200000) : below(5000);
+    size_t pos = 0;
+    while (pos < n) {
+      size_t l = 1 + below(n - pos < 3000 ? n - pos : 3000);
+      fill_kind(data + pos, l, (int) below(6), 1 + below(100));
+      pos += l;
+    }
+    compress_check(data, n, "compress mixed");
+  }
+  /* Refused inputs: larger than the encoder takes (no memory is touched). */
+  CHECK(hbcn_snappy_block_compress(&cstate, data, (size_t) HBCN_SNAPPY_MAX_INPUT + 1, data,
+                                   SIZE_MAX) == HBCN_SNAPPY_DST_TOO_SMALL,
+        "input above the limit");
+  CHECK(hbcn_snappy_max_compressed_length(HBCN_SNAPPY_MAX_INPUT) <= (size_t) INT32_MAX,
+        "bound of the largest input fits an int32");
+  free(data);
+}
+
 int main(int argc, char **argv) {
   long mutations = argc > 1 ? atol(argv[1]) : 200000;
   gin = guarded_new(MAX_BLOCK + 64);
@@ -668,6 +843,7 @@ int main(int argc, char **argv) {
   test_round_trips();
   test_margins();
   test_overlap();
+  test_compress();
   test_mutations(mutations);
   printf("test_snappy: %ld checks, %ld failures\n", checks, failures);
   return failures == 0 ? 0 : 1;

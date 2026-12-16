@@ -68,4 +68,33 @@ int64_t hbcn_snappy_uncompressed_length(const uint8_t *src, size_t src_len);
 int32_t hbcn_snappy_block_decompress(const uint8_t *src, size_t src_len, uint8_t *dst,
                                      size_t dst_cap);
 
+/* Largest input the encoder takes: its compressed bound still fits a non-negative int32. */
+#define HBCN_SNAPPY_MAX_INPUT 0x6DB6DB00
+
+/* log2 of the entries of the encoder's hash table. */
+#define HBCN_SNAPPY_TABLE_BITS 14
+
+/*
+ * Encoder state: the hash table of 16-bit positions within a fragment, reused
+ * from call to call by one thread and cleared as far as each fragment needs.
+ */
+typedef struct {
+  uint16_t table[1u << HBCN_SNAPPY_TABLE_BITS];
+} hbcn_snappy_cstate;
+
+/* The output size the encoder requires for src_len bytes of input: 32 + n + n / 6. */
+size_t hbcn_snappy_max_compressed_length(size_t src_len);
+
+/*
+ * Encodes [src, src + src_len) into [dst, dst + dst_cap) as one Snappy block,
+ * which every Snappy decoder reads. Returns the compressed length, or
+ * HBCN_SNAPPY_DST_TOO_SMALL, writing nothing, when src_len is above
+ * HBCN_SNAPPY_MAX_INPUT or dst_cap is below
+ * hbcn_snappy_max_compressed_length(src_len). Reads only the input region and
+ * writes only the output region; the two must not overlap. The output depends
+ * only on the input.
+ */
+int32_t hbcn_snappy_block_compress(hbcn_snappy_cstate *state, const uint8_t *src, size_t src_len,
+                                   uint8_t *dst, size_t dst_cap);
+
 #endif /* HBCN_SNAPPY_BLOCK_H */
