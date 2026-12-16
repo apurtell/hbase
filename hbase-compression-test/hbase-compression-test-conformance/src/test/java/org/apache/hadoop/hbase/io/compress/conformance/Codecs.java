@@ -143,6 +143,12 @@ public final class Codecs {
         for (int level : ZSTD_LEVELS) {
           list.add(javaZstd(algo, "java-frame@" + level, level, false).variant().build());
         }
+        // The Java codec with the kernels of the native library, in both formats
+        list.add(nativeZstd(algo, "native", 3, true).build());
+        list.add(nativeZstd(algo, "native-frame", 3, false).build());
+        for (int level : ZSTD_LEVELS) {
+          list.add(nativeZstd(algo, "native@" + level, level, true).variant().build());
+        }
         list.add(airlift(algo, "ZstdCodec").build());
         list.add(zstdJni(algo, "zstd-jni", 3).build());
         for (int level : ZSTD_LEVELS) {
@@ -252,6 +258,26 @@ public final class Codecs {
     }
     return b.library("Java codec under test, writing " + (block ? "the block framing" : "frames")
       + (level == 3 ? "" : ", level " + level));
+  }
+
+  /**
+   * The Zstandard codec with the kernels of the native library at a level, writing the block
+   * framing or frames; never the Java fallback, which would only measure the Java codec again.
+   */
+  private static CodecSpec.Builder nativeZstd(Algo algo, String id, int level, boolean block) {
+    CodecSpec.Builder b = CodecSpec.builder(algo, id, NEW, NATIVE + "ZstdNativeCodec")
+      .set("hbase.io.compress.native.required", "true")
+      .set("hbase.io.compress.zstd.level", Integer.toString(level));
+    if (block) {
+      b.format(BLOCK + "/zstd").alsoReads(ZSTD_FRAMES);
+    } else {
+      b.set(ZSTD_FORMAT_KEY, "frame").format(ZSTD_FRAMES).alsoReads(BLOCK + "/zstd");
+    }
+    return b
+      .library("Native codec under test: Zstandard from hbase-compression-native, through JNI ("
+        + Environment.hbaseNative() + "), writing " + (block ? "the block framing" : "frames")
+        + (level == 3 ? "" : ", level " + level))
+      .unavailableWhen(Codecs::hbaseNativeUnavailable);
   }
 
   private static CodecSpec.Builder hadoopZstd(Algo algo, String id, int level) {
