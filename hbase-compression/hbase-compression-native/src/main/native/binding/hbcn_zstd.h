@@ -36,7 +36,8 @@
  *
  * Concurrency: every function may be called from any number of threads at
  * once. Each thread has its own compression context and its own decompression
- * context, created on the thread's first call and freed when the thread exits.
+ * context, created on the thread's first call and freed when the thread exits
+ * (see hbcn_zstd_unload for the library being unloaded).
  * Every call starts a new frame from a reset context: the output for an input
  * does not depend on what the thread compressed or decompressed before. A
  * compression context keeps the working memory of the largest parameters it
@@ -100,6 +101,26 @@ int32_t hbcn_zstd_compress(const uint8_t *src, int64_t src_cap, int64_t src_off,
 int32_t hbcn_zstd_decompress(const uint8_t *src, int64_t src_cap, int64_t src_off,
                              int64_t src_len, uint8_t *dst, int64_t dst_cap, int64_t dst_off,
                              int64_t dst_len);
+
+/*
+ * Prepares the binding for the library being unloaded: deletes the
+ * thread-specific data key under which the threads' contexts are registered,
+ * so that no thread's exit calls a destructor in this library afterwards, and
+ * frees the calling thread's contexts. The contexts of other threads that are
+ * still alive are no longer freed at their exit; they leak, which is safe. A
+ * later call of any function recreates the key, and a thread that used the
+ * binding before registers its contexts under the new key. Idempotent; does
+ * nothing if no context was ever created. Must not run while another thread
+ * is in a call of this binding.
+ */
+void hbcn_zstd_unload(void);
+
+/*
+ * Number of per-thread context sets allocated and not yet freed, for tests.
+ * Sets that hbcn_zstd_unload leaves to other threads stay counted unless
+ * their thread uses the binding again before it exits.
+ */
+int64_t hbcn_zstd_live_contexts(void);
 
 #ifdef __cplusplus
 }

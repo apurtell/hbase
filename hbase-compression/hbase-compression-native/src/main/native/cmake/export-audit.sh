@@ -17,7 +17,7 @@
 
 # Export audit of the native compression library. Fails (exit 1) when:
 #  - any exported symbol is not one of the JNI entry points of the binding
-#    package, org.apache.hadoop.hbase.io.compress.natives;
+#    package, org.apache.hadoop.hbase.io.compress.natives, or JNI_OnUnload;
 #  - the library needs a shared library outside the allowed set;
 #  - on Linux, a required GLIBC_ symbol version is above the ceiling, any
 #    GLIBCXX_, CXXABI_ or GCC_ symbol is referenced (the library is C only), or
@@ -33,7 +33,7 @@ lib="$1"
 glibc_max="$2"
 report="$3"
 
-allow='^Java_org_apache_hadoop_hbase_io_compress_natives_'
+allow='^(Java_org_apache_hadoop_hbase_io_compress_natives_.*|JNI_OnUnload)$'
 
 failures=()
 out=()

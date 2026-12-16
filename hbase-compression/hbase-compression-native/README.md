@@ -129,7 +129,7 @@ thread-specific data) and on any C++ runtime symbol.
 
 - Everything is compiled with `-fvisibility=hidden`; `LZ4LIB_VISIBILITY`, `ZSTDLIB_VISIBLE` and
   `ZSTDERRORLIB_VISIBLE` are emptied so the LZ4 and Zstandard APIs are hidden too. The link uses a version script (Linux) or an exported symbols list (macOS)
-  that admits only `Java_org_apache_hadoop_hbase_io_compress_natives_*`.
+  that admits only `Java_org_apache_hadoop_hbase_io_compress_natives_*` and `JNI_OnUnload`.
 - The export audit (`src/main/native/cmake/export-audit.sh`) fails the build on any other exported
   symbol; on Linux also on a needed library other than `libc`, `libm`, `libpthread` or the
   dynamic loader, a
@@ -172,7 +172,9 @@ only to the Java kernel it falls back to. Its output is not byte for byte that o
 but is the same format, read by the Java, zstd-jni and Hadoop codecs, and it reads theirs. In the
 frame format it writes one frame per buffer of data. The library keeps one Zstandard compression
 and one decompression context per thread, freed when the thread exits; a compression context keeps
-the working memory of the largest level and input compressed on its thread.
+the working memory of the largest level and input compressed on its thread. When the JVM unloads the
+library (after the class loader that loaded it is collected), `JNI_OnUnload` unregisters the
+library's thread-exit destructor; the contexts of threads still alive then stay allocated.
 
 `SnappyNativeCodec` uses the library's own Snappy block encoder and decoder
 (`src/main/native/snappy/`), written from the format with the Java kernels as the reference. Its

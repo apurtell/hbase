@@ -773,8 +773,155 @@ static void test_core_threads(void) {
   }
 }
 
+/* One compression and decompression through the core on the calling thread. Returns 1 if both work. */
+static int core_round_trip(void) {
+  uint8_t src[4096];
+  uint8_t c[4096 + 512];
+  uint8_t out[4096];
+  for (size_t i = 0; i < sizeof(src); i++) {
+    src[i] = (uint8_t) "unload "[i % 7];
+  }
+  int32_t cl = hbcn_zstd_compress(src, sizeof(src), 0, sizeof(src), c, sizeof(c), 0, sizeof(c), 3,
+                                  0);
+  if (cl <= 0) {
+    return 0;
+  }
+  int32_t dl = hbcn_zstd_decompress(c, cl, 0, cl, out, sizeof(out), 0, sizeof(out));
+  return dl == (int32_t) sizeof(src) && memcmp(src, out, sizeof(src)) == 0;
+}
+
+/* Steps a worker of test_core_unload runs; the main thread sets phase to let it go on. */
+typedef struct {
+  int mode;
+  int ok;
+  int64_t live_after_first;
+  int64_t live_after_unload;
+  int phase;
+  pthread_mutex_t lock;
+  pthread_cond_t cond;
+} unload_arg;
+
+enum { UNLOAD_THEN_CALL, UNLOAD_THEN_EXIT, CALL_AFTER_OTHER_UNLOADS };
+
+static void unload_wait_phase(unload_arg *a, int phase) {
+  pthread_mutex_lock(&a->lock);
+  while (a->phase < phase) {
+    pthread_cond_wait(&a->cond, &a->lock);
+  }
+  pthread_mutex_unlock(&a->lock);
+}
+
+static void unload_set_phase(unload_arg *a, int phase) {
+  pthread_mutex_lock(&a->lock);
+  a->phase = phase;
+  pthread_cond_broadcast(&a->cond);
+  pthread_mutex_unlock(&a->lock);
+}
+
+static void *unload_main(void *p) {
+  unload_arg *a = (unload_arg *) p;
+  a->ok = core_round_trip();
+  a->live_after_first = hbcn_zstd_live_contexts();
+  switch (a->mode) {
+    case UNLOAD_THEN_CALL:
+      hbcn_zstd_unload();
+      a->live_after_unload = hbcn_zstd_live_contexts();
+      a->ok = a->ok && core_round_trip();
+      break;
+    case UNLOAD_THEN_EXIT:
+      hbcn_zstd_unload();
+      a->live_after_unload = hbcn_zstd_live_contexts();
+      break;
+    default:
+      unload_set_phase(a, 1);
+      unload_wait_phase(a, 2);
+      a->ok = a->ok && core_round_trip();
+      break;
+  }
+  return NULL;
+}
+
+static void unload_init(unload_arg *a, int mode) {
+  memset(a, 0, sizeof(*a));
+  a->mode = mode;
+  pthread_mutex_init(&a->lock, NULL);
+  pthread_cond_init(&a->cond, NULL);
+}
+
+static void unload_destroy(unload_arg *a) {
+  pthread_mutex_destroy(&a->lock);
+  pthread_cond_destroy(&a->cond);
+}
+
+/*
+ * hbcn_zstd_unload: idempotent and harmless before any context exists; frees
+ * the calling thread's contexts; the next call creates the key and contexts
+ * again, and a thread's exit after the unload frees exactly what it holds then
+ * (LeakSanitizer and AddressSanitizer check that nothing leaks and nothing is
+ * freed twice). Runs first, before any other test creates a context.
+ */
+static void test_core_unload(void) {
+  CHECK(hbcn_zstd_live_contexts() == 0, "contexts before any call: %lld",
+        (long long) hbcn_zstd_live_contexts());
+  hbcn_zstd_unload();
+  hbcn_zstd_unload();
+  CHECK(hbcn_zstd_live_contexts() == 0, "contexts after unload without a key");
+
+  /* Contexts created, unloaded on the same thread, created again, freed at thread exit. */
+  unload_arg a;
+  pthread_t t;
+  unload_init(&a, UNLOAD_THEN_CALL);
+  CHECK(pthread_create(&t, NULL, unload_main, &a) == 0, "pthread_create");
+  pthread_join(t, NULL);
+  CHECK(a.ok, "round trips around an unload failed");
+  CHECK(a.live_after_first == 1 && a.live_after_unload == 0,
+        "unload on the thread: live %lld then %lld, expected 1 then 0",
+        (long long) a.live_after_first, (long long) a.live_after_unload);
+  CHECK(hbcn_zstd_live_contexts() == 0,
+        "contexts created after an unload were not freed at thread exit: %lld",
+        (long long) hbcn_zstd_live_contexts());
+  unload_destroy(&a);
+
+  /* Unloaded on the thread, which then exits: nothing is left and nothing is freed twice. */
+  unload_init(&a, UNLOAD_THEN_EXIT);
+  CHECK(pthread_create(&t, NULL, unload_main, &a) == 0, "pthread_create");
+  pthread_join(t, NULL);
+  CHECK(a.ok && a.live_after_first == 1 && a.live_after_unload == 0,
+        "unload then exit: ok %d, live %lld then %lld", a.ok, (long long) a.live_after_first,
+        (long long) a.live_after_unload);
+  CHECK(hbcn_zstd_live_contexts() == 0, "contexts left after unload and exit");
+  unload_destroy(&a);
+
+  /*
+   * Another thread unloads while this one holds contexts: they stay allocated,
+   * the next call registers them under the new key, and the thread's exit frees
+   * them.
+   */
+  unload_init(&a, CALL_AFTER_OTHER_UNLOADS);
+  CHECK(pthread_create(&t, NULL, unload_main, &a) == 0, "pthread_create");
+  unload_wait_phase(&a, 1);
+  hbcn_zstd_unload();
+  CHECK(hbcn_zstd_live_contexts() == 1, "another thread's contexts after unload: %lld",
+        (long long) hbcn_zstd_live_contexts());
+  unload_set_phase(&a, 2);
+  pthread_join(t, NULL);
+  CHECK(a.ok, "round trips on a thread around another thread's unload failed");
+  CHECK(hbcn_zstd_live_contexts() == 0,
+        "contexts registered again after an unload were not freed at thread exit: %lld",
+        (long long) hbcn_zstd_live_contexts());
+  unload_destroy(&a);
+
+  /* The calling thread: created again after the unloads, kept until it exits. */
+  CHECK(core_round_trip(), "round trip on the main thread after unloads failed");
+  CHECK(hbcn_zstd_live_contexts() == 1, "main thread contexts: %lld",
+        (long long) hbcn_zstd_live_contexts());
+  hbcn_zstd_unload();
+  CHECK(hbcn_zstd_live_contexts() == 0, "main thread contexts after unload");
+}
+
 int main(int argc, char **argv) {
   long mutations = argc > 1 ? atol(argv[1]) : 200000;
+  test_core_unload();
   test_round_trips();
   test_core_rejections();
   test_core_round_trips();

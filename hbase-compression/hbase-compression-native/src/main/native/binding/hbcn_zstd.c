@@ -50,6 +50,7 @@ static size_t clamp_capacity(int64_t len) {
 /*
  * The contexts of one thread. The compression context keeps the parameters it
  * was last given; they are set again only when a call asks for others.
+ * generation is that of the key the contexts are registered under.
  */
 typedef struct {
   ZSTD_CCtx *cctx;
@@ -57,16 +58,26 @@ typedef struct {
   int32_t level;
   int32_t flags;
   int configured;
+  uint64_t generation;
 } thread_contexts;
 
 /*
  * The contexts of the calling thread are found through thread-local storage,
  * and registered under a key whose destructor frees them when the thread
  * exits, so threads that come and go leave nothing behind.
+ *
+ * hbcn_zstd_unload deletes the key, so no destructor in this library is left
+ * registered with the C library, and advances the generation. The key is
+ * created again by the next call that needs it; a thread whose contexts carry
+ * an older generation registers them again under the new key before using
+ * them. contexts_lock guards contexts_key, contexts_key_ready and changes to
+ * contexts_generation; the fast path reads the generation without it.
  */
+static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_key_t contexts_key;
-static pthread_once_t contexts_key_once = PTHREAD_ONCE_INIT;
 static int contexts_key_ready;
+static uint64_t contexts_generation = 1;
+static int64_t contexts_live;
 static __thread thread_contexts *thread_ctx;
 
 static void free_contexts(void *p) {
@@ -74,32 +85,78 @@ static void free_contexts(void *p) {
   ZSTD_freeCCtx(c->cctx);
   ZSTD_freeDCtx(c->dctx);
   free(c);
+  __atomic_sub_fetch(&contexts_live, 1, __ATOMIC_RELAXED);
   thread_ctx = NULL;
 }
 
-static void create_contexts_key(void) {
-  contexts_key_ready = pthread_key_create(&contexts_key, free_contexts) == 0;
+/*
+ * Registers the calling thread's contexts under the current key, creating the
+ * key if there is none, and the contexts if c is NULL. Returns the contexts,
+ * or NULL if the key or the contexts cannot be created.
+ */
+static thread_contexts *register_contexts(thread_contexts *c) {
+  if (pthread_mutex_lock(&contexts_lock) != 0) {
+    return NULL;
+  }
+  if (!contexts_key_ready) {
+    contexts_key_ready = pthread_key_create(&contexts_key, free_contexts) == 0;
+  }
+  int ready = contexts_key_ready;
+  pthread_key_t key = contexts_key;
+  uint64_t generation = contexts_generation;
+  pthread_mutex_unlock(&contexts_lock);
+  if (!ready) {
+    return NULL;
+  }
+  int created = c == NULL;
+  if (created) {
+    c = (thread_contexts *) calloc(1, sizeof(*c));
+    if (c == NULL) {
+      return NULL;
+    }
+  }
+  if (pthread_setspecific(key, c) != 0) {
+    if (created) {
+      free(c);
+    }
+    return NULL;
+  }
+  if (created) {
+    __atomic_add_fetch(&contexts_live, 1, __ATOMIC_RELAXED);
+  }
+  c->generation = generation;
+  thread_ctx = c;
+  return c;
 }
 
 /* Returns the contexts of the calling thread, or NULL if they cannot be allocated. */
 static thread_contexts *contexts(void) {
   thread_contexts *c = thread_ctx;
-  if (c != NULL) {
+  if (c != NULL && c->generation == __atomic_load_n(&contexts_generation, __ATOMIC_RELAXED)) {
     return c;
   }
-  if (pthread_once(&contexts_key_once, create_contexts_key) != 0 || !contexts_key_ready) {
-    return NULL;
+  return register_contexts(c);
+}
+
+void hbcn_zstd_unload(void) {
+  if (pthread_mutex_lock(&contexts_lock) != 0) {
+    return;
   }
-  c = (thread_contexts *) calloc(1, sizeof(*c));
-  if (c == NULL) {
-    return NULL;
+  if (contexts_key_ready) {
+    pthread_key_delete(contexts_key);
+    contexts_key_ready = 0;
+    __atomic_store_n(&contexts_generation, contexts_generation + 1, __ATOMIC_RELAXED);
   }
-  if (pthread_setspecific(contexts_key, c) != 0) {
-    free(c);
-    return NULL;
+  pthread_mutex_unlock(&contexts_lock);
+  /* No key holds the calling thread's contexts now: free them here, not at thread exit. */
+  thread_contexts *c = thread_ctx;
+  if (c != NULL) {
+    free_contexts(c);
   }
-  thread_ctx = c;
-  return c;
+}
+
+int64_t hbcn_zstd_live_contexts(void) {
+  return __atomic_load_n(&contexts_live, __ATOMIC_RELAXED);
 }
 
 /* Sets every parameter a compression call depends on. Returns 0, or a negative status. */

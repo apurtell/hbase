@@ -27,8 +27,8 @@
  * [base, base + capacity). A rejected call returns a negative status and
  * reads or writes nothing.
  *
- * The core is hidden in the shared library: only the JNI entry points are
- * exported.
+ * The core is hidden in the shared library: only the JNI entry points and
+ * JNI_OnUnload are exported.
  */
 #ifndef HBCN_NATIVE_H
 #define HBCN_NATIVE_H

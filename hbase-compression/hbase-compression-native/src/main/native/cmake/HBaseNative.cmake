@@ -209,8 +209,8 @@ endfunction()
 
 # hbcn_add_jni_library(<name> OBJECTS <object libraries...>)
 # Links the shared library lib<name> into out/<platform>/, exporting only the
-# JNI entry points of the binding package, and runs the export audit after
-# every link.
+# JNI entry points of the binding package and JNI_OnUnload, and runs the export
+# audit after every link.
 function(hbcn_add_jni_library name)
   cmake_parse_arguments(ARG "" "" "OBJECTS" ${ARGN})
   set(objects)
@@ -224,7 +224,7 @@ function(hbcn_add_jni_library name)
   set(exports "${CMAKE_BINARY_DIR}/hbcn-exports")
   set(jni_prefix "Java_org_apache_hadoop_hbase_io_compress_natives_")
   if(APPLE)
-    file(WRITE "${exports}.txt" "_${jni_prefix}*\n")
+    file(WRITE "${exports}.txt" "_${jni_prefix}*\n_JNI_OnUnload\n")
     set_target_properties(${name} PROPERTIES
       INSTALL_NAME_DIR "@rpath"
       BUILD_WITH_INSTALL_NAME_DIR ON)
@@ -232,7 +232,8 @@ function(hbcn_add_jni_library name)
                         "LINKER:-dead_strip")
     set_property(TARGET ${name} APPEND PROPERTY LINK_DEPENDS "${exports}.txt")
   else()
-    file(WRITE "${exports}.map" "{\n  global:\n    ${jni_prefix}*;\n  local:\n    *;\n};\n")
+    file(WRITE "${exports}.map"
+         "{\n  global:\n    ${jni_prefix}*;\n    JNI_OnUnload;\n  local:\n    *;\n};\n")
     target_link_options(${name} PRIVATE
       "LINKER:--version-script=${exports}.map"
       "LINKER:--exclude-libs,ALL"

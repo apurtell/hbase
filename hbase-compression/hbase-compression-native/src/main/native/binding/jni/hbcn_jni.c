@@ -197,9 +197,24 @@ static jint with_buffers(JNIEnv *env, jobject src, jint src_cap, jint src_pos, j
 }
 
 /*
+ * Called by the JVM before it unloads the library, once the class loader that
+ * loaded it has been collected. The Zstandard binding registers a destructor in
+ * this library for its per-thread contexts; it is unregistered here, so a
+ * thread that exits after the library is gone calls no code of the library.
+ * The LZ4 and Snappy bindings keep their per-thread state in the library's
+ * thread-local storage, which the C library itself frees, and no binding keeps
+ * other global state.
+ */
+JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved) {
+  (void) vm;
+  (void) reserved;
+  hbcn_zstd_unload();
+}
+
+/*
  * The JNI entry points. Their names follow the Java package of the binding,
- * org.apache.hadoop.hbase.io.compress.natives.lib.jni; they are the only
- * symbols the library exports.
+ * org.apache.hadoop.hbase.io.compress.natives.lib.jni; with JNI_OnUnload they
+ * are the only symbols the library exports.
  */
 #define HBCN_JNI(cls, method) Java_org_apache_hadoop_hbase_io_compress_natives_lib_jni_##cls##_##method
 
