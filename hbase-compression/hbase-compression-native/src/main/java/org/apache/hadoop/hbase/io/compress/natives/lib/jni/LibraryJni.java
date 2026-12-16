@@ -33,7 +33,7 @@ public final class LibraryJni {
    * javac generates the header the JNI layer is compiled with, so the library returns the value the
    * classes it was built with had.
    */
-  public static final int ABI_VERSION = 2;
+  public static final int ABI_VERSION = 3;
 
   private LibraryJni() {
   }

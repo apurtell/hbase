@@ -35,17 +35,34 @@
 
 #include "hbcn_lz4.h"
 #include "hbcn_native.h"
+#include "hbcn_zstd.h"
 #include "org_apache_hadoop_hbase_io_compress_natives_lib_jni_LibraryJni.h"
 #include "org_apache_hadoop_hbase_io_compress_natives_lib_jni_Lz4Jni.h"
+#include "org_apache_hadoop_hbase_io_compress_natives_lib_jni_ZstdJni.h"
 
-/* Operations on two regions, as the C core defines them. */
+/*
+ * The constants of the Java binding must be those of the C core: each array
+ * type below has a negative size, which fails compilation, if they differ.
+ */
+#define HBCN_ZSTD_JNI(name) org_apache_hadoop_hbase_io_compress_natives_lib_jni_ZstdJni_##name
+#define HBCN_SAME(a, b) ((a) == (b) ? 1 : -1)
+typedef char hbcn_zstd_flag_checksum[HBCN_SAME(HBCN_ZSTD_JNI(FLAG_CHECKSUM), HBCN_ZSTD_FLAG_CHECKSUM)];
+typedef char hbcn_zstd_level_min[HBCN_SAME(HBCN_ZSTD_JNI(LEVEL_MIN), HBCN_ZSTD_LEVEL_MIN)];
+typedef char hbcn_zstd_level_max[HBCN_SAME(HBCN_ZSTD_JNI(LEVEL_MAX), HBCN_ZSTD_LEVEL_MAX)];
+typedef char hbcn_zstd_max_input[HBCN_SAME(HBCN_ZSTD_JNI(MAX_INPUT_SIZE), HBCN_ZSTD_MAX_INPUT_SIZE)];
+
+/*
+ * Operations on two regions, as the C core defines them, with a level and
+ * flags that only some operations use.
+ */
 typedef int32_t (*hbcn_region_op)(const uint8_t *src, int64_t src_cap, int64_t src_off,
                                   int64_t src_len, uint8_t *dst, int64_t dst_cap, int64_t dst_off,
-                                  int64_t dst_len, int32_t level);
+                                  int64_t dst_len, int32_t level, int32_t flags);
 
 static int32_t lz4_compress_op(const uint8_t *src, int64_t src_cap, int64_t src_off,
                                int64_t src_len, uint8_t *dst, int64_t dst_cap, int64_t dst_off,
-                               int64_t dst_len, int32_t level) {
+                               int64_t dst_len, int32_t level, int32_t flags) {
+  (void) flags;
   if (level == 0) {
     return hbcn_lz4_compress(src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len);
   }
@@ -55,9 +72,18 @@ static int32_t lz4_compress_op(const uint8_t *src, int64_t src_cap, int64_t src_
 
 static int32_t lz4_decompress_op(const uint8_t *src, int64_t src_cap, int64_t src_off,
                                  int64_t src_len, uint8_t *dst, int64_t dst_cap, int64_t dst_off,
-                                 int64_t dst_len, int32_t level) {
+                                 int64_t dst_len, int32_t level, int32_t flags) {
   (void) level;
+  (void) flags;
   return hbcn_lz4_decompress(src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len);
+}
+
+static int32_t zstd_decompress_op(const uint8_t *src, int64_t src_cap, int64_t src_off,
+                                  int64_t src_len, uint8_t *dst, int64_t dst_cap, int64_t dst_off,
+                                  int64_t dst_len, int32_t level, int32_t flags) {
+  (void) level;
+  (void) flags;
+  return hbcn_zstd_decompress(src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len);
 }
 
 /*
@@ -66,7 +92,7 @@ static int32_t lz4_decompress_op(const uint8_t *src, int64_t src_cap, int64_t sr
  */
 static jint with_arrays(JNIEnv *env, jbyteArray src, jint src_cap, jint src_off, jint src_len,
                         jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len, jint level,
-                        hbcn_region_op op) {
+                        jint flags, hbcn_region_op op) {
   if (src == NULL || dst == NULL) {
     return HBCN_ERR_NULL;
   }
@@ -79,7 +105,7 @@ static jint with_arrays(JNIEnv *env, jbyteArray src, jint src_cap, jint src_off,
     (*env)->ReleasePrimitiveArrayCritical(env, src, s, JNI_ABORT);
     return HBCN_ERR_INTERNAL;
   }
-  int32_t rc = op(s, src_cap, src_off, src_len, d, dst_cap, dst_off, dst_len, level);
+  int32_t rc = op(s, src_cap, src_off, src_len, d, dst_cap, dst_off, dst_len, level, flags);
   (*env)->ReleasePrimitiveArrayCritical(env, dst, d, 0);
   /* The source is never written; JNI_ABORT discards a copy if the VM made one. */
   (*env)->ReleasePrimitiveArrayCritical(env, src, s, JNI_ABORT);
@@ -94,7 +120,8 @@ static jint with_arrays(JNIEnv *env, jbyteArray src, jint src_cap, jint src_off,
  */
 static jint with_array_copies(JNIEnv *env, jbyteArray src, jint src_cap, jint src_off,
                               jint src_len, jbyteArray dst, jint dst_cap, jint dst_off,
-                              jint dst_len, jint level, hbcn_region_op op) {
+                              jint dst_len, jint level, jint flags,
+                              hbcn_region_op op) {
   if (src == NULL || dst == NULL) {
     return HBCN_ERR_NULL;
   }
@@ -116,7 +143,7 @@ static jint with_array_copies(JNIEnv *env, jbyteArray src, jint src_cap, jint sr
     return HBCN_ERR_BOUNDS;
   }
   uint8_t *out = buf + src_len;
-  int32_t rc = op(buf, src_len, 0, src_len, out, dst_len, 0, dst_len, level);
+  int32_t rc = op(buf, src_len, 0, src_len, out, dst_len, 0, dst_len, level, flags);
   if (rc > 0) {
     (*env)->SetByteArrayRegion(env, dst, dst_off, rc, (const jbyte *) out);
     if ((*env)->ExceptionCheck(env)) {
@@ -134,7 +161,7 @@ static jint with_array_copies(JNIEnv *env, jbyteArray src, jint src_cap, jint sr
  */
 static jint with_buffers(JNIEnv *env, jobject src, jint src_cap, jint src_pos, jint src_len,
                          jobject dst, jint dst_cap, jint dst_pos, jint dst_len, jint level,
-                         hbcn_region_op op) {
+                         jint flags, hbcn_region_op op) {
   if (src == NULL || dst == NULL) {
     return HBCN_ERR_NULL;
   }
@@ -144,7 +171,7 @@ static jint with_buffers(JNIEnv *env, jobject src, jint src_cap, jint src_pos, j
   if (s == NULL || d == NULL) {
     return HBCN_ERR_NULL;
   }
-  return op(s, src_cap, src_pos, src_len, d, dst_cap, dst_pos, dst_len, level);
+  return op(s, src_cap, src_pos, src_len, d, dst_cap, dst_pos, dst_len, level, flags);
 }
 
 /*
@@ -183,7 +210,7 @@ JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, compressBytes)(
     jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len, jint level) {
   (void) cls;
   return with_arrays(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
-                     level, lz4_compress_op);
+                     level, 0, lz4_compress_op);
 }
 
 JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, compressDirect)(
@@ -191,7 +218,7 @@ JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, compressDirect)(
     jobject dst, jint dst_cap, jint dst_pos, jint dst_len, jint level) {
   (void) cls;
   return with_buffers(env, src, src_cap, src_pos, src_len, dst, dst_cap, dst_pos, dst_len,
-                      level, lz4_compress_op);
+                      level, 0, lz4_compress_op);
 }
 
 JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, decompressBytes)(
@@ -199,7 +226,7 @@ JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, decompressBytes)(
     jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len) {
   (void) cls;
   return with_arrays(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
-                     0, lz4_decompress_op);
+                     0, 0, lz4_decompress_op);
 }
 
 JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, compressBytesCopy)(
@@ -207,7 +234,7 @@ JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, compressBytesCopy)(
     jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len, jint level) {
   (void) cls;
   return with_array_copies(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
-                           level, lz4_compress_op);
+                           level, 0, lz4_compress_op);
 }
 
 JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, decompressBytesCopy)(
@@ -215,7 +242,7 @@ JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, decompressBytesCopy)(
     jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len) {
   (void) cls;
   return with_array_copies(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
-                           0, lz4_decompress_op);
+                           0, 0, lz4_decompress_op);
 }
 
 JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, decompressDirect)(
@@ -223,5 +250,60 @@ JNIEXPORT jint JNICALL HBCN_JNI(Lz4Jni, decompressDirect)(
     jobject dst, jint dst_cap, jint dst_pos, jint dst_len) {
   (void) cls;
   return with_buffers(env, src, src_cap, src_pos, src_len, dst, dst_cap, dst_pos, dst_len,
-                      0, lz4_decompress_op);
+                      0, 0, lz4_decompress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(ZstdJni, maxCompressedLength)(JNIEnv *env, jclass cls,
+                                                              jint src_len) {
+  (void) env;
+  (void) cls;
+  return hbcn_zstd_max_compressed_length(src_len);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(ZstdJni, compressBytes)(
+    JNIEnv *env, jclass cls, jbyteArray src, jint src_cap, jint src_off, jint src_len,
+    jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len, jint level, jint flags) {
+  (void) cls;
+  return with_arrays(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
+                     level, flags, hbcn_zstd_compress);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(ZstdJni, compressBytesCopy)(
+    JNIEnv *env, jclass cls, jbyteArray src, jint src_cap, jint src_off, jint src_len,
+    jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len, jint level, jint flags) {
+  (void) cls;
+  return with_array_copies(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
+                           level, flags, hbcn_zstd_compress);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(ZstdJni, compressDirect)(
+    JNIEnv *env, jclass cls, jobject src, jint src_cap, jint src_pos, jint src_len,
+    jobject dst, jint dst_cap, jint dst_pos, jint dst_len, jint level, jint flags) {
+  (void) cls;
+  return with_buffers(env, src, src_cap, src_pos, src_len, dst, dst_cap, dst_pos, dst_len,
+                      level, flags, hbcn_zstd_compress);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(ZstdJni, decompressBytes)(
+    JNIEnv *env, jclass cls, jbyteArray src, jint src_cap, jint src_off, jint src_len,
+    jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len) {
+  (void) cls;
+  return with_arrays(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
+                     0, 0, zstd_decompress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(ZstdJni, decompressBytesCopy)(
+    JNIEnv *env, jclass cls, jbyteArray src, jint src_cap, jint src_off, jint src_len,
+    jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len) {
+  (void) cls;
+  return with_array_copies(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
+                           0, 0, zstd_decompress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(ZstdJni, decompressDirect)(
+    JNIEnv *env, jclass cls, jobject src, jint src_cap, jint src_pos, jint src_len,
+    jobject dst, jint dst_cap, jint dst_pos, jint dst_len) {
+  (void) cls;
+  return with_buffers(env, src, src_cap, src_pos, src_len, dst, dst_cap, dst_pos, dst_len,
+                      0, 0, zstd_decompress_op);
 }

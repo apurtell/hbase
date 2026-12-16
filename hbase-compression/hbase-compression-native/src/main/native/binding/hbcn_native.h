@@ -45,7 +45,7 @@ extern "C" {
 #define HBCN_ERR_TOO_LARGE      (-3) /* input larger than the codec accepts */
 #define HBCN_ERR_DST_TOO_SMALL  (-4) /* compressed output did not fit */
 #define HBCN_ERR_MALFORMED      (-5) /* corrupt or truncated input, or output larger than dst */
-#define HBCN_ERR_LEVEL          (-6) /* compression level out of range */
+#define HBCN_ERR_LEVEL          (-6) /* compression level or parameter out of range */
 #define HBCN_ERR_INTERNAL       (-7) /* allocation failure or other internal error */
 #define HBCN_ERR_OVERLAP        (-8) /* source and destination regions overlap */
 

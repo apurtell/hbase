@@ -64,8 +64,10 @@ case "$(uname -s)" in
     check_exports "${syms}" ""
     needed="$(readelf -dW "${lib}" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
     say "needed: $(echo ${needed})"
+    # libpthread.so.0: the C library before glibc 2.34 keeps thread-specific
+    # data there; every JVM has it loaded.
     for n in ${needed}; do
-      if [[ ! "${n}" =~ ^(libc\.so\.6|libm\.so\.6|ld-linux-[a-z0-9_-]+\.so\.[0-9]+)$ ]]; then
+      if [[ ! "${n}" =~ ^(libc\.so\.6|libm\.so\.6|libpthread\.so\.0|ld-linux-[a-z0-9_-]+\.so\.[0-9]+)$ ]]; then
         fail "unexpected needed library ${n}"
       fi
     done

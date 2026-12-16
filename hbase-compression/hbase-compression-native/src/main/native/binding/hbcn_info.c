@@ -18,6 +18,7 @@
 #include "hbcn_native.h"
 
 #include "lz4.h"
+#include "zstd.h"
 
 #ifndef HBCN_BUILD_ID
 #  error "HBCN_BUILD_ID must be defined by the build"
@@ -28,5 +29,5 @@ const char *hbcn_build_id(void) {
 }
 
 const char *hbcn_build_info(void) {
-  return "build " HBCN_BUILD_ID "; lz4 " LZ4_VERSION_STRING;
+  return "build " HBCN_BUILD_ID "; lz4 " LZ4_VERSION_STRING "; zstd " ZSTD_VERSION_STRING;
 }

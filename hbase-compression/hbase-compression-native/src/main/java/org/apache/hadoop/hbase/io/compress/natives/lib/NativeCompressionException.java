@@ -39,7 +39,7 @@ public class NativeCompressionException extends RuntimeException {
   public static final int ERR_DST_TOO_SMALL = -4;
   /** The input was corrupt or truncated, or decompressed to more than the destination range. */
   public static final int ERR_MALFORMED = -5;
-  /** The compression level was out of range. */
+  /** The compression level, or another compression parameter, was out of range. */
   public static final int ERR_LEVEL = -6;
   /** An allocation failed or another internal error occurred. */
   public static final int ERR_INTERNAL = -7;
@@ -77,7 +77,7 @@ public class NativeCompressionException extends RuntimeException {
       case ERR_MALFORMED:
         return "malformed input";
       case ERR_LEVEL:
-        return "level out of range";
+        return "level or parameter out of range";
       case ERR_INTERNAL:
         return "internal error";
       case ERR_OVERLAP:
