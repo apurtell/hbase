@@ -33,6 +33,7 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.EnumSet;
 import org.apache.hadoop.hbase.io.compress.natives.lib.jni.LibraryJni;
+import org.apache.hadoop.hbase.io.compress.natives.lib.jni.ZstdJniKernel;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,12 @@ public class TestNativeCompressionLibrary {
       } catch (IllegalStateException expected) {
         assertTrue(expected.getMessage().contains("unavailable"));
       }
+      try {
+        NativeCompressionLibrary.zstd(3, false);
+        fail("zstd() must throw when the library is unavailable");
+      } catch (IllegalStateException expected) {
+        assertTrue(expected.getMessage().contains("unavailable"));
+      }
     }
   }
 
@@ -73,12 +80,15 @@ public class TestNativeCompressionLibrary {
     assertTrue(info.contains("build " + NativeCompressionLibrary.getBuildId()), info);
     assertTrue(info.contains("abi " + LibraryJni.ABI_VERSION), info);
     assertTrue(info.contains("lz4 1.11.1"), info);
+    assertTrue(info.contains("zstd 1.6.0"), info);
     assertTrue(info.contains(NativeCompressionLibrary.NATIVE_RESOURCE_DIR)
       || System.getProperty(NativeCompressionLibrary.PATH_PROPERTY) != null, info);
     assertNotNull(NativeCompressionLibrary.getPlatform());
     // Kernels are shared, immutable instances.
     assertTrue(NativeCompressionLibrary.lz4() == NativeCompressionLibrary.lz4());
     assertEquals(16, NativeCompressionLibrary.lz4().maxCompressedLength(0));
+    assertEquals(ZstdJniKernel.MAX_INPUT_SIZE + (ZstdJniKernel.MAX_INPUT_SIZE >>> 8),
+      NativeCompressionLibrary.zstd(3, false).maxCompressedLength(ZstdJniKernel.MAX_INPUT_SIZE));
   }
 
   /**
