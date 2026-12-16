@@ -28,7 +28,7 @@
   </parent>
   <artifactId>hbase-compression-java</artifactId>
   <name>Apache HBase - Compression - Java</name>
-  <description>Pure Java compression support using Aircompressor codecs</description>
+  <description>Compression codecs written in Java: Snappy, LZ4, LZO, Zstandard, Brotli and BZip2</description>
   <dependencies>
     <!-- Intra-project dependencies -->
     <dependency>
