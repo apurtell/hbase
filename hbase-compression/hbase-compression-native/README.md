@@ -149,19 +149,20 @@ thread-specific data) and on any C++ runtime symbol.
 the library from the jar to a uniquely named file under `java.io.tmpdir` (or
 `-Dorg.apache.hadoop.hbase.io.compress.natives.library.workdir`), checks its SHA-256 against the
 manifest, loads it, deletes the file, checks the library's ABI version and build id, and runs
-LZ4 and Zstandard round trips. `-Dorg.apache.hadoop.hbase.io.compress.natives.library.path` loads an
+LZ4, Zstandard and Snappy round trips. `-Dorg.apache.hadoop.hbase.io.compress.natives.library.path` loads an
 operator-installed library instead; `-Dorg.apache.hadoop.hbase.io.compress.natives.library.disabled=true`
 turns loading off. Failures are reported through `getUnavailableReason()`, never thrown or logged.
 
 ## Codecs
 
-`Lz4NativeCodec` and `ZstdNativeCodec`, in `org.apache.hadoop.hbase.io.compress.natives`, extend
-the Java codecs of hbase-compression-java and keep their formats, framing, streams, limits and
-settings; only the kernels differ. Configure one as the codec of its algorithm
-(`hbase.io.compress.lz4.codec`, `hbase.io.compress.zstd.codec`) to use it. `NativeKernels` holds
-the settings both share: `hbase.io.compress.native.compress` and `.decompress` choose the native
-or Java kernel per direction, and `hbase.io.compress.native.required` makes an unavailable library
-an error rather than a fallback to the Java kernels.
+`Lz4NativeCodec`, `ZstdNativeCodec` and `SnappyNativeCodec`, in
+`org.apache.hadoop.hbase.io.compress.natives`, extend the Java codecs of hbase-compression-java and
+keep their formats, framing, streams, limits and settings; only the kernels differ. Configure one as
+the codec of its algorithm (`hbase.io.compress.lz4.codec`, `hbase.io.compress.zstd.codec`,
+`hbase.io.compress.snappy.codec`) to use it. `NativeKernels` holds the settings they share:
+`hbase.io.compress.native.compress` and `.decompress` choose the native or Java kernel per
+direction, and `hbase.io.compress.native.required` makes an unavailable library an error rather than
+a fallback to the Java kernels.
 
 `ZstdNativeCodec` compresses at the configured level with the level's own parameters, those of the
 reference implementation: `hbase.io.compress.zstd.tuning` does not apply to the native kernel,
@@ -170,6 +171,12 @@ but is the same format, read by the Java, zstd-jni and Hadoop codecs, and it rea
 frame format it writes one frame per buffer of data. The library keeps one Zstandard compression
 and one decompression context per thread, freed when the thread exits; a compression context keeps
 the working memory of the largest level and input compressed on its thread.
+
+`SnappyNativeCodec` uses the library's own Snappy block encoder and decoder
+(`src/main/native/snappy/`), written from the format with the Java kernels as the reference. Its
+output is valid Snappy, read by the Java, snappy-java and Hadoop codecs, though not necessarily byte
+for byte that of the Java encoder; it reads their output, and refuses exactly the blocks the Java
+decoder refuses. The library keeps the encoder's 32 KiB hash table per thread.
 
 ## Updating a vendored library
 
