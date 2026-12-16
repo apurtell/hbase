@@ -114,7 +114,8 @@ endif()
 # as a report, never as errors.
 set(HBCN_PROJECT_COMPILE_OPTIONS -Wshadow -Wstrict-prototypes -Werror)
 
-# Verifies the pristine vendored tree of lib against vendor/<lib>.sha256.
+# Verifies the pristine vendored tree of lib against vendor/<lib>.sha256. Paths
+# in the manifest are relative to vendor/<lib> and may name subdirectories.
 function(hbcn_verify_vendored lib)
   set(manifest "${HBCN_VENDOR_DIR}/${lib}.sha256")
   if(NOT EXISTS "${manifest}")
@@ -143,7 +144,8 @@ function(hbcn_verify_vendored lib)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
     math(EXPR count "${count} + 1")
   endforeach()
-  file(GLOB present RELATIVE "${HBCN_VENDOR_DIR}/${lib}" "${HBCN_VENDOR_DIR}/${lib}/*")
+  file(GLOB_RECURSE present LIST_DIRECTORIES false RELATIVE "${HBCN_VENDOR_DIR}/${lib}"
+       "${HBCN_VENDOR_DIR}/${lib}/*")
   list(LENGTH present npresent)
   if(NOT npresent EQUAL count)
     message(FATAL_ERROR "${HBCN_VENDOR_DIR}/${lib} holds ${npresent} files, ${manifest} lists ${count}")
@@ -183,7 +185,7 @@ function(hbcn_prepare_vendored lib out)
     get_filename_component(name "${p}" NAME)
     message(STATUS "Patched ${lib}: ${name}")
   endforeach()
-  file(GLOB leftovers "${dest}/*.orig" "${dest}/*.rej")
+  file(GLOB_RECURSE leftovers "${dest}/*.orig" "${dest}/*.rej")
   if(leftovers)
     message(FATAL_ERROR "Patching ${lib} left ${leftovers}: the patches must apply exactly")
   endif()
