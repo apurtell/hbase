@@ -193,6 +193,7 @@
                 <bundled_logo>${license.bundles.logo}</bundled_logo>
                 <bundled_bootstrap>${license.bundles.bootstrap}</bundled_bootstrap>
                 <bundled_lz4>true</bundled_lz4>
+                <bundled_zstd_native>true</bundled_zstd_native>
               </properties>
               <resourceBundles>
                 <resourceBundle>${project.groupId}:hbase-resource-bundle:${project.version}</resourceBundle>

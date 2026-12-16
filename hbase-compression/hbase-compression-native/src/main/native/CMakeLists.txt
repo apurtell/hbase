@@ -55,6 +55,7 @@ message(STATUS "Platform ${HBCN_PLATFORM}; build id ${HBCN_BUILD_ID}")
 # The pristine vendored tree, checked against its manifest, with the patch
 # series applied, in the build tree.
 hbcn_prepare_vendored(lz4 HBCN_LZ4_DIR)
+hbcn_prepare_vendored(zstd HBCN_ZSTD_DIR)
 
 enable_testing()
 
@@ -64,6 +65,34 @@ hbcn_add_vendored_library(hbcn_lz4_vendor
   SOURCES "${HBCN_LZ4_DIR}/lz4.c" "${HBCN_LZ4_DIR}/lz4hc.c"
   DEFINES LZ4LIB_VISIBILITY=
   INCLUDES "${HBCN_LZ4_DIR}")
+
+# Vendored Zstandard: one-shot and streaming compression and decompression,
+# single-threaded, no dictionary builder, no legacy formats, no tracing hooks.
+# The visibility macros are emptied so the API follows -fvisibility=hidden.
+set(HBCN_ZSTD_DEFINES ZSTDLIB_VISIBLE= ZSTDERRORLIB_VISIBLE= ZSTD_LEGACY_SUPPORT=0
+    ZSTD_TRACE=0 XXH_NAMESPACE=ZSTD_)
+set(HBCN_ZSTD_SOURCES)
+foreach(f common/debug.c common/entropy_common.c common/error_private.c
+          common/fse_decompress.c common/xxhash.c common/zstd_common.c
+          compress/fse_compress.c compress/hist.c compress/huf_compress.c
+          compress/zstd_compress.c compress/zstd_compress_literals.c
+          compress/zstd_compress_sequences.c compress/zstd_compress_superblock.c
+          compress/zstd_double_fast.c compress/zstd_fast.c compress/zstd_lazy.c
+          compress/zstd_ldm.c compress/zstd_opt.c compress/zstd_preSplit.c
+          decompress/huf_decompress.c decompress/zstd_ddict.c
+          decompress/zstd_decompress.c decompress/zstd_decompress_block.c)
+  list(APPEND HBCN_ZSTD_SOURCES "${HBCN_ZSTD_DIR}/${f}")
+endforeach()
+# Upstream's x86-64 Huffman decoder in assembly, for x86-64 builds (it
+# preprocesses to nothing for other architectures).
+if(HBCN_PLATFORM MATCHES "x86_64$" OR HBCN_PLATFORM STREQUAL "osx-universal")
+  enable_language(ASM)
+  list(APPEND HBCN_ZSTD_SOURCES "${HBCN_ZSTD_DIR}/decompress/huf_decompress_amd64.S")
+endif()
+hbcn_add_vendored_library(hbcn_zstd_vendor
+  SOURCES ${HBCN_ZSTD_SOURCES}
+  DEFINES ${HBCN_ZSTD_DEFINES}
+  INCLUDES "${HBCN_ZSTD_DIR}")
 
 # Plain C core: callable without a JVM, used by the JNI layer and the tests.
 # lz4/ holds the HBase-owned LZ4 block compressor; the vendored library
@@ -87,7 +116,7 @@ if(NOT HBCN_SANITIZE)
   hbcn_project_target(hbcn_jni)
   # The library name must match NativeCompressionLibrary.LIBRARY_NAME.
   hbcn_add_jni_library(hbase_compression_native
-    OBJECTS hbcn_jni hbcn_core hbcn_lz4_vendor)
+    OBJECTS hbcn_jni hbcn_core hbcn_lz4_vendor hbcn_zstd_vendor)
 endif()
 
 # Unit tests of the C entry points, linked statically with the core.
@@ -106,3 +135,4 @@ if(HBCN_SANITIZE)
   set_tests_properties(lz4-unit PROPERTIES ENVIRONMENT
     "ASAN_OPTIONS=${asan_options};UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 endif()
+
