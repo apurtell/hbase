@@ -75,9 +75,10 @@ final class SnappyLoopArrayDecompressor implements SnappyRawArrayDecompressor {
         throw new MalformedInputException(ip - inputOffset, "Input is truncated");
       }
       int b = input[ip++];
-      if (shift == 28 && (b & 0x80) != 0) {
+      if (shift == 28 && (b & 0xf0) != 0) {
+        // The fifth byte holds bits 28 to 31: anything above its low four bits does not fit
         throw new MalformedInputException(ip - inputOffset,
-          "last byte of compressed length int has high bit set");
+          "compressed length does not fit in 32 bits");
       }
       expected |= (b & 0x7f) << shift;
       if ((b & 0x80) == 0) {

@@ -135,10 +135,10 @@ static const int8_t DECREMENT_64[8] = { 0, 0, 0, -1, 0, 1, 2, 3 };
 
 /*
  * Reads the uncompressed length, a little-endian base 128 varint of at most 5
- * bytes, from [p, end). Like the Java decoder it keeps the low 32 bits of the
- * value (a fifth byte contributes its low four bits), and rejects a fifth byte
- * with its high bit set and a value above INT32_MAX. Returns the position
- * after it, or NULL.
+ * bytes, from [p, end). Like the Java decoder it rejects a value that does not
+ * fit 32 bits (a fifth byte with any bit set above its low four, which hold
+ * bits 28 to 31, the continuation bit included) and a value above INT32_MAX.
+ * Returns the position after it, or NULL.
  */
 static const uint8_t *read_length(const uint8_t *p, const uint8_t *end, uint32_t *length) {
   uint32_t v = 0;
@@ -147,7 +147,7 @@ static const uint8_t *read_length(const uint8_t *p, const uint8_t *end, uint32_t
       return NULL;
     }
     const uint32_t b = *p++;
-    if (shift == 28 && (b & 0x80) != 0) {
+    if (shift == 28 && b > 0x0F) {
       return NULL;
     }
     v |= (b & 0x7F) << shift;

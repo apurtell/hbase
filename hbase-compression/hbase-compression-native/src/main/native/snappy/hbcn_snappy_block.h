@@ -33,8 +33,8 @@
  *
  * The decoder accepts and rejects exactly the blocks HBase's Java decoder does
  * (org.apache.hadoop.hbase.io.compress.pure.lib.snappy): the length must fit
- * a non-negative 32-bit int (a fifth length byte contributes its low four bits
- * and must not have its high bit set), every element must lie within the input
+ * a non-negative 32-bit int (a fifth length byte holds bits 28 to 31 and must
+ * have no other bit set), every element must lie within the input
  * and the declared length, every copy offset must be between 1 and the number
  * of bytes decoded so far, and the elements must decode to exactly the declared
  * length.

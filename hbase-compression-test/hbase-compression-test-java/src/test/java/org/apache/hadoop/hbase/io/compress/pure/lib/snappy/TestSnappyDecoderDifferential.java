@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -657,6 +658,59 @@ public class TestSnappyDecoderDifferential {
     byte[] c = Arrays.copyOf(a, a.length + b.length);
     System.arraycopy(b, 0, c, a.length, b.length);
     return c;
+  }
+
+  // ---- length header
+
+  /**
+   * Every value of a fifth length byte, after four continuation bytes with no payload and with full
+   * payload: 0x00 to 0x07 give a length of 2^28 times it (plus 2^28 - 1), 0x08 to 0x0F a negative
+   * int, and anything above 0x0F, the continuation bit included, a length that does not fit in 32
+   * bits. Every array decoder and the kernel for any kind of memory agree.
+   */
+  @Test
+  public void testFifthLengthByte() throws ReflectiveOperationException {
+    setUp();
+    List<String> problems = new ArrayList<>();
+    for (int prefix : new int[] { 0x80, 0xFF }) {
+      for (int fifth = 0; fifth < 256; fifth++) {
+        Case c = new Case();
+        c.kind = -1;
+        c.block =
+          new byte[] { (byte) prefix, (byte) prefix, (byte) prefix, (byte) prefix, (byte) fifth };
+        c.capacity = 16;
+        c.data = prefix == 0x80 && fifth == 0 ? new byte[0] : null;
+        decode(c, fifth, problems);
+        String want =
+          fifth > 0x0F ? "MalformedInputException: compressed length does not fit in 32 bits"
+            : fifth >= 0x08 ? "MalformedInputException: negative compressed length"
+            : prefix == 0x80 && fifth == 0 ? null
+            : "IllegalArgumentException";
+        String selected = run(1, c, fifth).brief();
+        String kernel = kernelOutcome(c.block, c.capacity);
+        for (String got : new String[] { selected, kernel }) {
+          boolean ok = want == null ? got.equals("returned 0") : got.startsWith(want);
+          if (!ok) {
+            problems.add(String.format("prefix 0x%02x fifth 0x%02x: %s, want %s", prefix, fifth,
+              got, want == null ? "returned 0" : want));
+          }
+        }
+      }
+    }
+    assertTrue(problems.isEmpty(), String.join("\n", problems));
+  }
+
+  /** The outcome of the kernel for any kind of memory, given direct buffers it may not stage. */
+  private static String kernelOutcome(byte[] block, int capacity) {
+    ByteBuffer in = ByteBuffer.allocateDirect(block.length);
+    in.put(block).flip();
+    ByteBuffer out = ByteBuffer.allocateDirect(capacity);
+    try {
+      new SnappyDecompressor(false).decompress(in, out);
+      return "returned " + out.position();
+    } catch (MalformedInputException | IllegalArgumentException e) {
+      return e.getClass().getSimpleName() + ": " + e.getMessage();
+    }
   }
 
   // ---- margins

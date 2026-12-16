@@ -116,8 +116,8 @@ static int32_t oracle_decompress(const uint8_t *in, size_t n, uint8_t *out, size
       return HBCN_SNAPPY_MALFORMED; /* Input is truncated */
     }
     int32_t b = (int8_t) in[ip++];
-    if (shift == 28 && (b & 0x80) != 0) {
-      return HBCN_SNAPPY_MALFORMED;
+    if (shift == 28 && (b & 0xf0) != 0) {
+      return HBCN_SNAPPY_MALFORMED; /* compressed length does not fit in 32 bits */
     }
     expected = (int32_t) ((uint32_t) expected | ((uint32_t) (b & 0x7f) << shift));
     if ((b & 0x80) == 0) {
@@ -431,7 +431,7 @@ static void test_header(void) {
   decode_vector(one, 2, 1, HBCN_SNAPPY_MALFORMED, "literal truncated");
   static const uint8_t cont[] = { 0x80 };
   decode_vector(cont, 1, 10, HBCN_SNAPPY_MALFORMED, "header truncated");
-  /* Five byte lengths: the fifth byte gives bits 28 to 31, its high bit must be clear. */
+  /* Five byte lengths: the fifth byte gives bits 28 to 31 and may have no other bit set. */
   static const uint8_t max[] = { 0xFF, 0xFF, 0xFF, 0xFF, 0x07 };
   CHECK(hbcn_snappy_uncompressed_length(max, 5) == INT32_MAX, "INT32_MAX length");
   decode_vector(max, 5, 1000, HBCN_SNAPPY_DST_TOO_SMALL, "INT32_MAX declared");
@@ -440,10 +440,20 @@ static void test_header(void) {
   decode_vector(neg, 5, 1000, HBCN_SNAPPY_MALFORMED, "length 2^31");
   static const uint8_t hi[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x00 };
   decode_vector(hi, 6, 1000, HBCN_SNAPPY_MALFORMED, "fifth length byte continues");
-  /* As in Java, bits past 31 of the fifth byte are dropped: this declares 0. */
-  static const uint8_t wide[] = { 0x80, 0x80, 0x80, 0x80, 0x10 };
-  CHECK(hbcn_snappy_uncompressed_length(wide, 5) == 0, "fifth byte 0x10");
-  decode_vector(wide, 5, 0, 0, "fifth byte 0x10 declares 0");
+  /* Every fifth byte: 0x00 to 0x07 declare 2^28 times it, 0x08 to 0x0F are negative ints, and
+   * above 0x0F the length does not fit 32 bits. */
+  for (unsigned fifth = 0; fifth < 256; fifth++) {
+    uint8_t v[5] = { 0x80, 0x80, 0x80, 0x80, (uint8_t) fifth };
+    const int64_t want = fifth < 8 ? (int64_t) fifth << 28 : HBCN_SNAPPY_MALFORMED;
+    CHECK(hbcn_snappy_uncompressed_length(v, 5) == want, "fifth length byte 0x%02x", fifth);
+    decode_vector(v, 5, 0, fifth == 0 ? 0 : fifth < 8 ? HBCN_SNAPPY_DST_TOO_SMALL
+                                                     : HBCN_SNAPPY_MALFORMED,
+                  "fifth length byte");
+    v[0] = v[1] = v[2] = v[3] = 0xFF;
+    CHECK(hbcn_snappy_uncompressed_length(v, 5)
+              == (fifth < 8 ? (int64_t) ((fifth << 28) | 0x0FFFFFFF) : HBCN_SNAPPY_MALFORMED),
+          "fifth length byte 0x%02x after 0xFF", fifth);
+  }
   static const uint8_t nonmin[] = { 0x81, 0x00, 0x00, 'y' };
   decode_vector(nonmin, 4, 1, 1, "non-minimal length encoding");
   /* Elements past the declared length, and fewer than declared. */

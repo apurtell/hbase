@@ -274,11 +274,13 @@ public final class SnappyRawDecompressor {
             if ((b & 0x80) != 0) {
               b = getUnsignedByteSafe(compressed, compressedAddress + bytesRead, compressedLimit);
               bytesRead++;
-              result |= (b & 0x7f) << 28;
-              if ((b & 0x80) != 0) {
+              // The fifth byte holds bits 28 to 31: anything above its low four bits does not
+              // fit
+              if ((b & 0xf0) != 0) {
                 throw new MalformedInputException(compressedAddress + bytesRead,
-                  "last byte of compressed length int has high bit set");
+                  "compressed length does not fit in 32 bits");
               }
+              result |= b << 28;
             }
           }
         }
