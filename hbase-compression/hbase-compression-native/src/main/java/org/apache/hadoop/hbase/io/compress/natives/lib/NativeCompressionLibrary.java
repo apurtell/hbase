@@ -21,11 +21,12 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -234,14 +235,14 @@ public final class NativeCompressionLibrary {
     }
     int dot = fileName.lastIndexOf('.');
     String prefix = fileName.substring(0, dot) + "-" + getBuildId() + "-";
-    Path tmp = Files.createTempFile(workdir, prefix, fileName.substring(dot));
-    try {
-      try (InputStream in = getResource(NATIVE_RESOURCE_DIR + resource)) {
-        if (in == null) {
-          return unavailable("resource " + NATIVE_RESOURCE_DIR + resource + " is missing", null);
-        }
-        Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+    Path tmp;
+    try (InputStream in = getResource(NATIVE_RESOURCE_DIR + resource)) {
+      if (in == null) {
+        return unavailable("resource " + NATIVE_RESOURCE_DIR + resource + " is missing", null);
       }
+      tmp = extract(in, workdir, prefix, fileName.substring(dot));
+    }
+    try {
       String actual = sha256(tmp);
       if (!actual.equalsIgnoreCase(expected)) {
         return unavailable(
@@ -254,6 +255,28 @@ public final class NativeCompressionLibrary {
       // The loaded image stays mapped; the file is not needed once System.load returns.
       Files.deleteIfExists(tmp);
     }
+  }
+
+  /**
+   * Copies a library into a new file in the given directory and returns the file. The file is
+   * created under a name of its own, readable and writable by its owner only where the file system
+   * has such permissions, and the library is written into that file, so the file checked and loaded
+   * afterwards is the one created here.
+   */
+  static Path extract(InputStream in, Path workdir, String prefix, String suffix)
+    throws IOException {
+    Path file = Files.createTempFile(workdir, prefix, suffix);
+    try (OutputStream out =
+      Files.newOutputStream(file, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+      byte[] buf = new byte[65536];
+      for (int n; (n = in.read(buf)) >= 0;) {
+        out.write(buf, 0, n);
+      }
+    } catch (IOException | RuntimeException e) {
+      Files.deleteIfExists(file);
+      throw e;
+    }
+    return file;
   }
 
   private static State verifyLoaded(String source) {

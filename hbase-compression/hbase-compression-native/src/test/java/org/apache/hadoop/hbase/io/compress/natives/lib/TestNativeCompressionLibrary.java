@@ -17,6 +17,7 @@
  */
 package org.apache.hadoop.hbase.io.compress.natives.lib;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -24,10 +25,18 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
 import org.apache.hadoop.hbase.io.compress.natives.lib.jni.LibraryJni;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 @Tag(SmallTests.TAG)
 public class TestNativeCompressionLibrary {
@@ -70,6 +79,33 @@ public class TestNativeCompressionLibrary {
     // Kernels are shared, immutable instances.
     assertTrue(NativeCompressionLibrary.lz4() == NativeCompressionLibrary.lz4());
     assertEquals(16, NativeCompressionLibrary.lz4().maxCompressedLength(0));
+  }
+
+  /**
+   * The bundled library is extracted into a file of its own that only its owner can read or write,
+   * the file the loader created under a new name.
+   */
+  @Test
+  public void testExtractedLibraryIsPrivate(@TempDir Path dir) throws IOException {
+    byte[] content = new byte[150_000];
+    for (int i = 0; i < content.length; i++) {
+      content[i] = (byte) (i * 31 + (i >>> 9));
+    }
+    Path file =
+      NativeCompressionLibrary.extract(new ByteArrayInputStream(content), dir, "libtest-", ".so");
+    try {
+      assertEquals(dir, file.getParent());
+      String name = file.getFileName().toString();
+      assertTrue(name.startsWith("libtest-") && name.endsWith(".so"), name);
+      assertArrayEquals(content, Files.readAllBytes(file));
+      PosixFileAttributeView view = Files.getFileAttributeView(file, PosixFileAttributeView.class);
+      if (view != null) {
+        assertEquals(EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+          view.readAttributes().permissions());
+      }
+    } finally {
+      Files.deleteIfExists(file);
+    }
   }
 
   @Test
