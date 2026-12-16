@@ -34,6 +34,7 @@ import org.apache.hadoop.hbase.io.compress.pure.Lz4Codec;
 import org.apache.hadoop.hbase.testclassification.SmallTests;
 import org.apache.hadoop.io.IOUtils;
 import org.apache.hadoop.io.compress.CompressionCodec;
+import org.apache.hadoop.io.compress.CompressionInputStream;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -105,6 +106,43 @@ public class TestLz4NativeCodecConfig {
     assertFalse(javaKernels.isNativeCompress() || javaKernels.isNativeDecompress());
     assertEquals(codec.getCompressorType(), javaKernels.createCompressor().getClass());
     assertEquals(codec.getDecompressorType(), javaKernels.createDecompressor().getClass());
+  }
+
+  /**
+   * The codec reads with the stream of {@link Lz4Codec}, whatever the kernels, and so reports the
+   * end of the data as that stream does: -1 from every read after it, and the same available.
+   */
+  @Test
+  public void testStreamOfTheJavaCodec() throws IOException {
+    byte[] data = new byte[3000];
+    for (int i = 0; i < data.length; i++) {
+      data[i] = (byte) ("lz4 native stream end " + (i / 50)).charAt(i % 22);
+    }
+    Lz4Codec java = new Lz4Codec();
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (OutputStream out = java.createOutputStream(bytes)) {
+      out.write(data);
+    }
+    for (boolean d : new boolean[] { false, true }) {
+      Lz4NativeCodec codec = codec(false, d);
+      try (
+        CompressionInputStream in =
+          codec.createInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+        CompressionInputStream javaIn =
+          java.createInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+        assertEquals(javaIn.getClass(), in.getClass());
+        byte[] result = new byte[data.length];
+        IOUtils.readFully(in, result, 0, result.length);
+        assertArrayEquals(data, result);
+        IOUtils.readFully(javaIn, result, 0, result.length);
+        for (int i = 0; i < 3; i++) {
+          assertEquals(-1, in.read());
+          assertEquals(-1, in.read(result, 0, result.length));
+          assertEquals(javaIn.read(), in.read());
+        }
+        assertEquals(javaIn.available(), in.available());
+      }
+    }
   }
 
   @Test

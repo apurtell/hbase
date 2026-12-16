@@ -38,9 +38,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * Data in the block format is read here, with the codec's decompressor, with the logic of Hadoop's
  * block decompressor stream: the same calls to the decompressor, the same handling of a block of
  * length zero and of the end of the data, and a buffer that starts small and grows to the largest
- * chunk. The four bytes read for detection are the first block length, so detection adds no read
- * and no copy per block, which matters for WAL values, many small blocks read through one
- * long-lived stream. It also checks every length it reads: a block length must be less than
+ * chunk. When the input ends where the next block would start, as it does after the last block of
+ * data read to its end, a read returns -1 without an exception being constructed and caught. The
+ * four bytes read for detection are the first block length, so detection adds no read and no copy
+ * per block, which matters for WAL values, many small blocks read through one long-lived stream. It
+ * also checks every length it reads: a block length must be less than
  * {@link ZstdFormat#MAX_BLOCK_LENGTH}, so that frame format data met after block format data in one
  * stream fails rather than being read as an impossible block, and a chunk length must be at least
  * zero and at most {@link #MAX_CHUNK_LENGTH}, so that a corrupt length cannot make the stream
@@ -208,11 +210,16 @@ final class ZstdDecompressorStream extends CompressionInputStream {
         length = firstLength;
         hasFirstLength = false;
       } else {
+        final long next;
         try {
-          length = rawReadInt();
+          next = BlockDecompressorStreams.readLength(in);
         } catch (EOFException e) {
           return -1;
         }
+        if (next == BlockDecompressorStreams.END_OF_INPUT) {
+          return -1;
+        }
+        length = (int) next;
       }
       startBlock(length);
       if (length == 0) {
@@ -236,6 +243,10 @@ final class ZstdDecompressorStream extends CompressionInputStream {
           eof = true;
           return -1;
         }
+        if (m < 0) {
+          eof = true;
+          return -1;
+        }
         decompressor.setInput(buffer, 0, m);
       }
     }
@@ -243,9 +254,16 @@ final class ZstdDecompressorStream extends CompressionInputStream {
     return n;
   }
 
-  /** Block format: reads the next chunk into the buffer and returns its length. */
+  /**
+   * Block format: reads the next chunk into the buffer and returns its length, or -1 if the input
+   * ends before the chunk's length.
+   */
   private int readChunk() throws IOException {
-    int len = rawReadInt();
+    final long next = BlockDecompressorStreams.readLength(in);
+    if (next == BlockDecompressorStreams.END_OF_INPUT) {
+      return -1;
+    }
+    final int len = (int) next;
     if (len < 0 || len > maxChunkLength) {
       throw new IOException("Invalid Zstandard compressed chunk length " + len
         + (len > 0 && maxChunkLength < MAX_CHUNK_LENGTH
@@ -261,17 +279,6 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   /** The capacity of the block format chunk buffer, which tests use to check memory use. */
   int chunkBufferCapacity() {
     return buffer == null ? 0 : buffer.length;
-  }
-
-  private int rawReadInt() throws IOException {
-    int b1 = in.read();
-    int b2 = in.read();
-    int b3 = in.read();
-    int b4 = in.read();
-    if ((b1 | b2 | b3 | b4) < 0) {
-      throw new EOFException();
-    }
-    return (b1 << 24) | (b2 << 16) | (b3 << 8) | b4;
   }
 
   @Override
