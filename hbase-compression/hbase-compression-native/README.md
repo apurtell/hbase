@@ -21,7 +21,9 @@ limitations under the License.
 Native compression kernels compiled from vendored upstream sources and HBase-owned C sources, and
 the JNI binding that loads them. The library holds LZ4: the block format, with fast and HC
 compression and bounded decompression. Fast compression is HBase's own block compressor
-(`src/main/native/lz4/`); HC compression and decompression are the vendored LZ4 library.
+(`src/main/native/lz4/`); HC compression and decompression are the vendored LZ4 library. It also
+holds Zstandard: one-shot compression of a frame at every level, and bounded one-shot
+decompression of frames.
 
 Without the `native` profile the module builds a jar with the Java classes only, and
 `NativeCompressionLibrary.isAvailable()` returns false with a reason. Nothing needs a C toolchain
@@ -41,7 +43,7 @@ unless the profile is on.
 | `src/main/native/test/` | C unit tests (ctest) |
 | `src/main/native/package-libraries.sh` | Bundles the libraries into the jar with their SHA-256 manifest |
 | `src/main/java/org/apache/hadoop/hbase/io/compress/natives/lib/` | `BlockKernel`, the loader `NativeCompressionLibrary`, `NativeCompressionException` |
-| `src/main/java/.../natives/lib/jni/` | JNI entry points and the `Lz4JniKernel` implementation |
+| `src/main/java/.../natives/lib/jni/` | JNI entry points and the `Lz4JniKernel` and `ZstdJniKernel` implementations |
 | `dev-support/native-compression/` (repository root) | Container build of the Linux library |
 
 ## Building
@@ -120,19 +122,22 @@ below the ceiling). The audit fails the build if a newer version is ever referen
 `.symver` pinning is needed.
 
 The libraries are C only: no C++ is compiled into them, and the audit fails on any needed library
-other than the C library and on any C++ runtime symbol.
+other than the C library (with `libpthread`, where C libraries before glibc 2.34 keep
+thread-specific data) and on any C++ runtime symbol.
 
 ## Symbols and hardening
 
-- Everything is compiled with `-fvisibility=hidden`; `LZ4LIB_VISIBILITY` is emptied so the LZ4
-  API is hidden too. The link uses a version script (Linux) or an exported symbols list (macOS)
+- Everything is compiled with `-fvisibility=hidden`; `LZ4LIB_VISIBILITY`, `ZSTDLIB_VISIBLE` and
+  `ZSTDERRORLIB_VISIBLE` are emptied so the LZ4 and Zstandard APIs are hidden too. The link uses a version script (Linux) or an exported symbols list (macOS)
   that admits only `Java_org_apache_hadoop_hbase_io_compress_natives_*`.
 - The export audit (`src/main/native/cmake/export-audit.sh`) fails the build on any other exported
-  symbol; on Linux also on a needed library other than `libc`, `libm` or the dynamic loader, a
+  symbol; on Linux also on a needed library other than `libc`, `libm`, `libpthread` or the
+  dynamic loader, a
   `GLIBC_` version above the ceiling, a missing `GNU_RELRO` or `BIND_NOW`, an executable stack or
   text relocations; on macOS on a linked library other than `libSystem`. It writes
   `target/native/out/<platform>/export-audit.txt`.
-- Flags: `-O3` (as upstream LZ4 builds), `-fstack-protector-strong`, `-fstack-clash-protection`
+- Flags: `-O3` (as upstream LZ4 builds; with GCC on aarch64, Zstandard's
+  `zstd_decompress_block.c` at `-O2`, which decodes faster there), `-fstack-protector-strong`, `-fstack-clash-protection`
   (where supported), `-D_FORTIFY_SOURCE=2`, `-fPIC`, `-mbranch-protection=standard` (aarch64),
   `-fcf-protection=full` (x86-64), `-Wformat -Werror=format-security`, and on Linux
   `-z relro -z now -z noexecstack --exclude-libs,ALL -static-libgcc`. The module's own C code also
@@ -143,10 +148,28 @@ other than the C library and on any C++ runtime symbol.
 `NativeCompressionLibrary` loads once per class loader: it picks the platform directory, extracts
 the library from the jar to a uniquely named file under `java.io.tmpdir` (or
 `-Dorg.apache.hadoop.hbase.io.compress.natives.library.workdir`), checks its SHA-256 against the
-manifest, loads it, deletes the file, checks the library's ABI version and build id, and runs an
-LZ4 round trip. `-Dorg.apache.hadoop.hbase.io.compress.natives.library.path` loads an
+manifest, loads it, deletes the file, checks the library's ABI version and build id, and runs
+LZ4 and Zstandard round trips. `-Dorg.apache.hadoop.hbase.io.compress.natives.library.path` loads an
 operator-installed library instead; `-Dorg.apache.hadoop.hbase.io.compress.natives.library.disabled=true`
 turns loading off. Failures are reported through `getUnavailableReason()`, never thrown or logged.
+
+## Codecs
+
+`Lz4NativeCodec` and `ZstdNativeCodec`, in `org.apache.hadoop.hbase.io.compress.natives`, extend
+the Java codecs of hbase-compression-java and keep their formats, framing, streams, limits and
+settings; only the kernels differ. Configure one as the codec of its algorithm
+(`hbase.io.compress.lz4.codec`, `hbase.io.compress.zstd.codec`) to use it. `NativeKernels` holds
+the settings both share: `hbase.io.compress.native.compress` and `.decompress` choose the native
+or Java kernel per direction, and `hbase.io.compress.native.required` makes an unavailable library
+an error rather than a fallback to the Java kernels.
+
+`ZstdNativeCodec` compresses at the configured level with the level's own parameters, those of the
+reference implementation: `hbase.io.compress.zstd.tuning` does not apply to the native kernel,
+only to the Java kernel it falls back to. Its output is not byte for byte that of the Java codec
+but is the same format, read by the Java, zstd-jni and Hadoop codecs, and it reads theirs. In the
+frame format it writes one frame per buffer of data. The library keeps one Zstandard compression
+and one decompression context per thread, freed when the thread exits; a compression context keeps
+the working memory of the largest level and input compressed on its thread.
 
 ## Updating a vendored library
 

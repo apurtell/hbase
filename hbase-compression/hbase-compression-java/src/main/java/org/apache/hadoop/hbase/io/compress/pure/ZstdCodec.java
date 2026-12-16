@@ -17,12 +17,9 @@
  */
 package org.apache.hadoop.hbase.io.compress.pure;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
-import java.util.Arrays;
 import org.apache.hadoop.conf.Configurable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CommonConfigurationKeys;
@@ -339,103 +336,18 @@ public class ZstdCodec implements Configurable, CompressionCodec, ByteBuffDecomp
    * Decompresses one chunk of the block format at a time, as this codec's input streams and
    * Hadoop's block decompressor stream give it, and keeps the decoder this codec's input streams
    * use for the frame format, so that its working memory is reused from stream to stream along with
-   * the decompressor.
+   * the decompressor. See {@link ZstdCodecSupport.KernelDecompressor}.
    */
   @InterfaceAudience.Private
-  public class HadoopZstdDecompressor extends HadoopDecompressor<ZstdDecompressor> {
-
-    private ZstdStreamDecoder streamDecoder;
+  public class HadoopZstdDecompressor extends ZstdCodecSupport.KernelDecompressor {
 
     HadoopZstdDecompressor(ZstdDecompressor decompressor) {
-      super(decompressor, getBufferSize(conf), ZSTD_BUFFER_SIZE_KEY);
+      super(decompressor, getBufferSize(conf));
     }
 
     HadoopZstdDecompressor() {
       this(new ZstdDecompressor());
     }
-
-    @Override
-    int getDecompressedLength(ByteBuffer input) throws IOException {
-      return DecompressedLength.zstd(input);
-    }
-
-    @Override
-    boolean isDecompressedLengthRecorded(ByteBuffer input) throws IOException {
-      boolean[] recorded = new boolean[1];
-      DecompressedLength.zstd(input, recorded);
-      return recorded[0];
-    }
-
-    /**
-     * Decompresses a chunk larger than the output buffer with the frame decoder, into a buffer that
-     * grows with the data decoded. The length is the chunk's content size when its frames record
-     * one, and otherwise counts each compressed block as the largest a block may be, so it can be
-     * far more than the chunk decompresses to; the buffer is never sized by it alone, and never
-     * grows beyond the limit on a chunk, see {@link ChunkLimits}: decoding fails when the data
-     * decoded reaches the limit and more follows. The frame decoder applies the window limit, the
-     * content size and the checksum as it does for the frame format, and holds a window no larger
-     * than the limit.
-     */
-    @Override
-    void decompressLarge(int length) throws IOException {
-      ZstdStreamDecoder decoder = getStreamDecoder();
-      decoder.reset();
-      try {
-        InputStream in = new ByteArrayInputStream(inBuf.array(),
-          inBuf.arrayOffset() + inBuf.position(), inBuf.remaining());
-        final int bound = Math.min(length, maxChunkLength());
-        byte[] out = new byte[(int) Math.min(bound, 2L * outBuf.capacity())];
-        int pos = 0;
-        while (true) {
-          if (pos == out.length && pos < bound) {
-            out = Arrays.copyOf(out, (int) Math.min(bound, 2L * pos));
-          }
-          int n = pos < out.length
-            ? decoder.read(in, out, pos, out.length - pos)
-            : decoder.read(in, new byte[1], 0, 1);
-          if (n < 0) {
-            break;
-          }
-          if (pos == out.length) {
-            if (length > bound) {
-              throw chunkTooLarge(null);
-            }
-            throw new IOException(
-              "Malformed compressed input: decompresses to more than " + length + " bytes");
-          }
-          pos += n;
-        }
-        outBuf = ByteBuffer.wrap(out);
-        outBuf.position(pos);
-      } finally {
-        // Releases the buffers the decoder grew for the chunk beyond what a pooled decompressor
-        // keeps
-        decoder.reset();
-      }
-    }
-
-    /** The decoder for the frame format, created when first needed. */
-    ZstdStreamDecoder getStreamDecoder() {
-      if (streamDecoder == null) {
-        streamDecoder = newStreamDecoder();
-      }
-      return streamDecoder;
-    }
-
-    /**
-     * Prepares for a new stream, as the codec pool does when the decompressor is borrowed and when
-     * it is returned. The frame format decoder releases its buffers beyond
-     * {@link #STREAM_DECODER_RETAINED_BUFFER}, so a pooled decompressor holds little memory however
-     * large the frames it last read.
-     */
-    @Override
-    public void reset() {
-      super.reset();
-      if (streamDecoder != null) {
-        streamDecoder.reset();
-      }
-    }
-
   }
 
   /**

@@ -179,8 +179,8 @@ final class ZstdDecompressorStream extends CompressionInputStream {
   }
 
   private ZstdStreamDecoder frameDecoder() {
-    if (decompressor instanceof ZstdCodec.HadoopZstdDecompressor) {
-      return ((ZstdCodec.HadoopZstdDecompressor) decompressor).getStreamDecoder();
+    if (decompressor instanceof ZstdCodecSupport.KernelDecompressor) {
+      return ((ZstdCodecSupport.KernelDecompressor) decompressor).getStreamDecoder();
     }
     return ZstdCodec.newStreamDecoder();
   }
