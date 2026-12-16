@@ -25,11 +25,14 @@
 #   -DHBCN_SANITIZE=ON        ASan and UBSan build of the C core and tests only
 #   -DHBCN_ZSTD_BENCH=ON      also build the development-only Zstandard kernel
 #                             benchmark (test/bench/zstd_bench.c; Linux, needs dlopen)
+#   -DHBCN_SNAPPY_BENCH=ON    also build the development-only Snappy kernel
+#                             benchmark (test/bench/snappy_bench.c; Linux, needs dlopen)
 
 cmake_minimum_required(VERSION 3.20)
 
 option(HBCN_SANITIZE "ASan and UBSan build of the C core and tests; no JNI library" OFF)
 option(HBCN_ZSTD_BENCH "Build the development-only Zstandard kernel benchmark" OFF)
+option(HBCN_SNAPPY_BENCH "Build the development-only Snappy kernel benchmark" OFF)
 
 # On macOS build a universal library unless told otherwise. A sanitizer build
 # only needs the host architecture.
@@ -186,5 +189,16 @@ if(HBCN_ZSTD_BENCH)
   # Fixed addresses, so that profile samples map to the binary directly.
   if(NOT APPLE)
     target_link_options(zstd_bench PRIVATE -no-pie)
+  endif()
+endif()
+
+if(HBCN_SNAPPY_BENCH)
+  # Development only: never installed, bundled or run by ctest.
+  add_executable(snappy_bench test/bench/snappy_bench.c snappy/hbcn_snappy_decompress.c)
+  target_include_directories(snappy_bench PRIVATE snappy)
+  hbcn_project_target(snappy_bench)
+  target_link_libraries(snappy_bench PRIVATE ${CMAKE_DL_LIBS})
+  if(NOT APPLE)
+    target_link_options(snappy_bench PRIVATE -no-pie)
   endif()
 endif()
