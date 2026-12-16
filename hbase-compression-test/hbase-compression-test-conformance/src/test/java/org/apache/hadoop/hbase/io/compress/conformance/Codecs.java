@@ -86,6 +86,13 @@ public final class Codecs {
       case SNAPPY:
         list.add(java(algo, "SnappyCodec").build());
         list.add(airlift(algo, "SnappyCodec").build());
+        // The Java codec with the kernels of the native library; never the Java fallback, which
+        // would only measure the Java codec again
+        list.add(CodecSpec.builder(algo, "native", NEW, NATIVE + "SnappyNativeCodec")
+          .set("hbase.io.compress.native.required", "true").format(BLOCK + "/snappy")
+          .library("Native codec under test: Snappy from hbase-compression-native, through JNI ("
+            + Environment.hbaseNative() + ")")
+          .unavailableWhen(Codecs::hbaseNativeUnavailable).build());
         list.add(CodecSpec
           .builder(algo, "xerial", EXISTING,
             "org.apache.hadoop.hbase.io.compress.xerial.SnappyCodec")
