@@ -1,0 +1,39 @@
+Subject: Select fast match candidates without a branch on aarch64
+
+The fast match finder reads a candidate from its hash table and, when
+the candidate lies before the window, reads a fixed dummy word instead,
+so that the unpredictable range test costs no branch. On x86-64 the
+selection is written in assembly as a conditional move. Elsewhere it is
+a C conditional, which GCC 11 and 14 compile for aarch64 into a branch,
+mispredicted often enough to cost about a tenth of level 1 compression
+time on HBase blocks (GCC 8 happens to emit a conditional select). Use
+cmp and csel on aarch64 too. The double fast match finder used at
+levels 3 and 4 selects its candidates the same way.
+
+Compression, cycles per byte, Graviton 2, GCC 14, one-shot with a reused
+context, median of seven alternating runs, before and after (output is
+unchanged):
+                                          level 1          level 3
+  64 KiB HFile blocks of key values    11.34  10.19     16.30  14.83
+  64 KiB blocks, FAST_DIFF encoded     13.54  12.03     19.70  17.84
+  RPC cell blocks of about 4 KiB       15.51  15.16     20.48  19.36
+  WAL values, one frame per value      33.76  31.63     41.11  36.91
+---
+--- a/compress/zstd_compress_internal.h
++++ b/compress/zstd_compress_internal.h
+@@ -667,6 +667,15 @@
+         : "r"(index), "r"(lowLimit), "r"(backup)
+         );
+     return candidate;
++#elif defined(__GNUC__) && defined(__aarch64__)
++    __asm__ (
++        "cmp %w1, %w2\n"
++        "csel %0, %0, %3, hs\n"
++        : "+r"(candidate)
++        : "r"(index), "r"(lowLimit), "r"(backup)
++        : "cc"
++        );
++    return candidate;
+ #else
+     return index >= lowLimit ? candidate : backup;
+ #endif
