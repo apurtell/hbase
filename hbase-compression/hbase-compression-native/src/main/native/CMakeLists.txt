@@ -23,10 +23,13 @@
 #   -DHBCN_GLIBC_MAX=<ver>    GLIBC_ symbol version ceiling for the audit
 #   -DHBCN_PATCH_DIR=<dir>    patch series (default: ../patches)
 #   -DHBCN_SANITIZE=ON        ASan and UBSan build of the C core and tests only
+#   -DHBCN_ZSTD_BENCH=ON      also build the development-only Zstandard kernel
+#                             benchmark (test/bench/zstd_bench.c; Linux, needs dlopen)
 
 cmake_minimum_required(VERSION 3.20)
 
 option(HBCN_SANITIZE "ASan and UBSan build of the C core and tests; no JNI library" OFF)
+option(HBCN_ZSTD_BENCH "Build the development-only Zstandard kernel benchmark" OFF)
 
 # On macOS build a universal library unless told otherwise. A sanitizer build
 # only needs the host architecture.
@@ -136,3 +139,15 @@ if(HBCN_SANITIZE)
     "ASAN_OPTIONS=${asan_options};UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 endif()
 
+if(HBCN_ZSTD_BENCH)
+  # Development only: never installed, bundled or run by ctest.
+  add_executable(zstd_bench test/bench/zstd_bench.c $<TARGET_OBJECTS:hbcn_zstd_vendor>)
+  target_include_directories(zstd_bench PRIVATE "${HBCN_ZSTD_DIR}")
+  target_compile_definitions(zstd_bench PRIVATE ${HBCN_ZSTD_DEFINES})
+  hbcn_project_target(zstd_bench)
+  target_link_libraries(zstd_bench PRIVATE ${CMAKE_DL_LIBS})
+  # Fixed addresses, so that profile samples map to the binary directly.
+  if(NOT APPLE)
+    target_link_options(zstd_bench PRIVATE -no-pie)
+  endif()
+endif()
