@@ -186,7 +186,8 @@ public final class BenchmarkRunner {
       // Hadoop has no Brotli codec
       return false;
     }
-    if (impl.isNative() && impl.codecClassName(algo) == null) {
+    if (impl.isNative() && (impl.codecClassName(algo) == null || algo.isTuned())) {
+      // The native Zstandard kernel takes no tuning
       return false;
     }
     if (impl.isKernelOnly()) {

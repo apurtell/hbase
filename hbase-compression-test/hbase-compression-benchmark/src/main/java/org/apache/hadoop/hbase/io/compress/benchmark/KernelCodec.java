@@ -41,6 +41,8 @@ import org.apache.hadoop.hbase.io.compress.natives.lib.BlockKernel;
 import org.apache.hadoop.hbase.io.compress.natives.lib.NativeCompressionLibrary;
 import org.apache.hadoop.hbase.io.compress.natives.lz4.Lz4NativeCompressor;
 import org.apache.hadoop.hbase.io.compress.natives.lz4.Lz4NativeDecompressor;
+import org.apache.hadoop.hbase.io.compress.natives.zstd.ZstdNativeCompressor;
+import org.apache.hadoop.hbase.io.compress.natives.zstd.ZstdNativeDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Decompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliDecompressor;
@@ -134,17 +136,18 @@ public abstract class KernelCodec {
         if (algo.getAlgorithm() == Compression.Algorithm.LZ4) {
           // The JNI kernel of hbase-compression-native, not the lz4-java kernel of this class
           NativeCompressionLibrary.lz4(); // loads the library, or fails with the reason
-          // Named in full: Lz4JniKernel in this class is the lz4-java kernel
-          org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.ArrayAccess access =
-            impl.nativeArrayAccess() == null
-              ? org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel
-                .defaultArrayAccess()
-              : org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.ArrayAccess
-                .valueOf(impl.nativeArrayAccess().toUpperCase(Locale.ROOT));
-          BlockKernel k =
-            org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.fast(access);
+          BlockKernel k = org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel
+            .fast(nativeArrayAccess(impl));
           JavaKernel kernel =
             new JavaKernel(new Lz4NativeCompressor(k), new Lz4NativeDecompressor(k), true);
+          return impl == Impl.NATIVE_DIRECT ? new DirectJavaKernel(kernel) : kernel;
+        }
+        if (algo.isZstd() && !algo.isTuned()) {
+          NativeCompressionLibrary.zstd(algo.getLevel(), false); // loads the library, or fails
+          BlockKernel k = org.apache.hadoop.hbase.io.compress.natives.lib.jni.ZstdJniKernel
+            .of(algo.getLevel(), false, nativeArrayAccess(impl));
+          JavaKernel kernel =
+            new JavaKernel(new ZstdNativeCompressor(k), new ZstdNativeDecompressor(k), true);
           return impl == Impl.NATIVE_DIRECT ? new DirectJavaKernel(kernel) : kernel;
         }
         break;
@@ -166,6 +169,16 @@ public abstract class KernelCodec {
         break;
     }
     throw new UnsupportedOperationException("No " + impl + " kernel for " + algo);
+  }
+
+  /** The JNI binding array access of a native implementation. */
+  private static org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.ArrayAccess
+    nativeArrayAccess(Impl impl) {
+    // Named in full: Lz4JniKernel in this class is the lz4-java kernel
+    return impl.nativeArrayAccess() == null
+      ? org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.defaultArrayAccess()
+      : org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel.ArrayAccess
+        .valueOf(impl.nativeArrayAccess().toUpperCase(Locale.ROOT));
   }
 
   private static JavaKernel javaKernel(Algo algo) {
@@ -272,7 +285,7 @@ public abstract class KernelCodec {
       if (compressor instanceof BrotliKernelCompressor) {
         name = compressor.toString();
       }
-      if (compressor instanceof Lz4NativeCompressor) {
+      if (compressor instanceof Lz4NativeCompressor || compressor instanceof ZstdNativeCompressor) {
         // The native adapters name their kernel and its array access
         return compressor.toString();
       }

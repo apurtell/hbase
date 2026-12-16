@@ -67,8 +67,9 @@ public enum Impl {
   JAVA_FROM_HADOOP_STREAM,
   /**
    * The native kernels of hbase-compression-native through JNI, behind HBase's adapters
-   * ({@code Lz4NativeCodec} on the HBase path), with the JNI binding's default array access:
-   * critical array access unless the JVM sets the binding's array access property. LZ4 only.
+   * ({@code Lz4NativeCodec} and {@code ZstdNativeCodec} on the HBase path), with the JNI binding's
+   * default array access: critical array access unless the JVM sets the binding's array access
+   * property. LZ4 and Zstandard, without the Java codec's Zstandard tuning.
    */
   NATIVE,
   /** As {@link #NATIVE}, with the JNI binding copying array regions in native code. */
@@ -178,6 +179,8 @@ public enum Impl {
         switch (algo.getAlgorithm()) {
           case LZ4:
             return "org.apache.hadoop.hbase.io.compress.natives.Lz4NativeCodec";
+          case ZSTD:
+            return "org.apache.hadoop.hbase.io.compress.natives.ZstdNativeCodec";
           default:
             break;
         }
