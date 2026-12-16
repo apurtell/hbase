@@ -54,6 +54,7 @@
 #endif
 
 #include "zstd.h"
+#include "hbcn_zstd.h"
 
 #define MAX_IMPLS 12
 #define MAX_VARIANTS 16
@@ -137,6 +138,49 @@ static void add_ours(void) {
   im->versionString = ZSTD_versionString;
 }
 
+/* The binding's C core, with its per-thread contexts: the cctx and dctx arguments are unused. */
+static size_t core_compress(ZSTD_CCtx *cctx, void *dst, size_t cap, const void *src, size_t len,
+                            int level) {
+  (void) cctx;
+  int32_t n = hbcn_zstd_compress(src, (int64_t) len, 0, (int64_t) len, dst, (int64_t) cap, 0,
+                                 (int64_t) cap, level, 0);
+  return n < 0 ? (size_t) -1 : (size_t) n;
+}
+
+static size_t core_decompress(ZSTD_DCtx *dctx, void *dst, size_t cap, const void *src,
+                              size_t len) {
+  (void) dctx;
+  int32_t n = hbcn_zstd_decompress(src, (int64_t) len, 0, (int64_t) len, dst, (int64_t) cap, 0,
+                                   (int64_t) cap);
+  return n < 0 ? (size_t) -1 : (size_t) n;
+}
+
+/* ZSTD_compress2 with the parameters the binding sets, set again only when the level changes. */
+static int c2_level = -1000000;
+
+static size_t c2_compress(ZSTD_CCtx *cctx, void *dst, size_t cap, const void *src, size_t len,
+                          int level) {
+  if (level != c2_level) {
+    ZSTD_CCtx_reset(cctx, ZSTD_reset_session_and_parameters);
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, level);
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 0);
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_contentSizeFlag, 1);
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_dictIDFlag, 0);
+    c2_level = level;
+  }
+  return ZSTD_compress2(cctx, dst, cap, src, len);
+}
+
+static void add_variant(const char *name, size_t (*c)(ZSTD_CCtx *, void *, size_t, const void *,
+                                                      size_t, int),
+                        size_t (*d)(ZSTD_DCtx *, void *, size_t, const void *, size_t)) {
+  impl_t *im = &impls[nimpls];
+  add_ours();
+  im->name = name;
+  im->compressCCtx = c;
+  im->decompressDCtx = d;
+}
+
 /* name=path; RTLD_LOCAL so each library's calls stay inside it. */
 static void add_ref(const char *spec) {
   const char *eq = strchr(spec, '=');
@@ -173,6 +217,10 @@ static impl_t *find_impl(const char *name) {
   return NULL;
 }
 
+/* Bytes past a 64-byte boundary at which input data starts (--src-shift), and the output. */
+static size_t src_shift;
+static size_t dst_shift;
+
 static unsigned char *read_file(const char *path, size_t *size) {
   FILE *f = fopen(path, "rb");
   if (!f) {
@@ -199,6 +247,15 @@ static void load_class(const char *dir, class_t *c) {
     variant_t *v = &c->v[i];
     snprintf(path, sizeof(path), "%s/%s.%d.bin", dir, c->name, i);
     v->data = read_file(path, &v->size);
+    if (v->data != NULL) {
+      unsigned char *a = NULL;
+      if (posix_memalign((void **) &a, 64, v->size + 64) != 0) {
+        die("out of memory%s", "");
+      }
+      memcpy(a + src_shift, v->data, v->size);
+      free(v->data);
+      v->data = a + src_shift;
+    }
     if (!v->data) {
       break;
     }
@@ -412,6 +469,13 @@ int main(int argc, char **argv) {
   for (int i = 2; i < argc; i++) {
     if (!strcmp(argv[i], "--ref") && i + 1 < argc) {
       add_ref(argv[++i]);
+    } else if (!strcmp(argv[i], "--src-shift") && i + 1 < argc) {
+      src_shift = (size_t) atoi(argv[++i]) % 64;
+    } else if (!strcmp(argv[i], "--dst-shift") && i + 1 < argc) {
+      dst_shift = (size_t) atoi(argv[++i]) % 64;
+    } else if (!strcmp(argv[i], "--core")) {
+      add_variant("core", core_compress, core_decompress);
+      add_variant("c2", c2_compress, ZSTD_decompressDCtx);
     } else if (!strcmp(argv[i], "--class") && i + 1 < argc && nclasses < MAX_CLASSES) {
       snprintf(classes[nclasses++].name, sizeof(classes[0].name), "%s", argv[++i]);
     } else if (!strcmp(argv[i], "--op") && i + 1 < argc && nops < MAX_OPS) {
@@ -475,7 +539,11 @@ int main(int argc, char **argv) {
     }
   }
   scratch_cap = ZSTD_compressBound(maxrec) + 1024;
-  scratch = xmalloc(scratch_cap);
+  unsigned char *sa = NULL;
+  if (posix_memalign((void **) &sa, 64, scratch_cap + 64) != 0) {
+    die("out of memory%s", "");
+  }
+  scratch = sa + dst_shift;
   counters_open();
 
   if (prof_class) {

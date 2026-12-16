@@ -169,11 +169,12 @@ endif()
 
 if(HBCN_ZSTD_BENCH)
   # Development only: never installed, bundled or run by ctest.
-  add_executable(zstd_bench test/bench/zstd_bench.c $<TARGET_OBJECTS:hbcn_zstd_vendor>)
-  target_include_directories(zstd_bench PRIVATE "${HBCN_ZSTD_DIR}")
+  add_executable(zstd_bench test/bench/zstd_bench.c binding/hbcn_zstd.c
+    $<TARGET_OBJECTS:hbcn_zstd_vendor>)
+  target_include_directories(zstd_bench PRIVATE "${HBCN_ZSTD_DIR}" binding)
   target_compile_definitions(zstd_bench PRIVATE ${HBCN_ZSTD_DEFINES})
   hbcn_project_target(zstd_bench)
-  target_link_libraries(zstd_bench PRIVATE ${CMAKE_DL_LIBS})
+  target_link_libraries(zstd_bench PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
   # Fixed addresses, so that profile samples map to the binary directly.
   if(NOT APPLE)
     target_link_options(zstd_bench PRIVATE -no-pie)
