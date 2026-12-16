@@ -41,6 +41,8 @@ import org.apache.hadoop.hbase.io.compress.natives.lib.BlockKernel;
 import org.apache.hadoop.hbase.io.compress.natives.lib.NativeCompressionLibrary;
 import org.apache.hadoop.hbase.io.compress.natives.lz4.Lz4NativeCompressor;
 import org.apache.hadoop.hbase.io.compress.natives.lz4.Lz4NativeDecompressor;
+import org.apache.hadoop.hbase.io.compress.natives.snappy.SnappyNativeCompressor;
+import org.apache.hadoop.hbase.io.compress.natives.snappy.SnappyNativeDecompressor;
 import org.apache.hadoop.hbase.io.compress.natives.zstd.ZstdNativeCompressor;
 import org.apache.hadoop.hbase.io.compress.natives.zstd.ZstdNativeDecompressor;
 import org.apache.hadoop.hbase.io.compress.pure.lib.Compressor;
@@ -140,6 +142,15 @@ public abstract class KernelCodec {
             .fast(nativeArrayAccess(impl));
           JavaKernel kernel =
             new JavaKernel(new Lz4NativeCompressor(k), new Lz4NativeDecompressor(k), true);
+          return impl == Impl.NATIVE_DIRECT ? new DirectJavaKernel(kernel) : kernel;
+        }
+        if (algo.getAlgorithm() == Compression.Algorithm.SNAPPY) {
+          // The JNI kernel of hbase-compression-native, not the snappy-java kernel of this class
+          NativeCompressionLibrary.snappy(); // loads the library, or fails with the reason
+          BlockKernel k = org.apache.hadoop.hbase.io.compress.natives.lib.jni.SnappyJniKernel
+            .get(nativeArrayAccess(impl));
+          JavaKernel kernel =
+            new JavaKernel(new SnappyNativeCompressor(k), new SnappyNativeDecompressor(k), true);
           return impl == Impl.NATIVE_DIRECT ? new DirectJavaKernel(kernel) : kernel;
         }
         if (algo.isZstd() && !algo.isTuned()) {
@@ -285,7 +296,10 @@ public abstract class KernelCodec {
       if (compressor instanceof BrotliKernelCompressor) {
         name = compressor.toString();
       }
-      if (compressor instanceof Lz4NativeCompressor || compressor instanceof ZstdNativeCompressor) {
+      if (
+        compressor instanceof Lz4NativeCompressor || compressor instanceof ZstdNativeCompressor
+          || compressor instanceof SnappyNativeCompressor
+      ) {
         // The native adapters name their kernel and its array access
         return compressor.toString();
       }
