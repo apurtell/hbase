@@ -107,13 +107,15 @@ endif()
 
 # Plain C core: callable without a JVM, used by the JNI layer and the tests.
 # lz4/ holds the HBase-owned LZ4 block compressor; the vendored library
-# provides the decoder and the HC compressor.
+# provides the decoder and the HC compressor. snappy/ holds the HBase-owned
+# Snappy block decoder.
 # The Zstandard binding keeps its contexts per thread under a pthread key.
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
 add_library(hbcn_core OBJECT binding/hbcn_lz4.c binding/hbcn_zstd.c binding/hbcn_info.c
-            lz4/hbcn_lz4_block.c)
-target_include_directories(hbcn_core PUBLIC binding lz4 "${HBCN_LZ4_DIR}" "${HBCN_ZSTD_DIR}")
+            lz4/hbcn_lz4_block.c snappy/hbcn_snappy_decompress.c)
+target_include_directories(hbcn_core PUBLIC binding lz4 snappy "${HBCN_LZ4_DIR}"
+                           "${HBCN_ZSTD_DIR}")
 target_compile_definitions(hbcn_core PRIVATE "HBCN_BUILD_ID=\"${HBCN_BUILD_ID}\"" LZ4LIB_VISIBILITY=
                            ${HBCN_ZSTD_DEFINES})
 target_link_libraries(hbcn_core PUBLIC Threads::Threads)
@@ -156,6 +158,12 @@ target_compile_definitions(test_zstd PRIVATE ${HBCN_ZSTD_DEFINES})
 target_link_libraries(test_zstd PRIVATE Threads::Threads)
 hbcn_project_target(test_zstd)
 add_test(NAME zstd-unit COMMAND test_zstd)
+
+# Tests of the Snappy block decoder against a port of the Java decoder.
+add_executable(test_snappy test/test_snappy.c snappy/hbcn_snappy_decompress.c)
+target_include_directories(test_snappy PRIVATE snappy)
+hbcn_project_target(test_snappy)
+add_test(NAME snappy-unit COMMAND test_snappy)
 if(HBCN_SANITIZE)
   # LeakSanitizer is not supported on macOS.
   if(APPLE)
@@ -163,7 +171,7 @@ if(HBCN_SANITIZE)
   else()
     set(asan_options "detect_leaks=1:abort_on_error=1")
   endif()
-  set_tests_properties(lz4-unit zstd-unit PROPERTIES ENVIRONMENT
+  set_tests_properties(lz4-unit zstd-unit snappy-unit PROPERTIES ENVIRONMENT
     "ASAN_OPTIONS=${asan_options};UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 endif()
 
