@@ -59,6 +59,43 @@ public class TestChunkLimits {
     assertEquals(Integer.MAX_VALUE - 8, ChunkLimits.maxCompressedLength(1 << 28));
   }
 
+  /**
+   * The buffer in which a decompressor accumulates a chunk grows to a capacity an array can have
+   * for every chunk length the streams accept, whatever the buffer size.
+   */
+  @Test
+  public void testInputBufferGrowth() {
+    final int max = Integer.MAX_VALUE - 8;
+    // The next power of two, while that is less than 2^30
+    assertEquals(2, ChunkLimits.grownInputCapacity(1, 1));
+    assertEquals(1 << 19, ChunkLimits.grownInputCapacity(DEFAULT_BUFFER_SIZE + 1, 1));
+    assertEquals(1 << 30, ChunkLimits.grownInputCapacity((1 << 30) - 1, 5));
+    // From 2^30, what is needed
+    assertEquals(1 << 30, ChunkLimits.grownInputCapacity(1L << 30, 5));
+    assertEquals((1 << 30) + 1, ChunkLimits.grownInputCapacity(1L << 31, (1 << 30) + 1));
+    assertEquals(max, ChunkLimits.grownInputCapacity(2L * max, max));
+    assertThrows(IllegalArgumentException.class,
+      () -> ChunkLimits.grownInputCapacity(2L * max, max + 1L));
+    for (int bufferSize : new int[] { 1, 4096, DEFAULT_BUFFER_SIZE, 3343018, 3343019, 4 << 20,
+      8 << 20, 1 << 28, 1 << 30, max }) {
+      int limit = ChunkLimits.maxCompressedLength(bufferSize);
+      for (long length : new long[] { bufferSize + 1L, (1L << 30) - bufferSize - 1,
+        (1L << 30) - bufferSize, (1L << 30) - bufferSize + 1, 1L << 30, (1L << 31) - bufferSize - 1,
+        (1L << 31) - bufferSize, limit - 1L, limit }) {
+        if (length <= bufferSize || length > limit) {
+          continue;
+        }
+        // As the decompressors call it: for a buffer of the buffer size, empty or holding nothing
+        int capacity = ChunkLimits.grownInputCapacity(bufferSize + length, length);
+        assertTrue(capacity >= length && capacity <= max,
+          "capacity " + capacity + " for a chunk of " + length + ", buffer size " + bufferSize);
+        capacity = ChunkLimits.grownInputCapacity(length, length);
+        assertTrue(capacity >= length && capacity <= max,
+          "capacity " + capacity + " for a chunk of " + length);
+      }
+    }
+  }
+
   private static CompressionCodec codec(Supplier<CompressionCodec> supplier, String key,
     int bufferSize) {
     Configuration conf = new Configuration(false);

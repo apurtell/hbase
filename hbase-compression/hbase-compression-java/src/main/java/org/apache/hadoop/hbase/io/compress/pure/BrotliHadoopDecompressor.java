@@ -18,7 +18,6 @@
 package org.apache.hadoop.hbase.io.compress.pure;
 
 import java.io.IOException;
-import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.io.compress.pure.lib.brotli.BrotliDecoder;
 import org.apache.hadoop.io.compress.Decompressor;
 import org.apache.yetus.audience.InterfaceAudience;
@@ -61,11 +60,8 @@ public class BrotliHadoopDecompressor implements Decompressor {
     }
     if (input.length - inputLength < len) {
       long needed = (long) inputLength + len;
-      if (needed > Integer.MAX_VALUE - 8) {
-        throw new IllegalArgumentException("Compressed chunk too large: " + needed + " bytes");
-      }
       // Grown in powers of two, from the size of the first chunk, not the configured size
-      byte[] grown = new byte[Math.max((int) needed, CompressionUtil.roundInt2((int) needed))];
+      byte[] grown = new byte[ChunkLimits.grownInputCapacity(needed, needed)];
       System.arraycopy(input, 0, grown, 0, inputLength);
       input = grown;
     }

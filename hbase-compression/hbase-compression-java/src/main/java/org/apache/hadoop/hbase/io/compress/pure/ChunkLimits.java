@@ -21,6 +21,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
+import org.apache.hadoop.hbase.io.compress.CompressionUtil;
 import org.apache.hadoop.hbase.io.compress.pure.lib.zstd.ZstdStreamDecoder;
 import org.apache.yetus.audience.InterfaceAudience;
 
@@ -90,6 +91,25 @@ final class ChunkLimits {
       throw new IOException("Invalid compressed chunk length " + length + ": more than "
         + describe(limit, bufferSizeKey));
     }
+  }
+
+  /**
+   * Returns the capacity to which a decompressor grows the buffer that accumulates its input: the
+   * next power of two above {@code preferred} while that is less than 2^30, and beyond that
+   * {@code needed} itself, or 2^30 if that is more, so that the capacity is always one an array can
+   * have.
+   * @param preferred what the buffer would hold with room to spare, at least {@code needed}
+   * @param needed    the accumulated input and the input being added
+   * @throws IllegalArgumentException if {@code needed} is more than the largest array
+   */
+  static int grownInputCapacity(long preferred, long needed) {
+    if (needed > MAX_ARRAY_LENGTH) {
+      throw new IllegalArgumentException("Compressed chunk too large: " + needed + " bytes");
+    }
+    if (preferred < (1 << 30)) {
+      return CompressionUtil.roundInt2((int) preferred);
+    }
+    return (int) Math.max(needed, 1 << 30);
   }
 
   /**

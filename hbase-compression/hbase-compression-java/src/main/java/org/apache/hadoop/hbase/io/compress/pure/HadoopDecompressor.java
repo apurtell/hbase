@@ -222,7 +222,8 @@ public class HadoopDecompressor<T extends Decompressor>
       // Get a new buffer that can accomodate the accumulated input plus the additional
       // input that would cause a buffer overflow without reallocation.
       // This condition should be fortunately rare, because it is expensive.
-      int needed = CompressionUtil.roundInt2(inBuf.capacity() + len);
+      int needed = ChunkLimits.grownInputCapacity((long) inBuf.capacity() + len,
+        (long) inBuf.position() + len);
       ByteBuffer newBuf = ByteBuffer.allocate(needed);
       inBuf.flip();
       newBuf.put(inBuf);
