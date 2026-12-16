@@ -69,7 +69,8 @@ typedef long long (*jni_raw_fn)(void *env, void *self, long long src, long long 
                                 long long dst);
 typedef int (*c_compress_fn)(const char *, size_t, char *, size_t *);
 typedef int (*c_uncompress_fn)(const char *, size_t, char *, size_t *);
-typedef int32_t (*hb_compress_fn)(const uint8_t *, size_t, uint8_t *, size_t);
+typedef int32_t (*hb_compress_fn)(hbcn_snappy_cstate *, const uint8_t *, size_t, uint8_t *,
+                                  size_t);
 typedef int32_t (*hb_decompress_fn)(const uint8_t *, size_t, uint8_t *, size_t);
 
 enum kind { OURS, C_API, JNI_RAW, HBCN };
@@ -106,6 +107,7 @@ static impl_t impls[MAX_IMPLS];
 static int nimpls;
 static unsigned char *scratch;
 static size_t scratch_cap;
+static hbcn_snappy_cstate cstate;
 
 static void die(const char *fmt, const char *arg) {
   fprintf(stderr, fmt, arg);
@@ -137,18 +139,13 @@ static size_t compress1(impl_t *im, const unsigned char *src, size_t len, unsign
       return (size_t) im->jni_compress(NULL, NULL, (long long) (uintptr_t) src, (long long) len,
                                        (long long) (uintptr_t) dst);
     case HBCN: {
-      int32_t n = im->hb_compress(src, len, dst, cap);
+      int32_t n = im->hb_compress(&cstate, src, len, dst, cap);
       return n < 0 ? (size_t) -1 : (size_t) n;
     }
-    default:
-#ifdef HBCN_SNAPPY_BENCH_COMPRESS
-    {
-      int32_t n = hbcn_snappy_block_compress(src, len, dst, cap);
+    default: {
+      int32_t n = hbcn_snappy_block_compress(&cstate, src, len, dst, cap);
       return n < 0 ? (size_t) -1 : (size_t) n;
     }
-#else
-      return (size_t) -1;
-#endif
   }
 }
 
@@ -192,7 +189,8 @@ static void add_ref(const char *spec) {
   } else if ((im->jni_uncompress = (jni_raw_fn) dlsym(
                 h, "Java_org_xerial_snappy_SnappyNative_rawUncompress__JJJ")) != NULL) {
     im->kind = JNI_RAW;
-    im->jni_compress = (jni_raw_fn) dlsym(h, "Java_org_xerial_snappy_SnappyNative_rawCompress__JJJ");
+    im->jni_compress =
+        (jni_raw_fn) dlsym(h, "Java_org_xerial_snappy_SnappyNative_rawCompress__JJJ");
   } else if ((im->hb_decompress =
                 (hb_decompress_fn) dlsym(h, "hbcn_snappy_block_decompress")) != NULL) {
     im->kind = HBCN;
