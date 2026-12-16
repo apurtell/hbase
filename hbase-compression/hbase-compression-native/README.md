@@ -43,7 +43,7 @@ unless the profile is on.
 | `src/main/native/test/` | C unit tests (ctest) |
 | `src/main/native/package-libraries.sh` | Bundles the libraries into the jar with their SHA-256 manifest |
 | `src/main/java/org/apache/hadoop/hbase/io/compress/natives/lib/` | `BlockKernel`, the loader `NativeCompressionLibrary`, `NativeCompressionException` |
-| `src/main/java/.../natives/lib/jni/` | JNI entry points and the `Lz4JniKernel` and `ZstdJniKernel` implementations |
+| `src/main/java/.../natives/lib/jni/` | JNI entry points and the `Lz4JniKernel`, `ZstdJniKernel` and `SnappyJniKernel` implementations |
 | `dev-support/native-compression/` (repository root) | Container build of the Linux library |
 
 ## Building

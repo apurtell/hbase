@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.Properties;
 import org.apache.hadoop.hbase.io.compress.natives.lib.jni.LibraryJni;
 import org.apache.hadoop.hbase.io.compress.natives.lib.jni.Lz4JniKernel;
+import org.apache.hadoop.hbase.io.compress.natives.lib.jni.SnappyJniKernel;
 import org.apache.hadoop.hbase.io.compress.natives.lib.jni.ZstdJniKernel;
 import org.apache.yetus.audience.InterfaceAudience;
 
@@ -57,7 +58,7 @@ import org.apache.yetus.audience.InterfaceAudience;
  * <li>requires the library's ABI version to equal {@link LibraryJni#ABI_VERSION} and its build id
  * to equal the HBase version these classes were built as, so a stale or foreign library is
  * rejected;</li>
- * <li>runs short LZ4 and Zstandard round trips as a self test.</li>
+ * <li>runs short LZ4, Zstandard and Snappy round trips as a self test.</li>
  * </ol>
  * Any failure leaves the library unavailable: {@link #isAvailable()} returns false and
  * {@link #getUnavailableReason()} says why. Nothing here throws on a load failure, and nothing is
@@ -172,6 +173,15 @@ public final class NativeCompressionLibrary {
   public static BlockKernel zstd(int level, boolean checksum) {
     requireAvailable();
     return ZstdJniKernel.of(level, checksum);
+  }
+
+  /**
+   * Returns the Snappy kernel.
+   * @throws IllegalStateException if the library is unavailable
+   */
+  public static BlockKernel snappy() {
+    requireAvailable();
+    return SnappyJniKernel.get();
   }
 
   private static void requireAvailable() {
@@ -311,12 +321,15 @@ public final class NativeCompressionLibrary {
       LibraryJni.buildInfo() + "; abi " + abi + "; loaded from " + source);
   }
 
-  /** Round trips a small input through the LZ4 and Zstandard kernels. Returns null on success. */
+  /**
+   * Round trips a small input through the LZ4, Zstandard and Snappy kernels. Returns null on
+   * success.
+   */
   private static String selfTest() {
     byte[] in = "HBase native compression self test, self test, self test"
       .getBytes(StandardCharsets.US_ASCII);
     for (BlockKernel k : Arrays.<BlockKernel> asList(Lz4JniKernel.fast(), Lz4JniKernel.hc(9),
-      ZstdJniKernel.of(3, true))) {
+      ZstdJniKernel.of(3, true), SnappyJniKernel.get())) {
       byte[] c = new byte[k.maxCompressedLength(in.length)];
       int clen = k.compress(in, 0, in.length, c, 0, c.length);
       byte[] out = new byte[in.length];

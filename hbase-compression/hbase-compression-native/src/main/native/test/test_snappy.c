@@ -33,6 +33,11 @@
  * length and the capacity, hold a canary that is checked after the call, and
  * are poisoned under AddressSanitizer for the call's duration.
  *
+ * With HBCN_SNAPPY_TEST_BINDING defined, also tests the region entry points
+ * of the C core over the encoder and decoder: argument validation, status
+ * codes, writes only within the destination region, and calls from many
+ * threads at once.
+ *
  *   test_snappy [mutations]   (default 200000)
  */
 #include <limits.h>
@@ -44,6 +49,11 @@
 #include <unistd.h>
 
 #include "hbcn_snappy_block.h"
+#ifdef HBCN_SNAPPY_TEST_BINDING
+#  include <pthread.h>
+
+#  include "hbcn_snappy.h"
+#endif
 
 #if defined(__has_feature)
 #  if __has_feature(address_sanitizer)
@@ -842,6 +852,219 @@ static void test_compress(void) {
   free(data);
 }
 
+#ifdef HBCN_SNAPPY_TEST_BINDING
+
+/* ---- The region entry points of the C core ---- */
+
+static void test_binding_bound(void) {
+  CHECK(hbcn_snappy_bound(-1) == HBCN_ERR_BOUNDS, "bound of -1");
+  CHECK(hbcn_snappy_bound(INT64_MIN) == HBCN_ERR_BOUNDS, "bound of INT64_MIN");
+  CHECK(hbcn_snappy_bound((int64_t) HBCN_SNAPPY_MAX_INPUT_SIZE + 1) == HBCN_ERR_TOO_LARGE,
+        "bound above the limit");
+  CHECK(hbcn_snappy_bound(INT64_MAX) == HBCN_ERR_TOO_LARGE, "bound of INT64_MAX");
+  CHECK(hbcn_snappy_bound(0) == 32, "bound of 0");
+  CHECK(hbcn_snappy_bound(600) == 732, "bound of 600");
+  CHECK(hbcn_snappy_bound(HBCN_SNAPPY_MAX_INPUT_SIZE) > 0, "bound of the limit fits an int32");
+}
+
+static void test_binding_rejections(void) {
+  static uint8_t a[256];
+  static uint8_t b[512];
+  typedef int32_t (*fn)(const uint8_t *, int64_t, int64_t, int64_t, uint8_t *, int64_t, int64_t,
+                        int64_t);
+  static const fn fns[] = { hbcn_snappy_compress, hbcn_snappy_decompress };
+  for (int f = 0; f < 2; f++) {
+    fn op = fns[f];
+    memset(b, CANARY, sizeof b);
+    CHECK(op(NULL, 0, 0, 0, b, 512, 0, 512) == HBCN_ERR_NULL, "op %d NULL src", f);
+    CHECK(op(a, 256, 0, 10, NULL, 0, 0, 0) == HBCN_ERR_NULL, "op %d NULL dst", f);
+    CHECK(op(a, -1, 0, 0, b, 512, 0, 512) == HBCN_ERR_BOUNDS, "op %d negative src cap", f);
+    CHECK(op(a, 256, -1, 10, b, 512, 0, 512) == HBCN_ERR_BOUNDS, "op %d negative src off", f);
+    CHECK(op(a, 256, 0, -1, b, 512, 0, 512) == HBCN_ERR_BOUNDS, "op %d negative src len", f);
+    CHECK(op(a, 256, 250, 7, b, 512, 0, 512) == HBCN_ERR_BOUNDS, "op %d src past cap", f);
+    CHECK(op(a, 256, 257, 0, b, 512, 0, 512) == HBCN_ERR_BOUNDS, "op %d src off past cap", f);
+    CHECK(op(a, 256, 0, 10, b, 512, 1, 512) == HBCN_ERR_BOUNDS, "op %d dst past cap", f);
+    CHECK(op(a, 256, 0, 10, b, 512, 0, -1) == HBCN_ERR_BOUNDS, "op %d negative dst len", f);
+    CHECK(op(a, 256, INT64_MAX, INT64_MAX, b, 512, 0, 512) == HBCN_ERR_BOUNDS,
+          "op %d src range overflow", f);
+    /* One buffer: overlapping ranges are refused, adjacent ones are not. */
+    CHECK(op(b, 512, 0, 100, b, 512, 99, 200) == HBCN_ERR_OVERLAP, "op %d overlap after", f);
+    CHECK(op(b, 512, 200, 100, b, 512, 0, 201) == HBCN_ERR_OVERLAP, "op %d overlap before", f);
+    int32_t adj = op(b, 512, 0, 100, b, 512, 100, 412);
+    CHECK(adj != HBCN_ERR_OVERLAP, "op %d adjacent ranges refused", f);
+  }
+  memset(b, CANARY, sizeof b);
+  CHECK(hbcn_snappy_compress(a, INT64_MAX, 0, (int64_t) HBCN_SNAPPY_MAX_INPUT_SIZE + 1, b, 512, 0,
+                             512) == HBCN_ERR_TOO_LARGE,
+        "compress input above the limit");
+  int untouched = 1;
+  for (size_t i = 0; i < sizeof b; i++) {
+    untouched &= b[i] == CANARY;
+  }
+  CHECK(untouched, "a refused call wrote to the destination");
+}
+
+/* Checks that dst holds the canary outside [off, off + len). */
+static int outside_untouched(const uint8_t *dst, size_t cap, size_t off, size_t len) {
+  for (size_t i = 0; i < cap; i++) {
+    if ((i < off || i >= off + len) && dst[i] != CANARY) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static void test_binding_round_trips(void) {
+  uint8_t *data = xmalloc(MAX_BLOCK);
+  uint8_t *comp = xmalloc(MAX_BLOCK + MAX_BLOCK / 6 + 64);
+  uint8_t *dst = xmalloc(MAX_BLOCK + MAX_BLOCK / 6 + 256);
+  static const size_t sizes[] = { 0, 1, 17, 100, 4096, 65536, 65537, 200000 };
+  for (size_t si = 0; si < sizeof sizes / sizeof sizes[0]; si++) {
+    for (int kind = 0; kind < 6; kind++) {
+      const size_t n = sizes[si];
+      const size_t src_off = below(64);
+      fill_kind(data + src_off, n, kind, 1 + below(100));
+      const int32_t bound = hbcn_snappy_bound((int64_t) n);
+      /* Compression through the core: the encoder's output, only within the region. */
+      const size_t dst_off = below(64);
+      const size_t cap = dst_off + (size_t) bound + below(64);
+      memset(dst, CANARY, cap);
+      int32_t c = hbcn_snappy_compress(data, (int64_t) (src_off + n + below(8)), (int64_t) src_off,
+                                       (int64_t) n, dst, (int64_t) cap, (int64_t) dst_off,
+                                       bound);
+      int32_t want = hbcn_snappy_block_compress(&cstate, data + src_off, n, comp,
+                                                (size_t) bound);
+      CHECK(c == want && c > 0 && memcmp(dst + dst_off, comp, (size_t) c) == 0,
+            "core compress n %zu kind %d: %d, want %d", n, kind, c, want);
+      CHECK(outside_untouched(dst, cap, dst_off, (size_t) bound),
+            "core compress n %zu kind %d wrote outside its region", n, kind);
+      /* One byte short of the bound: refused, nothing written. */
+      memset(dst, CANARY, cap);
+      CHECK(hbcn_snappy_compress(data, (int64_t) (src_off + n), (int64_t) src_off, (int64_t) n,
+                                 dst, (int64_t) cap, (int64_t) dst_off, bound - 1)
+                == HBCN_ERR_DST_TOO_SMALL,
+            "core compress n %zu below the bound", n);
+      CHECK(outside_untouched(dst, cap, 0, 0), "core compress n %zu below the bound wrote", n);
+      if (want <= 0) {
+        continue;
+      }
+      /* Decompression through the core, into exactly n bytes and into more. */
+      for (size_t extra = 0; extra <= 1; extra++) {
+        const size_t dcap = dst_off + n + extra * 40;
+        memset(dst, CANARY, dcap + 1);
+        int32_t d = hbcn_snappy_decompress(comp, want, 0, want, dst, (int64_t) dcap,
+                                           (int64_t) dst_off, (int64_t) (n + extra * 40));
+        CHECK(d == (int32_t) n && memcmp(dst + dst_off, data + src_off, n) == 0,
+              "core decompress n %zu kind %d: %d", n, kind, d);
+        CHECK(outside_untouched(dst, dcap + 1, dst_off, n),
+              "core decompress n %zu wrote outside its output", n);
+      }
+      /* A block declaring more than the region holds: refused, nothing written. */
+      if (n > 0) {
+        memset(dst, CANARY, n);
+        CHECK(hbcn_snappy_decompress(comp, want, 0, want, dst, (int64_t) n, 0, (int64_t) n - 1)
+                  == HBCN_ERR_DST_TOO_SMALL,
+              "core decompress n %zu into n - 1", n);
+        CHECK(outside_untouched(dst, n, 0, 0), "core decompress n %zu into n - 1 wrote", n);
+      }
+      /* Truncated: malformed. */
+      if (n > 0) {
+        CHECK(hbcn_snappy_decompress(comp, want, 0, want - 1, dst, (int64_t) n, 0, (int64_t) n)
+                  == HBCN_ERR_MALFORMED,
+              "core decompress n %zu truncated", n);
+      }
+    }
+  }
+  static const uint8_t empty_input[1] = { 0 };
+  CHECK(hbcn_snappy_decompress(empty_input, 1, 0, 0, dst, 1, 0, 1) == HBCN_ERR_MALFORMED,
+        "core decompress of no input");
+  static const uint8_t too_wide[5] = { 0x80, 0x80, 0x80, 0x80, 0x10 };
+  CHECK(hbcn_snappy_decompress(too_wide, 5, 0, 5, dst, 1, 0, 1) == HBCN_ERR_MALFORMED,
+        "core decompress of a length past 32 bits");
+  free(data);
+  free(comp);
+  free(dst);
+}
+
+#  define NTHREADS 8
+#  define THREAD_ROUNDS 200
+
+typedef struct {
+  const uint8_t *inputs[4];
+  size_t lens[4];
+  const uint8_t *expected[4];
+  int32_t expected_lens[4];
+  long bad;
+} thread_arg;
+
+/* Each thread compresses and decompresses the shared inputs in its own order. */
+static void *thread_main(void *p) {
+  thread_arg *a = (thread_arg *) p;
+  uint8_t *out = malloc(300000);
+  uint8_t *back = malloc(250000);
+  if (out == NULL || back == NULL) {
+    a->bad = -1;
+    free(out);
+    free(back);
+    return NULL;
+  }
+  uint64_t r = (uint64_t) (uintptr_t) p;
+  for (int round = 0; round < THREAD_ROUNDS; round++) {
+    r = r * 6364136223846793005ULL + 1442695040888963407ULL;
+    const int k = (int) ((r >> 33) % 4);
+    const size_t n = a->lens[k];
+    int32_t c = hbcn_snappy_compress(a->inputs[k], (int64_t) n, 0, (int64_t) n, out, 300000, 0,
+                                     hbcn_snappy_bound((int64_t) n));
+    if (c != a->expected_lens[k] || memcmp(out, a->expected[k], (size_t) c) != 0) {
+      a->bad++;
+      continue;
+    }
+    int32_t d = hbcn_snappy_decompress(out, c, 0, c, back, 250000, 0, 250000);
+    if (d != (int32_t) n || memcmp(back, a->inputs[k], n) != 0) {
+      a->bad++;
+    }
+  }
+  free(out);
+  free(back);
+  return NULL;
+}
+
+static void test_binding_threads(void) {
+  static const size_t lens[4] = { 1000, 65536, 70000, 200000 };
+  uint8_t *in[4];
+  uint8_t *want_out[4];
+  int32_t want_lens[4];
+  for (int k = 0; k < 4; k++) {
+    in[k] = xmalloc(lens[k]);
+    fill_kind(in[k], lens[k], k + 1, 7);
+    want_out[k] = xmalloc(hbcn_snappy_max_compressed_length(lens[k]));
+    want_lens[k] = hbcn_snappy_block_compress(&cstate, in[k], lens[k], want_out[k],
+                                             hbcn_snappy_max_compressed_length(lens[k]));
+  }
+  pthread_t t[NTHREADS];
+  thread_arg args[NTHREADS];
+  for (int i = 0; i < NTHREADS; i++) {
+    for (int k = 0; k < 4; k++) {
+      args[i].inputs[k] = in[k];
+      args[i].lens[k] = lens[k];
+      args[i].expected[k] = want_out[k];
+      args[i].expected_lens[k] = want_lens[k];
+    }
+    args[i].bad = 0;
+    CHECK(pthread_create(&t[i], NULL, thread_main, &args[i]) == 0, "pthread_create");
+  }
+  for (int i = 0; i < NTHREADS; i++) {
+    pthread_join(t[i], NULL);
+    CHECK(args[i].bad == 0, "thread %d: %ld bad round trips", i, args[i].bad);
+  }
+  for (int k = 0; k < 4; k++) {
+    free(in[k]);
+    free(want_out[k]);
+  }
+}
+
+#endif /* HBCN_SNAPPY_TEST_BINDING */
+
 int main(int argc, char **argv) {
   long mutations = argc > 1 ? atol(argv[1]) : 200000;
   gin = guarded_new(MAX_BLOCK + 64);
@@ -854,6 +1077,12 @@ int main(int argc, char **argv) {
   test_margins();
   test_overlap();
   test_compress();
+#ifdef HBCN_SNAPPY_TEST_BINDING
+  test_binding_bound();
+  test_binding_rejections();
+  test_binding_round_trips();
+  test_binding_threads();
+#endif
   test_mutations(mutations);
   printf("test_snappy: %ld checks, %ld failures\n", checks, failures);
   return failures == 0 ? 0 : 1;

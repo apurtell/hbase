@@ -35,9 +35,11 @@
 
 #include "hbcn_lz4.h"
 #include "hbcn_native.h"
+#include "hbcn_snappy.h"
 #include "hbcn_zstd.h"
 #include "org_apache_hadoop_hbase_io_compress_natives_lib_jni_LibraryJni.h"
 #include "org_apache_hadoop_hbase_io_compress_natives_lib_jni_Lz4Jni.h"
+#include "org_apache_hadoop_hbase_io_compress_natives_lib_jni_SnappyJni.h"
 #include "org_apache_hadoop_hbase_io_compress_natives_lib_jni_ZstdJni.h"
 
 /*
@@ -50,6 +52,9 @@ typedef char hbcn_zstd_flag_checksum[HBCN_SAME(HBCN_ZSTD_JNI(FLAG_CHECKSUM), HBC
 typedef char hbcn_zstd_level_min[HBCN_SAME(HBCN_ZSTD_JNI(LEVEL_MIN), HBCN_ZSTD_LEVEL_MIN)];
 typedef char hbcn_zstd_level_max[HBCN_SAME(HBCN_ZSTD_JNI(LEVEL_MAX), HBCN_ZSTD_LEVEL_MAX)];
 typedef char hbcn_zstd_max_input[HBCN_SAME(HBCN_ZSTD_JNI(MAX_INPUT_SIZE), HBCN_ZSTD_MAX_INPUT_SIZE)];
+typedef char hbcn_snappy_max_input[HBCN_SAME(
+    org_apache_hadoop_hbase_io_compress_natives_lib_jni_SnappyJni_MAX_INPUT_SIZE,
+    HBCN_SNAPPY_MAX_INPUT_SIZE)];
 
 /*
  * Operations on two regions, as the C core defines them, with a level and
@@ -84,6 +89,23 @@ static int32_t zstd_decompress_op(const uint8_t *src, int64_t src_cap, int64_t s
   (void) level;
   (void) flags;
   return hbcn_zstd_decompress(src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len);
+}
+
+static int32_t snappy_compress_op(const uint8_t *src, int64_t src_cap, int64_t src_off,
+                                  int64_t src_len, uint8_t *dst, int64_t dst_cap, int64_t dst_off,
+                                  int64_t dst_len, int32_t level, int32_t flags) {
+  (void) level;
+  (void) flags;
+  return hbcn_snappy_compress(src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len);
+}
+
+static int32_t snappy_decompress_op(const uint8_t *src, int64_t src_cap, int64_t src_off,
+                                    int64_t src_len, uint8_t *dst, int64_t dst_cap,
+                                    int64_t dst_off, int64_t dst_len, int32_t level,
+                                    int32_t flags) {
+  (void) level;
+  (void) flags;
+  return hbcn_snappy_decompress(src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len);
 }
 
 /*
@@ -306,4 +328,59 @@ JNIEXPORT jint JNICALL HBCN_JNI(ZstdJni, decompressDirect)(
   (void) cls;
   return with_buffers(env, src, src_cap, src_pos, src_len, dst, dst_cap, dst_pos, dst_len,
                       0, 0, zstd_decompress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(SnappyJni, maxCompressedLength)(JNIEnv *env, jclass cls,
+                                                                jint src_len) {
+  (void) env;
+  (void) cls;
+  return hbcn_snappy_bound(src_len);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(SnappyJni, compressBytes)(
+    JNIEnv *env, jclass cls, jbyteArray src, jint src_cap, jint src_off, jint src_len,
+    jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len) {
+  (void) cls;
+  return with_arrays(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
+                     0, 0, snappy_compress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(SnappyJni, compressBytesCopy)(
+    JNIEnv *env, jclass cls, jbyteArray src, jint src_cap, jint src_off, jint src_len,
+    jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len) {
+  (void) cls;
+  return with_array_copies(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
+                           0, 0, snappy_compress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(SnappyJni, compressDirect)(
+    JNIEnv *env, jclass cls, jobject src, jint src_cap, jint src_pos, jint src_len,
+    jobject dst, jint dst_cap, jint dst_pos, jint dst_len) {
+  (void) cls;
+  return with_buffers(env, src, src_cap, src_pos, src_len, dst, dst_cap, dst_pos, dst_len,
+                      0, 0, snappy_compress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(SnappyJni, decompressBytes)(
+    JNIEnv *env, jclass cls, jbyteArray src, jint src_cap, jint src_off, jint src_len,
+    jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len) {
+  (void) cls;
+  return with_arrays(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
+                     0, 0, snappy_decompress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(SnappyJni, decompressBytesCopy)(
+    JNIEnv *env, jclass cls, jbyteArray src, jint src_cap, jint src_off, jint src_len,
+    jbyteArray dst, jint dst_cap, jint dst_off, jint dst_len) {
+  (void) cls;
+  return with_array_copies(env, src, src_cap, src_off, src_len, dst, dst_cap, dst_off, dst_len,
+                           0, 0, snappy_decompress_op);
+}
+
+JNIEXPORT jint JNICALL HBCN_JNI(SnappyJni, decompressDirect)(
+    JNIEnv *env, jclass cls, jobject src, jint src_cap, jint src_pos, jint src_len,
+    jobject dst, jint dst_cap, jint dst_pos, jint dst_len) {
+  (void) cls;
+  return with_buffers(env, src, src_cap, src_pos, src_len, dst, dst_cap, dst_pos, dst_len,
+                      0, 0, snappy_decompress_op);
 }

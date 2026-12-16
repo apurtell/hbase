@@ -70,6 +70,12 @@ public class TestNativeCompressionLibrary {
       } catch (IllegalStateException expected) {
         assertTrue(expected.getMessage().contains("unavailable"));
       }
+      try {
+        NativeCompressionLibrary.snappy();
+        fail("snappy() must throw when the library is unavailable");
+      } catch (IllegalStateException expected) {
+        assertTrue(expected.getMessage().contains("unavailable"));
+      }
     }
   }
 
@@ -89,6 +95,8 @@ public class TestNativeCompressionLibrary {
     assertEquals(16, NativeCompressionLibrary.lz4().maxCompressedLength(0));
     assertEquals(ZstdJniKernel.MAX_INPUT_SIZE + (ZstdJniKernel.MAX_INPUT_SIZE >>> 8),
       NativeCompressionLibrary.zstd(3, false).maxCompressedLength(ZstdJniKernel.MAX_INPUT_SIZE));
+    assertTrue(NativeCompressionLibrary.snappy() == NativeCompressionLibrary.snappy());
+    assertEquals(32, NativeCompressionLibrary.snappy().maxCompressedLength(0));
   }
 
   /**

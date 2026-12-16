@@ -115,7 +115,8 @@ endif()
 # The Zstandard binding keeps its contexts per thread under a pthread key.
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
-add_library(hbcn_core OBJECT binding/hbcn_lz4.c binding/hbcn_zstd.c binding/hbcn_info.c
+add_library(hbcn_core OBJECT binding/hbcn_lz4.c binding/hbcn_snappy.c binding/hbcn_zstd.c
+            binding/hbcn_info.c
             lz4/hbcn_lz4_block.c snappy/hbcn_snappy_compress.c
             snappy/hbcn_snappy_decompress.c)
 target_include_directories(hbcn_core PUBLIC binding lz4 snappy "${HBCN_LZ4_DIR}"
@@ -129,6 +130,7 @@ if(NOT HBCN_SANITIZE)
   include(HBaseNativeJNI)
   set(jni_header_prefix "${HBCN_JAVAH_DIR}/org_apache_hadoop_hbase_io_compress_natives_lib_jni")
   if(NOT HBCN_JAVAH_DIR OR NOT EXISTS "${jni_header_prefix}_Lz4Jni.h"
+     OR NOT EXISTS "${jni_header_prefix}_SnappyJni.h"
      OR NOT EXISTS "${jni_header_prefix}_ZstdJni.h"
      OR NOT EXISTS "${jni_header_prefix}_LibraryJni.h")
     message(FATAL_ERROR "HBCN_JAVAH_DIR must hold the javac -h headers (compile the Java classes first)")
@@ -163,11 +165,12 @@ target_link_libraries(test_zstd PRIVATE Threads::Threads)
 hbcn_project_target(test_zstd)
 add_test(NAME zstd-unit COMMAND test_zstd)
 
-# Tests of the Snappy block encoder and decoder; the decoder against a port of
-# the Java decoder.
-add_executable(test_snappy test/test_snappy.c snappy/hbcn_snappy_compress.c
-               snappy/hbcn_snappy_decompress.c)
-target_include_directories(test_snappy PRIVATE snappy)
+# Tests of the Snappy block encoder and decoder, the decoder against a port of
+# the Java decoder, and of the Snappy entry points of the C core.
+add_executable(test_snappy test/test_snappy.c ${HBCN_CORE_OBJECTS})
+target_include_directories(test_snappy PRIVATE binding snappy)
+target_compile_definitions(test_snappy PRIVATE HBCN_SNAPPY_TEST_BINDING)
+target_link_libraries(test_snappy PRIVATE Threads::Threads)
 hbcn_project_target(test_snappy)
 add_test(NAME snappy-unit COMMAND test_snappy)
 if(HBCN_SANITIZE)
