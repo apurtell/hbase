@@ -162,7 +162,9 @@ the codec of its algorithm (`hbase.io.compress.lz4.codec`, `hbase.io.compress.zs
 `hbase.io.compress.snappy.codec`) to use it. `NativeKernels` holds the settings they share:
 `hbase.io.compress.native.compress` and `.decompress` choose the native or Java kernel per
 direction, and `hbase.io.compress.native.required` makes an unavailable library an error rather than
-a fallback to the Java kernels.
+a fallback to the Java kernels. The LZ4 and Snappy codecs leave inputs below a size measured per
+algorithm and direction to the Java kernel, where the fixed cost of a native call outweighs the
+native kernel's speed; the sizes are constants of `NativeKernels`.
 
 `ZstdNativeCodec` compresses at the configured level with the level's own parameters, those of the
 reference implementation: `hbase.io.compress.zstd.tuning` does not apply to the native kernel,

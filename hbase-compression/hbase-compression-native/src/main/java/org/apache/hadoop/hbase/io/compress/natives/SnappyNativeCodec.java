@@ -38,10 +38,11 @@ import org.apache.yetus.audience.InterfaceAudience;
  * <p>
  * The choice of native or Java kernel per direction, and what happens when the native library is
  * unavailable, are the settings every codec with native kernels shares; see {@link NativeKernels}.
- * The settings of {@link SnappyCodec} apply unchanged, {@code hbase.io.compress.snappy.buffersize}
- * among them. Compressors and decompressors keep the kernel chosen when they were created. Their
- * classes are this codec's own, so the codec pool never mixes them with those of
- * {@link SnappyCodec}.
+ * Native kernels leave short inputs to the Java kernels, below the sizes {@link NativeKernels}
+ * gives for Snappy. The settings of {@link SnappyCodec} apply unchanged,
+ * {@code hbase.io.compress.snappy.buffersize} among them. Compressors and decompressors keep the
+ * kernel chosen when they were created. Their classes are this codec's own, so the codec pool never
+ * mixes them with those of {@link SnappyCodec}.
  * <p>
  * The native encoder is the library's own: its output is valid Snappy that every Snappy decoder
  * reads, though not necessarily byte for byte that of the Java encoder.
@@ -81,13 +82,17 @@ public class SnappyNativeCodec extends SnappyCodec {
 
   private Compressor compressorKernel() {
     return nativeCompress
-      ? new SnappyNativeCompressor(NativeCompressionLibrary.snappy())
+      ? new SizeRoutedCompressor(new SnappyCompressor(),
+        new SnappyNativeCompressor(NativeCompressionLibrary.snappy()),
+        NativeKernels.SNAPPY_NATIVE_COMPRESS_MIN)
       : new SnappyCompressor();
   }
 
   private Decompressor decompressorKernel() {
     return nativeDecompress
-      ? new SnappyNativeDecompressor(NativeCompressionLibrary.snappy())
+      ? new SizeRoutedDecompressor(new SnappyDecompressor(),
+        new SnappyNativeDecompressor(NativeCompressionLibrary.snappy()),
+        NativeKernels.SNAPPY_NATIVE_DECOMPRESS_MIN)
       : new SnappyDecompressor();
   }
 

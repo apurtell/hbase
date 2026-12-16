@@ -28,6 +28,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Random;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hbase.io.compress.natives.lib.NativeCompressionLibrary;
 import org.apache.hadoop.hbase.io.compress.pure.SnappyCodec;
@@ -86,6 +87,35 @@ public class TestSnappyNativeCodecConfig {
         assertArrayEquals(data, roundTrip(codec, java, data));
         assertArrayEquals(data, roundTrip(java, codec, data));
         assertArrayEquals(data, roundTrip(codec, codec, data));
+      }
+    }
+  }
+
+  /**
+   * Inputs either side of the sizes from which the native kernels are used, compressible and not,
+   * so that both kernels of each direction write and read single blocks the other kernels read.
+   */
+  @Test
+  public void testLengthsAroundTheNativeMinimums() throws IOException {
+    SnappyNativeCodec codec = codec(true, true);
+    SnappyCodec java = new SnappyCodec();
+    Random r = new Random(7);
+    int c = NativeKernels.SNAPPY_NATIVE_COMPRESS_MIN;
+    int d = NativeKernels.SNAPPY_NATIVE_DECOMPRESS_MIN;
+    // random bytes compress to a few bytes more than their length
+    for (int n : new int[] { 0, 1, c - 1, c, c + 1, d - 8, d - 4, d - 3, d - 2, d, d + 1, 3 * d }) {
+      for (boolean random : new boolean[] { false, true }) {
+        byte[] data = new byte[n];
+        if (random) {
+          r.nextBytes(data);
+        } else {
+          for (int i = 0; i < n; i++) {
+            data[i] = (byte) ("snp minimum " + (i / 40)).charAt(i % 13);
+          }
+        }
+        assertArrayEquals(data, roundTrip(codec, java, data), "n=" + n);
+        assertArrayEquals(data, roundTrip(java, codec, data), "n=" + n);
+        assertArrayEquals(data, roundTrip(codec, codec, data), "n=" + n);
       }
     }
   }

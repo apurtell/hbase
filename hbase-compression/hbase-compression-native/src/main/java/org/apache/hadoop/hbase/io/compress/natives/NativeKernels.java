@@ -69,6 +69,21 @@ public final class NativeKernels {
    */
   public static final int LZ4_NATIVE_DECOMPRESS_MIN = 256;
 
+  /**
+   * The input length from which Snappy compressors with native kernels compress with the native
+   * kernel; shorter inputs go to the Java kernel. Measured on Graviton for WAL values and RPC cell
+   * blocks, JDK 17 and 21, the Java kernel is faster up to 96 bytes and slower from 112.
+   */
+  public static final int SNAPPY_NATIVE_COMPRESS_MIN = 112;
+
+  /**
+   * The compressed input length from which Snappy decompressors with native kernels decompress with
+   * the native kernel; shorter inputs go to the Java kernel. Measured on Graviton, JDK 17 and 21,
+   * the Java kernel is faster up to about 250 compressed bytes of RPC cell blocks and 370 of WAL
+   * values, and slower from about 295 and 430.
+   */
+  public static final int SNAPPY_NATIVE_DECOMPRESS_MIN = 384;
+
   private static final AtomicBoolean WARNED = new AtomicBoolean();
 
   private final boolean compress;
