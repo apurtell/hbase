@@ -136,6 +136,13 @@ target_include_directories(test_lz4 PRIVATE binding lz4 "${HBCN_LZ4_DIR}")
 target_compile_definitions(test_lz4 PRIVATE LZ4LIB_VISIBILITY=)
 hbcn_project_target(test_lz4)
 add_test(NAME lz4-unit COMMAND test_lz4)
+
+# Tests of the vendored Zstandard as built: round trips and mutated frames.
+add_executable(test_zstd test/test_zstd.c $<TARGET_OBJECTS:hbcn_zstd_vendor>)
+target_include_directories(test_zstd PRIVATE "${HBCN_ZSTD_DIR}")
+target_compile_definitions(test_zstd PRIVATE ${HBCN_ZSTD_DEFINES})
+hbcn_project_target(test_zstd)
+add_test(NAME zstd-unit COMMAND test_zstd)
 if(HBCN_SANITIZE)
   # LeakSanitizer is not supported on macOS.
   if(APPLE)
@@ -143,7 +150,7 @@ if(HBCN_SANITIZE)
   else()
     set(asan_options "detect_leaks=1:abort_on_error=1")
   endif()
-  set_tests_properties(lz4-unit PROPERTIES ENVIRONMENT
+  set_tests_properties(lz4-unit zstd-unit PROPERTIES ENVIRONMENT
     "ASAN_OPTIONS=${asan_options};UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 endif()
 
