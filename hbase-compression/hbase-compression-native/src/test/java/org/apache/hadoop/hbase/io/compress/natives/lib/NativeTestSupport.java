@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import org.junit.jupiter.api.Assumptions;
 
 /** Test helper: skips a test when the native library is absent, unless it is required. */
-final class NativeTestSupport {
+public final class NativeTestSupport {
 
   /** Set by the native profile: the library must load, so tests fail instead of skipping. */
   static final String REQUIRED_PROPERTY = "hbase.test.native.required";
@@ -30,7 +30,7 @@ final class NativeTestSupport {
   private NativeTestSupport() {
   }
 
-  static void assumeNativeAvailable() {
+  public static void assumeNativeAvailable() {
     if (NativeCompressionLibrary.isAvailable()) {
       return;
     }

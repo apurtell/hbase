@@ -72,9 +72,11 @@ public final class Lz4JniKernel implements BlockKernel {
     REGION_COPY,
     /**
      * Direct buffers only: the Java side copies the source range into a direct scratch buffer held
-     * per thread, calls the direct buffer entry point, and copies the output back. The scratch
-     * buffers grow to the largest source and destination seen on the thread and are kept for the
-     * life of the thread.
+     * per thread, calls the direct buffer entry point, and copies the output back. Each thread has
+     * one input and one output scratch buffer, shared by the LZ4, Zstandard and Snappy kernels;
+     * each grows to the largest size a call has needed, up to 1 MiB, and is kept for the thread's
+     * later calls. A call that needs a larger buffer allocates it for that call and frees it before
+     * returning.
      */
     DIRECT_COPY
   }
@@ -165,7 +167,7 @@ public final class Lz4JniKernel implements BlockKernel {
           dstCap, level);
         break;
       case DIRECT_COPY:
-        n = DirectScratch.compress(src, srcOff, srcLen, dst, dstOff, dstCap, level);
+        n = compressDirectCopy(src, srcOff, srcLen, dst, dstOff, dstCap, level);
         break;
       default:
         n = Lz4Jni.compressBytes(src, src.length, srcOff, srcLen, dst, dst.length, dstOff, dstCap,
@@ -194,7 +196,7 @@ public final class Lz4JniKernel implements BlockKernel {
           dstCap);
         break;
       case DIRECT_COPY:
-        n = DirectScratch.decompress(src, srcOff, srcLen, dst, dstOff, dstCap);
+        n = decompressDirectCopy(src, srcOff, srcLen, dst, dstOff, dstCap);
         break;
       default:
         n =
@@ -232,67 +234,31 @@ public final class Lz4JniKernel implements BlockKernel {
     return result;
   }
 
-  /**
-   * Per-thread direct scratch buffers for {@link ArrayAccess#DIRECT_COPY}. Each thread has its own
-   * pair, so calls on different threads never share memory, and a thread uses its pair for one call
-   * at a time.
-   */
-  static final class DirectScratch {
-
-    private static final ThreadLocal<DirectScratch> SCRATCH =
-      ThreadLocal.withInitial(DirectScratch::new);
-
-    private ByteBuffer in = ByteBuffer.allocateDirect(0);
-    private ByteBuffer out = ByteBuffer.allocateDirect(0);
-
-    private DirectScratch() {
+  /** {@link ArrayAccess#DIRECT_COPY}: through the calling thread's {@link DirectScratch}. */
+  private static int compressDirectCopy(byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff,
+    int dstCap, int level) {
+    DirectScratch s = DirectScratch.begin(src, srcOff, srcLen, dstCap);
+    try {
+      ByteBuffer in = s.in();
+      ByteBuffer out = s.out();
+      int n =
+        Lz4Jni.compressDirect(in, in.capacity(), 0, srcLen, out, out.capacity(), 0, dstCap, level);
+      return s.store(n, dst, dstOff);
+    } finally {
+      s.end();
     }
+  }
 
-    /** Returns the scratch of this thread, with room for srcLen input and dstLen output bytes. */
-    private static DirectScratch get(int srcLen, int dstLen) {
-      DirectScratch s = SCRATCH.get();
-      if (s.in.capacity() < srcLen) {
-        s.in = ByteBuffer.allocateDirect(srcLen);
-      }
-      if (s.out.capacity() < dstLen) {
-        s.out = ByteBuffer.allocateDirect(dstLen);
-      }
-      return s;
-    }
-
-    private void load(byte[] src, int srcOff, int srcLen) {
-      ByteBuffer b = in.duplicate();
-      b.clear();
-      b.put(src, srcOff, srcLen);
-    }
-
-    private void store(int n, byte[] dst, int dstOff) {
-      ByteBuffer b = out.duplicate();
-      b.clear();
-      b.get(dst, dstOff, n);
-    }
-
-    static int compress(byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int dstCap,
-      int level) {
-      DirectScratch s = get(srcLen, dstCap);
-      s.load(src, srcOff, srcLen);
-      int n = Lz4Jni.compressDirect(s.in, s.in.capacity(), 0, srcLen, s.out, s.out.capacity(), 0,
-        dstCap, level);
-      if (n > 0) {
-        s.store(n, dst, dstOff);
-      }
-      return n;
-    }
-
-    static int decompress(byte[] src, int srcOff, int srcLen, byte[] dst, int dstOff, int dstCap) {
-      DirectScratch s = get(srcLen, dstCap);
-      s.load(src, srcOff, srcLen);
-      int n = Lz4Jni.decompressDirect(s.in, s.in.capacity(), 0, srcLen, s.out, s.out.capacity(), 0,
-        dstCap);
-      if (n > 0) {
-        s.store(n, dst, dstOff);
-      }
-      return n;
+  private static int decompressDirectCopy(byte[] src, int srcOff, int srcLen, byte[] dst,
+    int dstOff, int dstCap) {
+    DirectScratch s = DirectScratch.begin(src, srcOff, srcLen, dstCap);
+    try {
+      ByteBuffer in = s.in();
+      ByteBuffer out = s.out();
+      int n = Lz4Jni.decompressDirect(in, in.capacity(), 0, srcLen, out, out.capacity(), 0, dstCap);
+      return s.store(n, dst, dstOff);
+    } finally {
+      s.end();
     }
   }
 
